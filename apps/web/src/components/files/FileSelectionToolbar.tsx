@@ -27,14 +27,94 @@ export interface FileLineSelectionRange {
   readonly endLine: number;
 }
 
+export interface FileTextSelection {
+  readonly text: string;
+  readonly rangeLabel: string;
+  readonly startIndex: number;
+  readonly endIndex: number;
+}
+
 export type FileSelectionPlacement = Pick<
   Parameters<typeof resolveSelectionToolbarPosition>[0],
   "bounds" | "selection" | "anchorLeft"
 >;
 
-export interface ResolvedFileSelection {
-  readonly range: FileLineSelectionRange;
+export interface ResolvedFileSelection<T = FileLineSelectionRange> {
+  readonly range: T;
   readonly placement: FileSelectionPlacement;
+}
+
+function elementForNode(node: Node | null): Element | null {
+  if (!node) return null;
+  return node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+}
+
+function isEditableSelectionTarget(node: Node | null): boolean {
+  const element = elementForNode(node);
+  if (!element) return false;
+  return (
+    element.closest("input, textarea, [contenteditable=''], [contenteditable='true']") !== null
+  );
+}
+
+function pdfPageNumberForNode(node: Node | null): number | null {
+  const raw = elementForNode(node)?.closest<HTMLElement>("[data-pdf-page]")?.dataset.pdfPage;
+  if (!raw) return null;
+  const page = Number(raw);
+  return Number.isInteger(page) && page >= 1 ? page : null;
+}
+
+export function resolveDomTextSelection(
+  container: HTMLElement | null,
+): ResolvedFileSelection<FileTextSelection> | null {
+  if (!container) return null;
+  const selection = container.ownerDocument.defaultView?.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const domRange = selection.getRangeAt(0);
+  if (!container.contains(domRange.startContainer) || !container.contains(domRange.endContainer)) {
+    return null;
+  }
+  if (
+    isEditableSelectionTarget(domRange.startContainer) ||
+    isEditableSelectionTarget(domRange.endContainer)
+  ) {
+    return null;
+  }
+  const startElement = elementForNode(domRange.startContainer);
+  const endElement = elementForNode(domRange.endContainer);
+  if (
+    startElement?.closest("[data-file-line-selection-surface]") ||
+    endElement?.closest("[data-file-line-selection-surface]")
+  ) {
+    return null;
+  }
+  const text = selection.toString().trim();
+  if (text.length === 0) return null;
+  const bounds = container.getBoundingClientRect();
+  const rects = Array.from(domRange.getClientRects());
+  const placement =
+    resolveVisibleSelectionPlacement(bounds, rects) ??
+    resolveVisibleSelectionPlacement(bounds, [domRange.getBoundingClientRect()]);
+  if (!placement) return null;
+
+  const startPage = pdfPageNumberForNode(domRange.startContainer);
+  const endPage = pdfPageNumberForNode(domRange.endContainer);
+  let rangeLabel = "Selection";
+  let startIndex = 0;
+  let endIndex = 0;
+  if (startPage !== null || endPage !== null) {
+    const first = Math.min(startPage ?? endPage!, endPage ?? startPage!);
+    const last = Math.max(startPage ?? endPage!, endPage ?? startPage!);
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
+    rangeLabel = first === last ? `Page ${first}` : `Pages ${first} to ${last}`;
+    startIndex = first - 1;
+    endIndex = last - 1;
+  }
+
+  return {
+    range: { text, rangeLabel, startIndex, endIndex },
+    placement,
+  };
 }
 
 /** Whether any Pierre editor selection covers a non-empty character span. */
@@ -112,13 +192,13 @@ export function resolveMountedLineSelectionPlacement(
   return resolveVisibleSelectionPlacement(bounds, lineRects);
 }
 
-interface ActiveFileSelection {
+interface ActiveFileSelection<T = FileLineSelectionRange> {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
-  readonly value: ResolvedFileSelection;
+  readonly value: ResolvedFileSelection<T>;
 }
 
-export function FileSelectionToolbar({
+export function FileSelectionToolbar<T = FileLineSelectionRange>({
   container,
   disabled = false,
   resetKey,
@@ -133,11 +213,11 @@ export function FileSelectionToolbar({
   readonly resetKey?: string | number;
   readonly watchKeyboard?: boolean;
   readonly toolbarElementRef?: RefObject<HTMLDivElement | null>;
-  readonly resolveSelection: () => ResolvedFileSelection | null;
-  readonly onQuote: (range: FileLineSelectionRange) => void;
-  readonly onComment?: (range: FileLineSelectionRange) => void;
+  readonly resolveSelection: () => ResolvedFileSelection<T> | null;
+  readonly onQuote: (range: T) => void;
+  readonly onComment?: (range: T) => void;
 }) {
-  const [activeSelection, setActiveSelection] = useState<ActiveFileSelection | null>(null);
+  const [activeSelection, setActiveSelection] = useState<ActiveFileSelection<T> | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const gt = useGT();

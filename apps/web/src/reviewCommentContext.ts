@@ -101,6 +101,35 @@ export function buildFileReviewComment(input: {
   };
 }
 
+export function buildFileTextQuote(input: {
+  id: string;
+  filePath: string;
+  selectedText: string;
+  rangeLabel?: string | undefined;
+  startIndex?: number | undefined;
+  endIndex?: number | undefined;
+  fenceLanguage?: string | undefined;
+}): ReviewCommentContext {
+  const sectionId = `file:${input.filePath}`;
+  return {
+    id: input.id,
+    sectionId,
+    sectionTitle: resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      text: "",
+    }),
+    filePath: input.filePath,
+    startIndex: input.startIndex ?? 0,
+    endIndex: input.endIndex ?? 0,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
+    rangeLabel: input.rangeLabel ?? "Selection",
+    text: "",
+    diff: input.selectedText,
+    fenceLanguage: input.fenceLanguage ?? "text",
+  };
+}
+
 function stripTrailingNewline(value: string): string {
   return value.endsWith("\n") ? value.slice(0, -1) : value;
 }

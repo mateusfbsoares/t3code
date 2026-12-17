@@ -95,7 +95,11 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  buildFileTextQuote,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -143,8 +147,10 @@ import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnly
 import {
   type FileLineSelectionRange,
   FileSelectionToolbar,
+  type FileTextSelection,
   hasNonCollapsedEditorSelection,
   type ResolvedFileSelection,
+  resolveDomTextSelection,
   resolveEditorSelectedLineRange,
   resolveMountedLineSelectionPlacement,
   resolveVisibleSelectionPlacement,
@@ -1302,7 +1308,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
+      <div ref={setSurfaceElement} data-file-line-selection-surface="" className="flex min-h-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1521,6 +1527,24 @@ function FilePreviewPanelContent({
         contents: selection.contents,
       }),
     );
+  };
+  const [previewSurfaceContainer, setPreviewSurfaceContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const quotePreviewTextSelection = (selection: FileTextSelection) => {
+    if (!relativePath) return;
+    addReviewComment(
+      composerDraftTarget,
+      buildFileTextQuote({
+        id: nextFileCommentId(),
+        filePath: relativePath,
+        selectedText: selection.text,
+        rangeLabel: selection.rangeLabel,
+        startIndex: selection.startIndex,
+        endIndex: selection.endIndex,
+      }),
+    );
+    previewSurfaceContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
   };
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
@@ -2031,6 +2055,7 @@ function FilePreviewPanelContent({
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
+          ref={setPreviewSurfaceContainer}
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
           {mayOpenEditor ? (
@@ -2240,6 +2265,13 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
+          <FileSelectionToolbar<FileTextSelection>
+            container={previewSurfaceContainer}
+            disabled={!previewPath || isFolder}
+            resetKey={`${threadRef.threadId}:${previewPath ?? ""}:${renderMarkdown}:${renderTable}:${fileRefreshRevision}`}
+            resolveSelection={() => resolveDomTextSelection(previewSurfaceContainer)}
+            onQuote={quotePreviewTextSelection}
+          />
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
