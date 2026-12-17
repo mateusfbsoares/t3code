@@ -347,7 +347,32 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const current = useAssetUrlState(props.environmentId, resource, assetRevision);
+  // Promotion changes the grant type, not the PDF. Keep its canvas while the
+  // replacement grant loads. A refusal must still remove the document.
+  const documentId = JSON.stringify([
+    props.environmentId,
+    pdf ? "pdf" : resource._tag,
+    props.threadRef.threadId,
+    props.absolutePath,
+  ]);
+  const [shownPdf, setShownPdf] = useState<{
+    id: string;
+    asset: Extract<typeof current, { _tag: "Success" }>;
+  } | null>(null);
+  if (pdf && current._tag === "Success" && current.fileRevision !== undefined) {
+    if (
+      shownPdf?.id !== documentId ||
+      shownPdf.asset.url !== current.url ||
+      shownPdf.asset.fileRevision !== current.fileRevision
+    ) {
+      setShownPdf({ id: documentId, asset: current });
+    }
+  } else if (shownPdf && (shownPdf.id !== documentId || current._tag !== "Loading")) {
+    setShownPdf(null);
+  }
+  const assetUrl =
+    current._tag === "Loading" && shownPdf?.id === documentId ? shownPdf.asset : current;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -406,7 +431,6 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}

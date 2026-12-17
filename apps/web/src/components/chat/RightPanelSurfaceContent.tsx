@@ -314,12 +314,18 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
+      // A scratch draft changes workspace on first send. The PDF viewer below
+      // already keys each document by absolute path, so preserve its parent.
+      const workspaceKey =
+        surface.kind === "file" && /\.pdf$/i.test(surface.relativePath)
+          ? `pdf:${scopedThreadKey(threadRef)}`
+          : files.workspaceRoot;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel
             key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+              attachment ? `attachment:${attachment.id}` : workspaceKey
             }`}
             environmentId={props.environmentId}
             cwd={files.workspaceRoot ?? ""}
