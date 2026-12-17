@@ -300,8 +300,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         activeThreadRef,
         "inline",
       );
-      if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
-      else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
+      // Opening leaves focus where it is (e.g. the composer); only closing moves it back.
+      if (open && view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
