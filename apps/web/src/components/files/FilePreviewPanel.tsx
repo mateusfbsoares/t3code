@@ -90,7 +90,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -1308,7 +1308,11 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} data-file-line-selection-surface="" className="flex min-h-0 flex-1">
+      <div
+        ref={setSurfaceElement}
+        data-file-line-selection-surface=""
+        className="flex min-h-0 flex-1"
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1531,21 +1535,6 @@ function FilePreviewPanelContent({
   const [previewSurfaceContainer, setPreviewSurfaceContainer] = useState<HTMLDivElement | null>(
     null,
   );
-  const quotePreviewTextSelection = (selection: FileTextSelection) => {
-    if (!relativePath) return;
-    addReviewComment(
-      composerDraftTarget,
-      buildFileTextQuote({
-        id: nextFileCommentId(),
-        filePath: relativePath,
-        selectedText: selection.text,
-        rangeLabel: selection.rangeLabel,
-        startIndex: selection.startIndex,
-        endIndex: selection.endIndex,
-      }),
-    );
-    previewSurfaceContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
-  };
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
@@ -1807,6 +1796,31 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const quotePreviewTextSelection = (selection: FileTextSelection) => {
+    if (!relativePath) return;
+    // The first send gives a no-project draft its own directory. Keep both the
+    // open tab and the quote pointing at the file selected under the old root.
+    const filePath =
+      draft &&
+      absolutePath &&
+      !isHostPath(relativePath) &&
+      workspaceRelativeFilePath(cwd, serverConfig?.scratchWorkspaceRoot) === "."
+        ? absolutePath
+        : relativePath;
+    if (filePath !== relativePath) onNavigateFolder(filePath, filePath, false);
+    addReviewComment(
+      composerDraftTarget,
+      buildFileTextQuote({
+        id: nextFileCommentId(),
+        filePath,
+        selectedText: selection.text,
+        rangeLabel: selection.rangeLabel,
+        startIndex: selection.startIndex,
+        endIndex: selection.endIndex,
+      }),
+    );
+    previewSurfaceContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+  };
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;

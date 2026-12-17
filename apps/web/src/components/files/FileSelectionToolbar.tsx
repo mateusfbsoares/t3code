@@ -105,7 +105,6 @@ export function resolveDomTextSelection(
   if (startPage !== null || endPage !== null) {
     const first = Math.min(startPage ?? endPage!, endPage ?? startPage!);
     const last = Math.max(startPage ?? endPage!, endPage ?? startPage!);
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel = first === last ? `Page ${first}` : `Pages ${first} to ${last}`;
     startIndex = first - 1;
     endIndex = last - 1;
