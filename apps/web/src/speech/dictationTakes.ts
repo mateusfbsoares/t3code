@@ -1,4 +1,5 @@
 import { encodeSpeechPcm16, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 
@@ -7,6 +8,7 @@ import {
   useLocalStorage,
   writeLocalStorageValue,
 } from "../hooks/useLocalStorage";
+import type { AssistantCitationOccurrence } from "../components/chat/assistantCitationCommentDismissal";
 import { randomUUID } from "../lib/utils";
 
 // A take is the audio of one dictation, saved here while it records and removed once its
@@ -35,6 +37,13 @@ export interface DictationTake {
   readonly startedAt: number;
   readonly durationMs: number;
 }
+
+export interface SavedDictation {
+  readonly id: string;
+  readonly thenRecord: boolean;
+}
+
+export type CitedComment = Pick<AssistantCitationOccurrence, "baseHref" | "index">;
 
 /** Exclusive use of a take, across every tab and window, until it is kept or discarded. */
 export interface DictationTakeClaim {
@@ -232,6 +241,40 @@ export function awaitsContinuation(take: DictationTake): boolean {
 
 export function markContinued(take: DictationTake): void {
   continuedTakes.add(take.id);
+  if (requested?.id === take.id) requested = null;
+}
+
+let requested: SavedDictation | null = null;
+
+/** The field the take was dictated into is not on screen yet, so it recovers the take once it is. */
+export function requestRecovery(saved: SavedDictation): void {
+  requested = saved;
+  recoverable = [...recoverable];
+  for (const listener of listeners) listener();
+}
+
+export function requestedRecovery(take: DictationTake): SavedDictation | null {
+  return requested?.id === take.id ? requested : null;
+}
+
+const CitationOwner = Schema.fromJsonString(
+  Schema.Tuple([Schema.Literal("citation"), Schema.String, Schema.String, Schema.Number]),
+);
+const decodeCitationOwner = Schema.decodeUnknownOption(CitationOwner);
+
+/** A citation's comment is its own dictation target, inside the draft that holds the citation. */
+export function citationDictationKey(draftKey: string, citation: CitedComment): string {
+  return JSON.stringify(["citation", draftKey, citation.baseHref, citation.index]);
+}
+
+export function dictationDraft(ownerKey: string): {
+  readonly draftKey: string;
+  readonly citation: CitedComment | null;
+} {
+  const owner = Option.getOrNull(decodeCitationOwner(ownerKey));
+  if (!owner) return { draftKey: ownerKey, citation: null };
+  const [, draftKey, baseHref, index] = owner;
+  return { draftKey, citation: { baseHref, index } };
 }
 
 // `navigator.userActivation` can carry over from the page before a reload, so listen instead.

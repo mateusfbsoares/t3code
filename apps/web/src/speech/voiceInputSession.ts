@@ -32,7 +32,12 @@ import {
   createAppleSpeechVoiceInputPlatform,
   createBrowserVoiceInputPlatform,
 } from "./browserVoiceInput";
-import { beginDictationTake, claimDictationTake, type DictationTakeClaim } from "./dictationTakes";
+import {
+  beginDictationTake,
+  claimDictationTake,
+  type DictationTakeClaim,
+  type SavedDictation,
+} from "./dictationTakes";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
@@ -77,11 +82,6 @@ export type VoiceInputTarget = {
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
-};
-
-export type SavedDictation = {
-  readonly id: string;
-  readonly thenRecord: boolean;
 };
 
 export type VoiceInputSessionSnapshot = {

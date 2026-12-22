@@ -70,6 +70,7 @@ import {
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 
+import { citationDictationKey, type CitedComment } from "../speech/dictationTakes";
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
@@ -207,6 +208,8 @@ export interface ComposerPromptEditorHandle {
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
+  /** Opens the comment of a citation already in the draft, or returns false when it is gone. */
+  openCitationComment: (cited: CitedComment) => boolean;
   readSnapshot: () => {
     value: string;
     cursor: number;
@@ -626,12 +629,10 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const speechTarget: AssistantCitationSpeechTarget | undefined =
     voiceIdentity && citationVoiceDraft
       ? {
-          ownerKey: JSON.stringify([
-            "citation",
+          ownerKey: citationDictationKey(
             citationVoiceDraft.ownerScope ?? commentContext.draftKey,
-            voiceIdentity.baseHref,
-            voiceIdentity.index,
-          ]),
+            voiceIdentity,
+          ),
           label: citationVoiceDraft.label,
           persistentDraft: {
             readStoredText: () => {
@@ -2646,6 +2647,27 @@ function ComposerPromptEditorTiptapInner(
             voiceIdentity: resolveCitationVoiceIdentityAtRun(map, target, citation),
           });
         }
+      },
+      openCitationComment: (cited) => {
+        if (!editor) return false;
+        const map = serializeEditorDoc(editor.state.doc);
+        for (const run of map.runs) {
+          if (run.kind !== "token" || run.nodeName !== "composer-citation") continue;
+          const attrs = editor.state.doc.nodeAt(run.pmPos)?.attrs as
+            | { citeKey?: string; citation?: AssistantCitation }
+            | undefined;
+          const voiceIdentity = resolveCitationVoiceIdentityAtRun(map, run, attrs?.citation);
+          if (
+            !attrs?.citeKey ||
+            voiceIdentity?.baseHref !== cited.baseHref ||
+            voiceIdentity.index !== cited.index
+          )
+            continue;
+          const key = attrs.citeKey;
+          setOpenCitation((current) => (current?.key === key ? current : { key, voiceIdentity }));
+          return true;
+        }
+        return false;
       },
       readSnapshot,
       isCaretOnVisualEdge: (edge) => {

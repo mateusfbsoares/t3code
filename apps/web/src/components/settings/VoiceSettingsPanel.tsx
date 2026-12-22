@@ -1882,7 +1882,7 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("voice-continue-dictations")}
           devicePreference
-          description={gt`Go back to an unfinished dictation, add its transcript and start recording again. The microphone only opens by itself within 10 minutes of the interruption. When off, the composer asks first.`}
+          description={gt`Within 10 minutes of the interruption, go back to the dictation, add its transcript and start recording again. After that, or when off, the composer asks first.`}
           control={
             <Switch
               aria-label={gt`Continue unfinished dictations automatically`}

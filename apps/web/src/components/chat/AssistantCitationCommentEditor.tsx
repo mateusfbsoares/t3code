@@ -14,6 +14,7 @@ import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import { useRequestedDictationRecovery } from "./ComposerDictationRecovery";
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -103,6 +104,7 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
+  useRequestedDictationRecovery(speech);
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
   useEffect(() => {
