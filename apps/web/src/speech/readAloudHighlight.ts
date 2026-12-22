@@ -7,6 +7,7 @@ import {
   spokenWordAt,
   type ReadAloudCue,
 } from "@t3tools/shared/read-aloud";
+import { distanceToRect, type Point } from "../lib/lastPointer";
 import { isElementOfAnyWindow } from "../lib/ownerWindow";
 import { readAloudController } from "./readAloud";
 
@@ -345,6 +346,50 @@ export function readAloudSourceAt(id: string, markdown: string, node: Node, offs
         });
   if (!own) return from;
   return from !== null && from >= own.start && from < own.end ? from : own.start;
+}
+
+/** The visible spoken word nearest to a point in any of `sources`, as where it starts. */
+export function nearestSpokenWord(
+  sources: Iterable<HTMLElement>,
+  bounds: DOMRect,
+  point: Point,
+  skipCodeBlocks: boolean,
+) {
+  const visible = (rect: DOMRect) =>
+    rect.width > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom;
+  let nearest: { source: HTMLElement; node: Text; distance: number } | null = null;
+  for (const source of sources) {
+    const box = source.getBoundingClientRect();
+    if (!visible(box) || (nearest && distanceToRect(point, box) >= nearest.distance)) continue;
+    const range = source.ownerDocument.createRange();
+    const walker = source.ownerDocument.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!isText(node) || !node.data.trim()) continue;
+      const parent = node.parentElement;
+      if (parent?.closest(UNSPOKEN_SELECTOR) || (skipCodeBlocks && parent?.closest("pre")))
+        continue;
+      range.selectNodeContents(node);
+      for (const line of range.getClientRects()) {
+        if (!visible(line)) continue;
+        const distance = distanceToRect(point, line);
+        if (!nearest || distance < nearest.distance) nearest = { source, node, distance };
+      }
+    }
+  }
+  if (!nearest) return null;
+  const { source, node } = nearest;
+  const range = source.ownerDocument.createRange();
+  let word: { offset: number; distance: number } | null = null;
+  for (const match of node.data.matchAll(/\S+/g)) {
+    range.setStart(node, match.index);
+    range.setEnd(node, match.index + match[0].length);
+    for (const rect of range.getClientRects()) {
+      if (!visible(rect)) continue;
+      const distance = distanceToRect(point, rect);
+      if (!word || distance < word.distance) word = { offset: match.index, distance };
+    }
+  }
+  return word && { source, node, offset: word.offset };
 }
 
 /** The word under a pointer in message `id` while it is read aloud, as a DOM range. */
