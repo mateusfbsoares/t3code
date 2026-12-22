@@ -1,4 +1,4 @@
-import type { MessageId, RunId } from "@t3tools/contracts";
+import type { AssistantCitation, MessageId, RunId } from "@t3tools/contracts";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
@@ -32,7 +32,13 @@ export function observeTimelineRun(
   }
   return { observation, anchorMessageId: input.messageId };
 }
-import type { RunAttemptId } from "@t3tools/contracts";
+import {
+  AssistantCitation as AssistantCitationSchema,
+  type RunAttemptId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+const isAssistantCitation = Schema.is(AssistantCitationSchema);
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -91,11 +97,25 @@ export function timelineContentOverflowsViewport(
   return lastBottom > visibleScrollLength;
 }
 
+interface LandedQuote {
+  readonly citation: AssistantCitation;
+  readonly rowId: string;
+  readonly offsetWithinRow: number;
+}
+
 export interface RememberedTimelinePosition {
   readonly rowId: string;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
   readonly atEnd: boolean;
+  /** A sent prompt was held near the top, so `atEnd` only means its reply was short. */
+  readonly anchored?: boolean;
+  /** The latest prompt then; a newer one means the end moved on unseen. */
+  readonly lastPromptRowId?: string | undefined;
+  /** The opened quote this position still shows, highlighted again on return. */
+  readonly quote?: LandedQuote | undefined;
+  /** Read back after a reload or restart, when the row may not be loaded yet. */
+  readonly fromStorage?: boolean;
   readonly disclosures?: {
     readonly runs: ReadonlySet<RunId>;
     readonly workGroups: ReadonlySet<string>;
@@ -107,10 +127,135 @@ export interface RememberedTimelinePosition {
   };
 }
 
-const rememberedTimelinePositions = new Map<string, RememberedTimelinePosition>();
+const STORAGE_KEY = "t3code:timeline-positions:v1";
+const STORAGE_WRITE_DELAY_MS = 250;
+/** A smaller scroll away from an opened quote still counts as reading it. */
+const QUOTE_POSITION_TOLERANCE_PX = 40;
+const MAX_REMEMBERED_POSITIONS = 100;
+
+type StoredPosition = readonly [threadKey: string, position: Record<string, unknown>];
+
+function readStoredPositions(): StoredPosition[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
+    return Array.isArray(stored) ? stored : [];
+  } catch {
+    return [];
+  }
+}
+
+function encodePosition(position: RememberedTimelinePosition): Record<string, unknown> {
+  const { disclosures, fromStorage: _, ...rest } = position;
+  if (!disclosures) return rest;
+  return {
+    ...rest,
+    runs: [...disclosures.runs],
+    workGroups: [...disclosures.workGroups],
+    attempts: [...disclosures.attempts],
+    workGroupScroll: [...disclosures.workGroupState.scrollPositions],
+    workGroupExpanded: [...disclosures.workGroupState.expandedEntries],
+  };
+}
+
+function decodePosition(stored: Record<string, unknown>): RememberedTimelinePosition | null {
+  const { rowId, offsetWithinRow, scrollOffset, atEnd, anchored, lastPromptRowId } = stored;
+  const quote = stored.quote as LandedQuote | undefined;
+  if (
+    typeof rowId !== "string" ||
+    typeof offsetWithinRow !== "number" ||
+    typeof scrollOffset !== "number" ||
+    typeof atEnd !== "boolean"
+  ) {
+    return null;
+  }
+  const list = <T>(value: unknown) => (Array.isArray(value) ? (value as T[]) : []);
+  return {
+    rowId,
+    offsetWithinRow,
+    scrollOffset,
+    atEnd,
+    anchored: anchored === true,
+    lastPromptRowId: typeof lastPromptRowId === "string" ? lastPromptRowId : undefined,
+    ...(isAssistantCitation(quote?.citation) ? { quote } : {}),
+    fromStorage: true,
+    disclosures: {
+      runs: new Set(list<RunId>(stored.runs)),
+      workGroups: new Set(list<string>(stored.workGroups)),
+      attempts: new Set(list<RunAttemptId>(stored.attempts)),
+      workGroupState: {
+        scrollPositions: new Map(
+          list<[string, { readonly entryId: string; readonly offset: number }]>(
+            stored.workGroupScroll,
+          ),
+        ),
+        expandedEntries: new Set(list<string>(stored.workGroupExpanded)),
+      },
+    },
+  };
+}
+
+function loadStoredPositions() {
+  const positions = new Map<string, RememberedTimelinePosition>();
+  for (const entry of readStoredPositions()) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !entry[1]) continue;
+    const position = decodePosition(entry[1]);
+    if (position) positions.set(entry[0], position);
+  }
+  return positions;
+}
+
+const rememberedTimelinePositions = loadStoredPositions();
+const unsavedThreadKeys = new Set<string>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Writes only the threads this window moved, so another tab's positions survive. */
+export function saveTimelinePositions() {
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = null;
+  if (unsavedThreadKeys.size === 0) return;
+  const stored = new Map(readStoredPositions());
+  for (const threadKey of unsavedThreadKeys) {
+    const position = rememberedTimelinePositions.get(threadKey);
+    if (!position) continue;
+    stored.delete(threadKey);
+    stored.set(threadKey, encodePosition(position));
+  }
+  unsavedThreadKeys.clear();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([...stored].slice(-MAX_REMEMBERED_POSITIONS)));
+  } catch {
+    // Full or blocked storage only costs the position after a restart.
+  }
+}
+
+if (typeof window !== "undefined") window.addEventListener("pagehide", saveTimelinePositions);
 
 export function readTimelinePosition(threadKey: string) {
   return rememberedTimelinePositions.get(threadKey);
+}
+
+/** The end also moves when the composer resizes, so staying there keeps the quote too. */
+function showsSameQuote(previous: RememberedTimelinePosition, next: RememberedTimelinePosition) {
+  const quote = previous.quote;
+  if (!quote || previous.lastPromptRowId !== next.lastPromptRowId) return false;
+  return (
+    (previous.atEnd && next.atEnd) ||
+    (quote.rowId === next.rowId &&
+      Math.abs(quote.offsetWithinRow - next.offsetWithinRow) <= QUOTE_POSITION_TOLERANCE_PX)
+  );
+}
+
+/** Marks the thread's remembered position as showing a quote; saved now, as the app may close next. */
+export function rememberLandedQuote(threadKey: string, citation: AssistantCitation) {
+  const position = rememberedTimelinePositions.get(threadKey);
+  if (!position) return;
+  const { rowId, offsetWithinRow } = position;
+  rememberedTimelinePositions.set(threadKey, {
+    ...position,
+    quote: { citation, rowId, offsetWithinRow },
+  });
+  unsavedThreadKeys.add(threadKey);
+  saveTimelinePositions();
 }
 
 export function rememberTimelinePosition(
@@ -118,13 +263,17 @@ export function rememberTimelinePosition(
   position: RememberedTimelinePosition,
   liveFollowEnabled: boolean,
 ) {
+  const previous = rememberedTimelinePositions.get(threadKey);
   rememberedTimelinePositions.delete(threadKey);
   rememberedTimelinePositions.set(threadKey, {
     ...position,
+    quote: previous && showsSameQuote(previous, position) ? previous.quote : undefined,
     atEnd: liveFollowEnabled || position.atEnd,
   });
-  if (rememberedTimelinePositions.size > 100) {
+  if (rememberedTimelinePositions.size > MAX_REMEMBERED_POSITIONS) {
     const oldest = rememberedTimelinePositions.keys().next().value;
     if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);
   }
+  unsavedThreadKeys.add(threadKey);
+  saveTimer ??= setTimeout(saveTimelinePositions, STORAGE_WRITE_DELAY_MS);
 }

@@ -1167,6 +1167,67 @@ describe("MessagesTimeline messages", () => {
     expect(screen.text()).toContain("Latest answer.");
   });
 
+  it("pages history in to reopen at the exact stored position, and stays at the end", async () => {
+    using _settings = openThreadsAtLastUserMessage();
+    const turns = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, offset) => [
+        message(`Stored question ${from + offset}`, {}, `stored-q-${from + offset}`),
+        message(
+          `Stored answer ${from + offset}\n\n`.repeat(12),
+          { role: "assistant" },
+          `stored-a-${from + offset}`,
+        ),
+      ]).flat();
+    const position = { rowId: "entry-stored-a-3", offsetWithinRow: 45, scrollOffset: 0 };
+    const props = baseProps();
+    rememberTimelinePosition(
+      props.routeThreadKey,
+      { ...position, atEnd: false, fromStorage: true },
+      false,
+    );
+    function Paged() {
+      const [first, setFirst] = useState(20);
+      return (
+        <MessagesTimeline
+          {...props}
+          liveFollowEnabled={false}
+          timelineEntries={turns(first, 30)}
+          historyControls={{
+            hasMoreHistory: first > 0,
+            loading: false,
+            error: null,
+            onLoadEarlier: () => setTimeout(() => setFirst((value) => Math.max(0, value - 10)), 50),
+          }}
+        />
+      );
+    }
+    await using screen = await renderElement(<Paged />);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-stored-a-3"]');
+      expect(row).not.toBeNull();
+      expect(
+        Math.abs(viewport.getBoundingClientRect().top - row!.getBoundingClientRect().top - 45),
+      ).toBeLessThanOrEqual(2);
+      expect(getComputedStyle(viewport).visibility).toBe("visible");
+    });
+
+    const atEnd = baseProps();
+    rememberTimelinePosition(
+      atEnd.routeThreadKey,
+      { ...position, atEnd: true, lastPromptRowId: "entry-stored-q-29", fromStorage: true },
+      false,
+    );
+    await using _second = await renderElement(
+      <MessagesTimeline {...atEnd} timelineEntries={[...turns(20, 30)]} />,
+    );
+    await vi.waitFor(() => {
+      const end = atEnd.listRef.current!.getScrollableNode()!;
+      expect(end.scrollTop).toBeGreaterThan(0);
+      expect(end.scrollHeight - end.clientHeight - end.scrollTop).toBeLessThanOrEqual(2);
+    });
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';

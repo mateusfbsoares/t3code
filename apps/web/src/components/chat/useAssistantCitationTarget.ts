@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import type { AssistantCitationRequest, AssistantCitationTarget } from "./AssistantCitationSource";
+import { markCitationLanded } from "./landedCitations";
 import type { CitationPhase } from "./citationProcedure";
 
 const CITATION_SCROLL_KEYS = new Set([
@@ -67,6 +68,7 @@ export function useAssistantCitationTarget({
       activationRef,
       onComplete: () => {
         done = true;
+        markCitationLanded(next.key);
         // The thread-open follow can run after the scroll started.
         onManualNavigation();
         setSettlement({ target, dismissed: false });
@@ -89,6 +91,7 @@ export function useAssistantCitationTarget({
         activation.cancelScroll?.();
         if (!activation.scrolled && !done) onManualNavigation();
         done = true;
+        markCitationLanded(next.key);
         setSettlement({ target, dismissed: true });
         return true;
       };
@@ -163,6 +166,7 @@ export function useAssistantCitationTarget({
 
   return {
     target,
+    landed: settled !== null && !settled.dismissed,
     positioning,
     onListLoad,
     alwaysRender:

@@ -483,6 +483,7 @@ import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-run
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
+import { hasCitationLanded } from "./chat/landedCitations";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -824,8 +825,23 @@ export default function ChatView(props: ChatViewProps) {
   const citationActivation = poppedOut
     ? (popoutCitation?.activation ?? "")
     : (routeCitationKey ?? routeCitationHref ?? "");
+  // Decided when the visit starts, so a quote landing now keeps its highlight.
+  const [citationVisit, setCitationVisit] = useState(() => ({
+    routeThreadKey,
+    citationActivation,
+    landed: hasCitationLanded(citationActivation),
+  }));
+  let citationLandedBefore = citationVisit.landed;
+  if (
+    citationVisit.routeThreadKey !== routeThreadKey ||
+    citationVisit.citationActivation !== citationActivation
+  ) {
+    citationLandedBefore = hasCitationLanded(citationActivation);
+    setCitationVisit({ routeThreadKey, citationActivation, landed: citationLandedBefore });
+  }
   const citationRequest = (
     locationCitation &&
+    !citationLandedBefore &&
     locationCitation.environmentId === environmentId &&
     locationCitation.threadId === threadId
       ? { citation: locationCitation, key: citationActivation }
