@@ -197,7 +197,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
-import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useDictationShortcut, type DictationHandover } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -458,8 +458,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
-    /** Where to open the comment editor; null cites without asking for a comment. */
-    sourceAnchor: AssistantCitationSourceAnchor | null,
+    sourceAnchor: AssistantCitationSourceAnchor,
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
@@ -2516,16 +2515,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
-  const citeSelectionForDictation = () => {
-    const citation = citableSelectionRef?.current?.read();
-    if (!citation) return;
-    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+  const citeSelectionForDictation = (dictation: DictationHandover) => {
+    // Until a destination is chosen, the press sets the microphone up, which a comment cannot do.
+    if (speechInput.transcriptionEnvironmentLabel === null) return false;
+    const selection = citableSelectionRef?.current?.read();
+    if (!selection) return false;
+    if (selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
       toastManager.add({ type: "warning", title: gt`Selection is too long to cite` });
-      return;
+      return false;
     }
-    // Recording reads the draft and caret from the editor, so the citation must be in it by then.
-    const cited = flushSync(() => composerRef.current?.citeAssistantText(citation, null));
+    const cited =
+      composerRef.current?.citeAssistantText(selection.citation, {
+        ...selection.sourceAnchor,
+        dictation,
+      }) ?? false;
     if (cited) citableSelectionRef?.current?.clear();
+    return cited;
   };
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
@@ -4648,10 +4653,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
-          {
-            ensureLeadingBoundary: true,
-            ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
-          },
+          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
         ),
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.

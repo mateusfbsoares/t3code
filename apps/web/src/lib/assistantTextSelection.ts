@@ -1,5 +1,6 @@
 import { type AssistantCitation } from "@t3tools/contracts";
 
+import type { DictationHandover } from "~/speech/useDictationShortcut";
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 
 export {
@@ -20,6 +21,8 @@ export type AssistantCitationSourceAnchor = {
   viewport: HTMLElement;
   /** Where Cite was clicked, relative to `source`. */
   clickedAt?: { x: number; y: number };
+  /** The dictation shortcut cited it, so the comment starts recording. */
+  dictation?: DictationHandover;
 };
 
 export function findAssistantCitationSourceAnchor(

@@ -10,7 +10,7 @@ import {
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { useDictationShortcut } from "./useDictationShortcut";
+import { useDictationShortcut, type DictationHandover } from "./useDictationShortcut";
 import {
   useEnvironmentSpeechInput,
   type VoiceInputPersistentDraft,
@@ -27,6 +27,7 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  readonly handedOver?: DictationHandover | undefined;
 }) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
@@ -68,6 +69,7 @@ export function useTextFieldSpeech(input: {
     terminalOpen: false,
     modelPickerOpen: false,
     targetRef: input.textareaRef,
+    handedOver: input.handedOver,
   });
   return { ...speech, ownerKey: input.ownerKey, shortcutLabel };
 }

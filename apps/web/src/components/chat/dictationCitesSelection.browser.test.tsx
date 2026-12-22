@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -34,9 +34,8 @@ vi.mock(
   },
 );
 
-// What the composer hands over at the moment recording starts.
-type Draft = { text: string; selection: { start: number; end: number } };
-const recording = vi.hoisted(() => ({ drafts: [] as unknown[] }));
+// Which editor each recording starts in.
+const recording = vi.hoisted(() => ({ owners: [] as string[], stopped: [] as string[] }));
 vi.mock(import("~/speech/useEnvironmentSpeechInput"), async (original) => {
   const actual = await original();
   return {
@@ -44,17 +43,24 @@ vi.mock(import("~/speech/useEnvironmentSpeechInput"), async (original) => {
     useEnvironmentSpeechInput: (input) => ({
       ...actual.useEnvironmentSpeechInput(input),
       available: true,
-      start: async () => void recording.drafts.push(input.readDraft()),
+      transcriptionEnvironmentLabel: "This computer",
+      start: async () => void recording.owners.push(input.ownerKey),
+      bindRecording: () => ({
+        stop: async () => void recording.stopped.push(input.ownerKey),
+        cancel: () => {},
+      }),
     }),
   };
 });
 
-async function openThread(thread: FakeThread) {
-  recording.drafts = [];
+async function openThread(thread: FakeThread, settings: Partial<ClientSettings> = {}) {
+  recording.owners = [];
+  recording.stopped = [];
   const environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    ...settings,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -79,7 +85,10 @@ function highlight(node: Node) {
 
 const pressDictation = () => userEvent.keyboard("{Control>}{Shift>}d{/Shift}{/Control}");
 
-it("the dictation shortcut cites the highlighted reply before what is dictated", async () => {
+const isCitationComment = (owner: string) => owner.startsWith('["citation"');
+const commentBox = () => page.getByRole("textbox", { name: "Comment on selected text" });
+
+it("the dictation shortcut opens the comment on the highlighted reply and records there", async () => {
   const thread = threadWithHistory("thread-dictate-cite", 1);
   await using _app = await openThread(thread);
   const answer = page.getByText(`Answer 0 for ${thread.id}.`);
@@ -90,22 +99,37 @@ it("the dictation shortcut cites the highlighted reply before what is dictated",
   highlight(answer.element());
   await pressDictation();
 
-  await vi.waitFor(() => expect(recording.drafts).toHaveLength(1));
-  const draft = recording.drafts[0] as Draft;
-  expect(draft.text).toMatch(/^About this: \S/);
-  expect(draft.text).toContain("Answer");
-  // The transcript goes after the citation.
-  expect(draft.selection).toEqual({ start: draft.text.length, end: draft.text.length });
-  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe(draft.text);
+  await expect.element(commentBox()).toHaveFocus();
+  await vi.waitFor(() => expect(recording.owners).toHaveLength(1));
+  expect(recording.owners[0]).toSatisfy(isCitationComment);
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toMatch(
+    /^About this: \S.*Answer/,
+  );
   expect(getSelection()!.toString()).toBe("");
-  await expect
-    .element(page.getByRole("textbox", { name: "Comment on selected text" }))
-    .not.toBeInTheDocument();
 
-  // The highlight is used up, so dictating again cites nothing more.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(commentBox()).not.toBeInTheDocument();
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe("About this:");
+
+  // The highlight is used up, so dictating again goes to the composer.
   await pressDictation();
-  await vi.waitFor(() => expect(recording.drafts).toHaveLength(2));
-  expect((recording.drafts[1] as Draft).text).toBe(draft.text);
+  await vi.waitFor(() => expect(recording.owners).toHaveLength(2));
+  expect(recording.owners[1]).not.toSatisfy(isCitationComment);
+});
+
+it("releasing a held shortcut finishes the recording in the comment", async () => {
+  const thread = threadWithHistory("thread-dictate-hold", 1);
+  await using _app = await openThread(thread, { voiceShortcutMode: "hold" });
+  const answer = page.getByText(`Answer 0 for ${thread.id}.`);
+  await expect.element(answer).toBeVisible();
+
+  highlight(answer.element());
+  await userEvent.keyboard("{Control>}{Shift>}{d>}");
+  await vi.waitFor(() => expect(recording.owners).toHaveLength(1));
+  expect(recording.stopped).toEqual([]);
+  await userEvent.keyboard("{/d}{/Shift}{/Control}");
+  await vi.waitFor(() => expect(recording.stopped).toEqual(recording.owners));
+  expect(recording.stopped[0]).toSatisfy(isCitationComment);
 });
 
 it("dictation still starts, without a citation, when the highlight is too long", async () => {
@@ -120,7 +144,8 @@ it("dictation still starts, without a citation, when the highlight is too long",
   highlight(document.querySelector("[data-assistant-citation-source] p")!);
   await pressDictation();
 
-  await vi.waitFor(() => expect(recording.drafts).toHaveLength(1));
-  expect((recording.drafts[0] as Draft).text).toBe("");
+  await vi.waitFor(() => expect(recording.owners).toHaveLength(1));
+  expect(recording.owners[0]).not.toSatisfy(isCitationComment);
+  await expect.element(commentBox()).not.toBeInTheDocument();
   await expect.element(page.getByText("Selection is too long to cite").first()).toBeVisible();
 });

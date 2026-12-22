@@ -6,7 +6,7 @@ import { act, render } from "../../test/render";
 import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
-import { useDictationShortcut } from "./useDictationShortcut";
+import { useDictationShortcut, type DictationHandover } from "./useDictationShortcut";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
@@ -19,12 +19,14 @@ function Probe({
   subscribeKeys,
   onSubmitKey,
   citableSelection,
+  handedOver,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
   onSubmitKey?: (event: KeyboardEvent) => void;
   citableSelection?: ShortcutInput["citableSelection"];
+  handedOver?: ShortcutInput["handedOver"];
 }) {
   useDictationSubmissionShortcut({
     enabled: !!onSubmitKey,
@@ -38,6 +40,7 @@ function Probe({
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
     ...(citableSelection ? { citableSelection } : {}),
+    ...(handedOver ? { handedOver } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
@@ -296,28 +299,42 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   expect(speech.cancel).toHaveBeenCalledOnce();
 });
 
-it("cites the highlighted text before recording starts, and only then", async () => {
-  const speech = actions(true, "toggle");
-  const cite = vi.fn();
-  const citableSelection = { exists: () => true, cite };
-  await using screen = await render(<Probe speech={speech} citableSelection={citableSelection} />);
-  press();
-  expect(cite).toHaveBeenCalledOnce();
-  expect(cite.mock.invocationCallOrder[0]!).toBeLessThan(speech.start.mock.invocationCallOrder[0]!);
-
-  await screen.rerender(
-    <Probe
-      speech={{ ...speech, state: { ...speech.state, phase: "recording" } }}
-      citableSelection={citableSelection}
-    />,
+it("hands a dictation over to the comment it cites, which records once it is ready", async () => {
+  const speech = actions(true, "hold");
+  const comment = actions(false, "hold");
+  let handedOver: DictationHandover | undefined;
+  const cite = vi.fn((dictation: DictationHandover) => {
+    handedOver = dictation;
+    return true;
+  });
+  await using _composer = await render(
+    <Probe speech={speech} citableSelection={{ exists: () => true, cite }} />,
   );
   press();
-  expect(speech.stop).toHaveBeenCalledOnce();
   expect(cite).toHaveBeenCalledOnce();
+  await using box = await render(<Probe speech={comment} handedOver={handedOver} />);
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "D", code: "KeyD" }));
+  expect(comment.start).not.toHaveBeenCalled();
+
+  await box.rerender(<Probe speech={{ ...comment, available: true }} handedOver={handedOver} />);
+  expect(comment.start).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(comment.stop).toHaveBeenCalledOnce());
+  await box.rerender(<Probe speech={{ ...comment, start: vi.fn(comment.start) }} />);
+  expect(comment.start).toHaveBeenCalledOnce();
+  expect(speech.start).not.toHaveBeenCalled();
+});
+
+it("records in place when the highlight cannot be cited", async () => {
+  const speech = actions(true, "toggle");
+  await using _screen = await render(
+    <Probe speech={speech} citableSelection={{ exists: () => true, cite: () => false }} />,
+  );
+  press();
+  expect(speech.start).toHaveBeenCalledOnce();
 });
 
 it("cites nothing when dictation is unavailable", async () => {
-  const cite = vi.fn();
+  const cite = vi.fn(() => false);
   await using _screen = await render(
     <Probe speech={actions(false)} citableSelection={{ exists: () => true, cite }} />,
   );
@@ -330,10 +347,10 @@ it("dictates into the thread that has the highlight, not the main composer", asy
   const side = actions(true, "toggle");
   let highlighted = true;
   const targetRef = createRef<HTMLDivElement>();
-  const citableSelection = { exists: () => highlighted, cite: vi.fn() };
+  const citableSelection = { exists: () => highlighted, cite: vi.fn(() => false) };
   await using _screen = await render(
     <>
-      <Probe speech={main} citableSelection={{ exists: () => false, cite: vi.fn() }} />
+      <Probe speech={main} citableSelection={{ exists: () => false, cite: vi.fn(() => false) }} />
       <div ref={targetRef} />
       <Probe speech={side} targetRef={targetRef} citableSelection={citableSelection} />
     </>,

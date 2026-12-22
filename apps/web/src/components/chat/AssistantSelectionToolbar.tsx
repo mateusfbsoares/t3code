@@ -41,7 +41,7 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread
 /** Reads the highlighted reply text on demand, also while the toolbar itself is not showing. */
 export type CitableSelectionHandle = {
   /** The highlighted text, or null when nothing citable is highlighted on screen. */
-  read: () => AssistantCitation | null;
+  read: () => { citation: AssistantCitation; sourceAnchor: AssistantCitationSourceAnchor } | null;
   clear: () => void;
 };
 
@@ -101,10 +101,13 @@ export function AssistantSelectionToolbar({
         return null;
       }
       return {
-        version: 1,
-        ...threadRef,
-        messageId: MessageId.make(messageId),
-        ...captured.selector,
+        citation: {
+          version: 1,
+          ...threadRef,
+          messageId: MessageId.make(messageId),
+          ...captured.selector,
+        },
+        sourceAnchor: { source: captured.source, range: captured.range, viewport },
       };
     },
     clear: () => {
