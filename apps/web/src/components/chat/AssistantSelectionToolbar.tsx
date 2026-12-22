@@ -17,14 +17,15 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { useClientSettings } from "~/hooks/useSettings";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { useClientSettings } from "~/hooks/useSettings";
 import { distanceToRect, lastPointer, type Point, trackPointer } from "~/lib/lastPointer";
+import { nearestSpokenWord } from "~/speech/readAloudHighlight";
 import {
   isSelectionRectVisible,
   observeSelectionActions,
@@ -33,7 +34,6 @@ import {
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { nearestSpokenWord } from "~/speech/readAloudHighlight";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
