@@ -10,7 +10,7 @@ import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
-import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { requestWorkspaceContentFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -3394,6 +3394,15 @@ export default function ChatView(props: ChatViewProps) {
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
+      },
+      "chat.focusMain": ({ event }) => {
+        if (event.repeat) return;
+        if (rightPanelMaximized) {
+          toggleRightPanelMaximizedStable();
+          requestWorkspaceContentFocus(view.document);
+          return;
+        }
+        focusComposerStable();
       },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();

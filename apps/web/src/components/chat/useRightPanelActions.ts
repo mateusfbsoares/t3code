@@ -350,10 +350,58 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable, view],
   );
 
+  const focusRightPanel = () => {
+    if (!activeThreadRef) return false;
+    const state = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    if (state.surfaces.length === 0) return false;
+    if (!state.isOpen) {
+      const targetId = state.activeSurfaceId ?? state.surfaces[0]?.id;
+      if (!targetId) return false;
+      useRightPanelStore.getState().activateSurface(activeThreadRef, targetId);
+      return;
+    }
+    requestWorkspaceFocus({ area: "panel" }, view.document);
+  };
+  const cycleRightPanelTab = (delta: 1 | -1) => {
+    if (!activeThreadRef) return false;
+    const state = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    if (!state.isOpen || state.surfaces.length < 2) return false;
+    const currentIndex = state.surfaces.findIndex(
+      (surface) => surface.id === state.activeSurfaceId,
+    );
+    const nextIndex =
+      currentIndex === -1
+        ? delta === 1
+          ? 0
+          : state.surfaces.length - 1
+        : (currentIndex + delta + state.surfaces.length) % state.surfaces.length;
+    const nextSurface = state.surfaces[nextIndex];
+    if (!nextSurface) return false;
+    useRightPanelStore.getState().activateSurface(activeThreadRef, nextSurface.id);
+  };
+
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
     "rightPanel.toggleMaximized": ({ event }) => {
       if (!event.repeat) toggleRightPanelMaximized();
+    },
+    "rightPanel.focus": ({ event }) => {
+      if (event.repeat) return;
+      return focusRightPanel();
+    },
+    "rightPanel.nextTab": ({ event }) => {
+      if (event.repeat) return;
+      return cycleRightPanelTab(1);
+    },
+    "rightPanel.previousTab": ({ event }) => {
+      if (event.repeat) return;
+      return cycleRightPanelTab(-1);
     },
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),
