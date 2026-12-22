@@ -173,6 +173,7 @@ import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+import { useThreadSnippet } from "./threadSnippetStore";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -333,6 +334,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  snippetText,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -351,6 +353,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  snippetText: string | null;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -376,6 +379,15 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
+        {snippetText ? (
+          <div
+            data-testid="sidebar-hover-snippet"
+            className="line-clamp-2 text-xs text-muted-foreground"
+            dir={textDirection(snippetText) ?? "auto"}
+          >
+            {snippetText}
+          </div>
+        ) : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             {project ? (
@@ -1153,6 +1165,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : formatModelSlugName(thread.modelSelection.model);
 
+  const threadSnippet = useThreadSnippet({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    updatedAt: thread.updatedAt,
+    enabled: !props.preview && (thread.itemCount > 0 || thread.visibleItemCount > 0),
+  });
+  const threadSnippetText =
+    threadSnippet === null
+      ? null
+      : threadSnippet.role === "user"
+        ? gt`You: ${{ text: threadSnippet.text }}`
+        : threadSnippet.text;
+
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
@@ -1170,6 +1195,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      snippetText={threadSnippetText}
     />
   );
 
@@ -1855,17 +1881,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       {renderLine("bottom", tokensFor("bottom"))}
     </div>
   );
+  const threadSnippetLine =
+    threadSnippetText !== null ? (
+      <p
+        data-testid="sidebar-thread-snippet"
+        className="mt-0.5 h-4 truncate text-xs leading-4 text-sidebar-muted-foreground/75"
+        dir={textDirection(threadSnippetText) ?? "auto"}
+      >
+        {threadSnippetText}
+      </p>
+    ) : null;
   const titleLineItems = renderLine("middle", tokensFor("middle"));
   // Matches the rendered height so content-visibility reserves the right space before a row paints.
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
-  const cardHeight = `${sidebarCardHeightRem({
-    middleFolds,
-    bottomFolds,
-    titleLine,
-    reservesWrappedTitle: titleWraps && !titleGrows,
-  })}rem`;
+  const cardHeight = `${
+    sidebarCardHeightRem({
+      middleFolds,
+      bottomFolds,
+      titleLine,
+      reservesWrappedTitle: titleWraps && !titleGrows,
+    }) + (threadSnippetLine !== null ? 1.125 : 0)
+  }rem`;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -2156,6 +2194,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {props.sweepAction !== null ? dragDestination : null}
           </div>
+          {multiline ? threadSnippetLine : null}
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
       </li>
@@ -2345,6 +2384,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {titleLineItems}
             </div>
           )}
+          {threadSnippetLine}
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
@@ -2457,6 +2497,19 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     },
     addFolders: () => {},
   });
+  const gt = useGT();
+  const searchSnippet = useThreadSnippet({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    updatedAt: thread.updatedAt,
+    enabled: thread.itemCount > 0 || thread.visibleItemCount > 0,
+  });
+  const searchSnippetText =
+    searchSnippet === null
+      ? null
+      : searchSnippet.role === "user"
+        ? gt`You: ${{ text: searchSnippet.text }}`
+        : searchSnippet.text;
   return (
     <li
       ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
@@ -2481,6 +2534,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            snippetText={searchSnippetText}
           />
         }
         render={
