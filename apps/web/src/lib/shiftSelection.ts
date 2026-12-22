@@ -4,6 +4,8 @@ import type { SelectionPoint } from "./selectionActions";
 
 /** Movement that tells highlighting from a hand resting on the mouse while typing capitals. */
 const START_DISTANCE_PX = 8;
+/** Holding Shift longer than this without moving is not a tap. */
+const TAP_MS = 500;
 const UNSELECTABLE_SELECTOR =
   'input, textarea, select, button, [role="button"], [role="textbox"], [role="toolbar"], [contenteditable]:not([contenteditable="false"])';
 
@@ -58,7 +60,7 @@ function verticalScrollerAt(view: Window, point: SelectionPoint): Element | null
 /**
  * Highlights text by moving the mouse with Shift held, without pressing a button. Letting go of
  * Shift, or adding Ctrl, Alt or Cmd for a shortcut, keeps the highlight. Escape, or typing a
- * capital letter, puts back the selection from before.
+ * capital letter, puts back the selection from before. Tapping Shift on its own clears it.
  */
 export function startShiftSelection(view: Window): () => void {
   const doc = view.document;
@@ -67,6 +69,8 @@ export function startShiftSelection(view: Window): () => void {
   let pointer: SelectionPoint | null = null;
   // Where the pointer was when Shift went down; null while Shift is up.
   let origin: SelectionPoint | null = null;
+  // When Shift went down; null once anything else happens before it comes up.
+  let tapStart: number | null = null;
   let active: { anchor: Caret; undo: () => void; wheel: AbortController } | null = null;
 
   const announce = (detail: ShiftSelectionPhase) =>
@@ -118,6 +122,25 @@ export function startShiftSelection(view: Window): () => void {
     stop(null);
   };
 
+  const clearSelection = () => {
+    const field = doc.activeElement;
+    if (field?.matches("input, textarea")) {
+      const { selectionStart, selectionEnd } = field as HTMLTextAreaElement;
+      if (selectionStart !== null && selectionStart !== selectionEnd) {
+        (field as HTMLTextAreaElement).setSelectionRange(selectionEnd, selectionEnd);
+        return;
+      }
+    }
+    const selection = view.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    // A composer keeps its caret, after the text that was selected.
+    if (isEditableFocused(doc.activeElement) && doc.activeElement?.contains(selection.focusNode)) {
+      selection.collapseToEnd();
+    } else {
+      selection.removeAllRanges();
+    }
+  };
+
   const extend = (point: SelectionPoint) => {
     if (!active) return;
     const caret = selectableCaretAt(view, point);
@@ -161,6 +184,7 @@ export function startShiftSelection(view: Window): () => void {
     const anchor = selectableCaretAt(view, from);
     if (!anchor) return false;
     const wheel = new AbortController();
+    tapStart = null;
     active = { anchor, undo: saveSelection(), wheel };
     view.addEventListener("wheel", onWheel, {
       capture: true,
@@ -175,9 +199,13 @@ export function startShiftSelection(view: Window): () => void {
     "keydown",
     (event) => {
       if (event.key === "Shift") {
-        if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) origin ??= pointer;
+        if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          origin ??= pointer;
+          tapStart = event.timeStamp;
+        }
         return;
       }
+      tapStart = null;
       if (!origin) return;
       if (event.ctrlKey || event.altKey || event.metaKey) {
         keep();
@@ -194,7 +222,10 @@ export function startShiftSelection(view: Window): () => void {
   view.addEventListener(
     "keyup",
     (event) => {
-      if (event.key === "Shift") keep();
+      if (event.key !== "Shift") return;
+      keep();
+      if (tapStart !== null && event.timeStamp - tapStart < TAP_MS) clearSelection();
+      tapStart = null;
     },
     options,
   );
@@ -219,8 +250,13 @@ export function startShiftSelection(view: Window): () => void {
     },
     { ...options, passive: true },
   );
-  view.addEventListener("pointerdown", () => stop(null), options);
-  view.addEventListener("blur", () => stop(null), { signal: listening.signal });
+  const interrupt = () => {
+    tapStart = null;
+    stop(null);
+  };
+  view.addEventListener("pointerdown", interrupt, options);
+  view.addEventListener("blur", interrupt, { signal: listening.signal });
+  view.addEventListener("wheel", () => (tapStart = null), { ...options, passive: true });
 
   return () => {
     stop(null);
