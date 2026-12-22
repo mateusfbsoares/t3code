@@ -183,6 +183,7 @@ export default function ReadOnlySourcePreview(props: {
     <div
       ref={wrapper}
       className="contents"
+      data-file-line-selection-surface={onQuoteSelection ? "" : undefined}
       aria-keyshortcuts="Space Shift+Space"
       onCopy={copySelection}
       onKeyDown={selectAllSource}

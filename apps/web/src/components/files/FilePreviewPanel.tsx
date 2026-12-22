@@ -92,12 +92,16 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  buildFileTextQuote,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -145,8 +149,10 @@ import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnly
 import {
   type FileLineSelectionRange,
   FileSelectionToolbar,
+  type FileTextSelection,
   hasNonCollapsedEditorSelection,
   type ResolvedFileSelection,
+  resolveDomTextSelection,
   resolveEditorSelectedLineRange,
   resolveMountedLineSelectionPlacement,
   resolveVisibleSelectionPlacement,
@@ -348,7 +354,32 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const current = useAssetUrlState(props.environmentId, resource, assetRevision);
+  // Promotion changes the grant type, not the PDF. Keep its canvas while the
+  // replacement grant loads. A refusal must still remove the document.
+  const documentId = JSON.stringify([
+    props.environmentId,
+    pdf ? "pdf" : resource._tag,
+    props.threadRef.threadId,
+    props.absolutePath,
+  ]);
+  const [shownPdf, setShownPdf] = useState<{
+    id: string;
+    asset: Extract<typeof current, { _tag: "Success" }>;
+  } | null>(null);
+  if (pdf && current._tag === "Success" && current.fileRevision !== undefined) {
+    if (
+      shownPdf?.id !== documentId ||
+      shownPdf.asset.url !== current.url ||
+      shownPdf.asset.fileRevision !== current.fileRevision
+    ) {
+      setShownPdf({ id: documentId, asset: current });
+    }
+  } else if (shownPdf && (shownPdf.id !== documentId || current._tag !== "Loading")) {
+    setShownPdf(null);
+  }
+  const assetUrl =
+    current._tag === "Loading" && shownPdf?.id === documentId ? shownPdf.asset : current;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -407,7 +438,6 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
@@ -1348,7 +1378,11 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
+      <div
+        ref={setSurfaceElement}
+        data-file-line-selection-surface=""
+        className="flex min-h-0 flex-1"
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1569,6 +1603,9 @@ function FilePreviewPanelContent({
       }),
     );
   };
+  const [previewSurfaceContainer, setPreviewSurfaceContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
@@ -1583,6 +1620,10 @@ function FilePreviewPanelContent({
   const canRevealInFileManager = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.shellRevealInFileManager === true,
+  );
+  const scratchWorkspaceRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
   );
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const previewAvailable = usePreviewAvailable(environmentId);
@@ -1833,6 +1874,31 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const quotePreviewTextSelection = (selection: FileTextSelection) => {
+    if (!relativePath) return;
+    // The first send gives a no-project draft its own directory. Keep both the
+    // open tab and the quote pointing at the file selected under the old root.
+    const filePath =
+      draft &&
+      absolutePath &&
+      !isHostPath(relativePath) &&
+      workspaceRelativeFilePath(cwd, scratchWorkspaceRoot) === "."
+        ? absolutePath
+        : relativePath;
+    if (filePath !== relativePath) onNavigateFolder(filePath, filePath, false);
+    addReviewComment(
+      composerDraftTarget,
+      buildFileTextQuote({
+        id: nextFileCommentId(),
+        filePath,
+        selectedText: selection.text,
+        rangeLabel: selection.rangeLabel,
+        startIndex: selection.startIndex,
+        endIndex: selection.endIndex,
+      }),
+    );
+    previewSurfaceContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+  };
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -2097,6 +2163,7 @@ function FilePreviewPanelContent({
         )}
       >
         <div
+          ref={setPreviewSurfaceContainer}
           className={cn(
             "min-w-0 flex-1 flex-col overflow-hidden",
             previewPath
@@ -2344,6 +2411,13 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
+          <FileSelectionToolbar<FileTextSelection>
+            container={previewSurfaceContainer}
+            disabled={!previewPath || isFolder}
+            resetKey={`${threadRef.threadId}:${previewPath ?? ""}:${renderMarkdown}:${renderTable}:${fileRefreshRevision}`}
+            resolveSelection={() => resolveDomTextSelection(previewSurfaceContainer)}
+            onQuote={quotePreviewTextSelection}
+          />
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>

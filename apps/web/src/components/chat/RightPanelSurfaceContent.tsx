@@ -158,12 +158,16 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
     .map((panel) => {
       const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      // A scratch draft changes workspace on first send. The PDF viewer below
+      // already keys each document by absolute path, so preserve its parent.
+      const workspaceKey =
+        panel.kind === "file" && /\.pdf$/i.test(panel.relativePath)
+          ? `pdf:${scope}`
+          : files.workspaceRoot;
       return {
         panel,
         attachment,
-        key: `${props.environmentId}:${
-          attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-        }`,
+        key: `${props.environmentId}:${attachment ? `attachment:${attachment.id}` : workspaceKey}`,
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
