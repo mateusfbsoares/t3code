@@ -47,17 +47,20 @@ type ShortcutInput = {
   previewFocus?: boolean;
   /** When set, the chord targets this editor only while it has focus. */
   targetRef?: RefObject<HTMLElement | null>;
+  /** Reply text highlighted in this editor's thread. A new dictation goes here and cites it first. */
+  citableSelection?: { exists: () => boolean; cite: () => void };
   /** An editor outside this document reports whether it holds the keyboard. */
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
 };
 
-// Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
+// Several editors can bind the chord; the busy one, then the one whose thread has
+// text highlighted, then the focused one, then the untargeted one wins.
 type ShortcutTargets = Map<symbol, () => ShortcutInput>;
 const targetsByWindow = new WeakMap<Window, ShortcutTargets>();
 
-function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
+function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window, event: KeyboardEvent) {
   const entries = [...targets];
   const busy = entries.find(([, read]) => {
     const phase = read().speech.state.phase;
@@ -66,6 +69,10 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   if (busy) return busy[0] === id;
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
+    // Escape never starts a dictation, so a highlight must not change who handles it.
+    (event.key === "Escape"
+      ? undefined
+      : entries.find(([, read]) => !read().disabled && read().citableSelection?.exists())) ??
     entries.find(([, read]) => read().targetRef?.current?.contains(view.document.activeElement));
   if (focused) return focused[0] === id;
   return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
@@ -198,7 +205,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     targets.set(id.current, () => current.current);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!ownsShortcut(targets, id.current, view)) return;
+      if (!ownsShortcut(targets, id.current, view, event)) return;
       if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
       if (
@@ -250,6 +257,8 @@ export function useDictationShortcut(input: ShortcutInput) {
         void speech.stop();
         return;
       }
+      // Before recording, so the transcript lands after the citation.
+      current.current.citableSelection?.cite();
       beginHold({
         view,
         generation: holdGeneration,

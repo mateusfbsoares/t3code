@@ -57,6 +57,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -311,6 +312,7 @@ import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+import type { CitableSelectionHandle } from "./AssistantSelectionToolbar";
 import { toastManager } from "../ui/toast";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
@@ -456,7 +458,8 @@ export interface ChatComposerHandle {
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
+    /** Where to open the comment editor; null cites without asking for a comment. */
+    sourceAnchor: AssistantCitationSourceAnchor | null,
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
@@ -593,6 +596,7 @@ export interface ChatComposerProps {
   composerFilesRef: React.RefObject<ComposerFileAttachment[]>;
   composerTerminalContextsRef: React.RefObject<TerminalContextDraft[]>;
   composerRef: React.RefObject<ChatComposerHandle | null>;
+  citableSelectionRef?: React.RefObject<CitableSelectionHandle | null>;
   onPageScrollKeyDown: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
@@ -794,6 +798,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onComposerOverlayHeightChange,
     promptRef,
     composerRef,
+    citableSelectionRef,
     composerImagesRef,
     composerFilesRef,
     composerTerminalContextsRef,
@@ -2511,6 +2516,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  const citeSelectionForDictation = () => {
+    const citation = citableSelectionRef?.current?.read();
+    if (!citation) return;
+    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      toastManager.add({ type: "warning", title: gt`Selection is too long to cite` });
+      return;
+    }
+    // Recording reads the draft and caret from the editor, so the citation must be in it by then.
+    const cited = flushSync(() => composerRef.current?.citeAssistantText(citation, null));
+    if (cited) citableSelectionRef?.current?.clear();
+  };
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2518,6 +2534,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
+    citableSelection: {
+      exists: () => Boolean(citableSelectionRef?.current?.read()),
+      cite: citeSelectionForDictation,
+    },
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
   const dictationLevelFloats =
@@ -4628,7 +4648,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
           "cursor",
-          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
+          {
+            ensureLeadingBoundary: true,
+            ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
+          },
         ),
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.

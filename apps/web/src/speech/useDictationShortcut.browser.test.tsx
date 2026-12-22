@@ -18,11 +18,13 @@ function Probe({
   targetRef,
   subscribeKeys,
   onSubmitKey,
+  citableSelection,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
   onSubmitKey?: (event: KeyboardEvent) => void;
+  citableSelection?: ShortcutInput["citableSelection"];
 }) {
   useDictationSubmissionShortcut({
     enabled: !!onSubmitKey,
@@ -35,6 +37,7 @@ function Probe({
     terminalOpen: false,
     modelPickerOpen: false,
     ...(targetRef ? { targetRef } : {}),
+    ...(citableSelection ? { citableSelection } : {}),
     ...(subscribeKeys ? { subscribeKeys, ownsFocus: () => true } : {}),
   });
   return null;
@@ -291,4 +294,54 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
+it("cites the highlighted text before recording starts, and only then", async () => {
+  const speech = actions(true, "toggle");
+  const cite = vi.fn();
+  const citableSelection = { exists: () => true, cite };
+  await using screen = await render(<Probe speech={speech} citableSelection={citableSelection} />);
+  press();
+  expect(cite).toHaveBeenCalledOnce();
+  expect(cite.mock.invocationCallOrder[0]!).toBeLessThan(speech.start.mock.invocationCallOrder[0]!);
+
+  await screen.rerender(
+    <Probe
+      speech={{ ...speech, state: { ...speech.state, phase: "recording" } }}
+      citableSelection={citableSelection}
+    />,
+  );
+  press();
+  expect(speech.stop).toHaveBeenCalledOnce();
+  expect(cite).toHaveBeenCalledOnce();
+});
+
+it("cites nothing when dictation is unavailable", async () => {
+  const cite = vi.fn();
+  await using _screen = await render(
+    <Probe speech={actions(false)} citableSelection={{ exists: () => true, cite }} />,
+  );
+  press();
+  expect(cite).not.toHaveBeenCalled();
+});
+
+it("dictates into the thread that has the highlight, not the main composer", async () => {
+  const main = actions(true, "toggle");
+  const side = actions(true, "toggle");
+  let highlighted = true;
+  const targetRef = createRef<HTMLDivElement>();
+  const citableSelection = { exists: () => highlighted, cite: vi.fn() };
+  await using _screen = await render(
+    <>
+      <Probe speech={main} citableSelection={{ exists: () => false, cite: vi.fn() }} />
+      <div ref={targetRef} />
+      <Probe speech={side} targetRef={targetRef} citableSelection={citableSelection} />
+    </>,
+  );
+  press();
+  expect(side.start).toHaveBeenCalledOnce();
+  expect(main.start).not.toHaveBeenCalled();
+  highlighted = false;
+  press();
+  expect(main.start).toHaveBeenCalledOnce();
 });
