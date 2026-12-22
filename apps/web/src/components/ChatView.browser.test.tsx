@@ -40,6 +40,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
@@ -1393,6 +1394,81 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await userEvent.click(betaRow);
   await expect.element(editor).toHaveFocus();
 });
+
+it.each(["row click", "keyboard"] as const)(
+  "returning to a thread focuses the chat that had focus before leaving by %s",
+  async (leaveBy) => {
+    await page.viewport(1400, 900);
+    const slug = leaveBy.replaceAll(" ", "-");
+    const parent = threadWithHistory(`return-parent-${slug}`, 1);
+    const sideChat = { ...threadWithHistory(`return-side-${slug}`, 1), sideChatOf: parent.id };
+    const other = threadWithHistory(`return-other-${slug}`, 1);
+    using _environment = installFakeEnvironment([parent, sideChat, other]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+    );
+    await router.load();
+    // The app starts this outside AppRoot.
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    act(() =>
+      useRightPanelStore
+        .getState()
+        .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+    );
+    await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+    const open = async (threadId: ThreadId) => {
+      if (leaveBy === "row click") {
+        const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
+        await userEvent.click(
+          document.querySelector(`[role="button"][data-sidebar-row="${key}"]`)!,
+        );
+      } else {
+        // A shortcut leaves focus in the chat until it unmounts.
+        await router.navigate({ to: `/${ENVIRONMENT_ID}/${threadId}` });
+      }
+      await expect.element(page.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+    };
+    const mainEditor = page.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
+    const sideEditor = page.getByRole("textbox", {
+      name: `Message ${sideChat.title}`,
+      exact: true,
+    });
+    const otherEditor = page.getByRole("textbox", { name: `Message ${other.title}`, exact: true });
+
+    for (const editor of [sideEditor, mainEditor, sideEditor]) {
+      await userEvent.click(editor);
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(editor).toHaveFocus();
+    }
+
+    // Reading the side chat counts too, and so does a second trip without touching it.
+    await userEvent.click(page.getByText(`Answer 0 for ${sideChat.id}.`));
+    for (let trip = 0; trip < 2; trip += 1) {
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(sideEditor).toHaveFocus();
+    }
+
+    // A side chat closed meanwhile leaves the main chat's composer.
+    await open(other.id);
+    act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, parent.id)));
+    await open(parent.id);
+    await expect.element(mainEditor).toHaveFocus();
+  },
+);
 
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
   await page.viewport(1400, 900);
