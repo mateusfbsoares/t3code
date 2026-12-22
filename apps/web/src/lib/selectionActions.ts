@@ -1,3 +1,5 @@
+import { SHIFT_SELECTION_EVENT, type ShiftSelectionPhase } from "./shiftSelection";
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
@@ -209,7 +211,21 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
 
+  // Holding Shift stands in for the held mouse button, and its release for the button's.
+  const onShiftSelection = (event: Event) => {
+    const { detail } = event as CustomEvent<ShiftSelectionPhase>;
+    cancel();
+    if (detail.phase === "start") {
+      pointerDown = true;
+      onDismiss("interaction");
+    } else if (detail.release) {
+      dismissed = false;
+      schedule(0, detail.release);
+    }
+  };
+
   document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener(SHIFT_SELECTION_EVENT, onShiftSelection);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
@@ -238,6 +254,7 @@ export function observeSelectionActions({
     dispose() {
       cancel();
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener(SHIFT_SELECTION_EVENT, onShiftSelection);
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
