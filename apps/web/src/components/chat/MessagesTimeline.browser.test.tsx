@@ -1500,6 +1500,126 @@ describe("MessagesTimeline citations", () => {
     );
   }
 
+  function AnchoredTurnTimeline({
+    entries,
+    onFollow,
+  }: {
+    entries: Entry[];
+    onFollow: (follow: ReturnType<typeof useTimelineFollow>) => void;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const threadKey = staticProps.routeThreadKey;
+    const [anchor, setTimelineAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey, messageId: null });
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey: threadKey,
+      activeThreadKey: threadKey,
+      isServerThread: false,
+      serverProjection: null,
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: anchor.messageId,
+      setTimelineAnchor,
+    });
+    onFollow(follow);
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          timelineEntries={entries}
+          anchorMessageId={anchor.messageId}
+          onAnchorReady={follow.onTimelineAnchorReadyStable}
+          onAnchorSizeChanged={follow.onTimelineAnchorSizeChangedStable}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+      </div>
+    );
+  }
+
+  async function renderAnchoredTurn() {
+    setup();
+    const history = Array.from({ length: 10 }, (_, index) => [
+      message(`Question ${index}`, {}, `anchor-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `anchor-assistant-${index}`),
+    ]).flat();
+    const prompt = message("New prompt", {}, "anchor-prompt");
+    const reply = (paragraphs: number) =>
+      message(
+        Array.from({ length: paragraphs }, (_, index) => `Paragraph ${index}`).join("\n\n"),
+        { role: "assistant" },
+        "anchor-reply",
+      );
+    let follow!: ReturnType<typeof useTimelineFollow>;
+    const element = (entries: Entry[]) => (
+      <AnchoredTurnTimeline
+        entries={entries}
+        onFollow={(value) => {
+          follow = value;
+        }}
+      />
+    );
+    const screen = await renderElement(element(history));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 700));
+    const promptTop = () => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-anchor-prompt"]');
+      return row
+        ? Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : null;
+    };
+    const show = async (...entries: Entry[]) => {
+      await screen.rerender(element([...history, prompt, ...entries]));
+      await settle();
+      return promptTop();
+    };
+    await act(async () => follow.anchorNewTurn("thread", MessageId.make("anchor-prompt")));
+    const anchoredTop = await show();
+    expect(anchoredTop).not.toBeNull();
+    return {
+      screen,
+      viewport,
+      show,
+      reply,
+      settle,
+      promptTop,
+      anchoredTop,
+      currentFollow: () => follow,
+    };
+  }
+
+  it("keeps an anchored prompt in place when the reply collapses and grows again", async () => {
+    const { screen, viewport, show, reply, settle, promptTop, anchoredTop, currentFollow } =
+      await renderAnchoredTurn();
+    await using _screen = screen;
+    expect(await show(reply(30))).toBe(anchoredTop);
+    expect(await show(reply(1))).toBe(anchoredTop);
+    expect(await show(reply(30))).toBe(anchoredTop);
+
+    await userEvent.wheel(viewport, { delta: { y: -100 } });
+    await settle();
+    const readerTop = promptTop();
+    expect(readerTop).toBeGreaterThan(anchoredTop!);
+    expect(await show(reply(40))).toBe(readerTop);
+
+    await act(async () => currentFollow().scrollToEnd());
+    await settle();
+    expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThanOrEqual(
+      2,
+    );
+    expect(currentFollow().timelineLiveFollowEnabled).toBe(true);
+  });
+
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-wheel-${Math.random().toString(36).slice(2)}`;
