@@ -235,14 +235,17 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
-      const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
-        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
-          "chat.citeSelection";
+      const eventDocument = event.view?.document ?? document;
+      const selectionCommand = resolveShortcutCommand(event, keybindings, {
+        context: shortcutContext,
+      });
+      const claimsSelectionAction =
+        (selectionCommand === "chat.citeSelection" &&
+          eventDocument.querySelector('[data-assistant-cite-action="enabled"]') !== null) ||
+        (selectionCommand === "chat.askInSideChat" &&
+          eventDocument.querySelector('[data-assistant-side-chat-action="enabled"]') !== null);
       if (
-        !claimsCiteSelection &&
+        !claimsSelectionAction &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.previewFocus &&
         !shortcutContext.modelPickerOpen &&
