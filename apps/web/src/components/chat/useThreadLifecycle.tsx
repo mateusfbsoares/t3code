@@ -147,6 +147,8 @@ interface ThreadLifecycleInput {
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
   readonly resetLocalDispatch: LocalDispatchState["resetLocalDispatch"];
   readonly scrollToEnd: (animated?: boolean) => void;
+  /** Set while the thread shows as a right panel tab. */
+  readonly closeThreadTab?: (() => void) | undefined;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -197,6 +199,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     beginLocalDispatch,
     resetLocalDispatch,
     scrollToEnd,
+    closeThreadTab,
     persistThreadSettingsForNextTurn,
   } = input;
   const gt = useGT();
@@ -750,6 +753,22 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     "thread.settle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return false;
+      if (closeThreadTab) {
+        // A subagent shown as a tab belongs to its parent's work.
+        if (activeThreadShell?.lineage.sideChat !== true || !threadTriagePermitted(environmentId))
+          return false;
+        if (event.repeat || !activeThreadRef || !serverConfigLoaded) return;
+        // Closing a side chat that was never used deletes it, so there is nothing to settle.
+        if (activeThreadSettled || activeThreadShell.latestUserMessageAt === null) {
+          closeThreadTab();
+          return;
+        }
+        void settleThread(activeThreadRef).then((result) => {
+          if (result._tag === "Success") closeThreadTab();
+          else toastThreadActionFailure(messages(msg("Failed to settle thread")))(result);
+        });
+        return;
+      }
       if (!threadTriagePermitted(environmentId)) return false;
       // A held key would toggle back on every repeat; act on the first press only.
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;

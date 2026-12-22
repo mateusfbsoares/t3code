@@ -344,7 +344,9 @@ export default function SideThreadPane(props: {
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      className="flex h-full min-h-0 flex-col"
+      // A click on the title or a gap focuses this pane, so keys go to this chat.
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col outline-none"
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
@@ -481,6 +483,7 @@ export default function SideThreadPane(props: {
               threadId={threadId}
               routeKind="server"
               embedded={props.parentPanel}
+              onCloseTab={props.onClose}
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>

@@ -442,3 +442,28 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
 });
+
+it("folds settled side chats away from the open ones", async () => {
+  setup();
+  const sideChat = (id: string, settledOverride: "settled" | null) => ({
+    id: ThreadId.make(id),
+    title: id,
+    settledOverride,
+    lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: true },
+    forkedFrom: null,
+  });
+  state.relatedShells = [sideChat("Open question", null), sideChat("Answered", "settled")];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage={false}
+      showSideChats
+    />,
+  );
+
+  await expect.element(screen.getByText("Open question")).toBeVisible();
+  await expect.element(screen.getByText("Answered")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Settled/ }).click();
+  await expect.element(screen.getByText("Answered")).toBeVisible();
+});

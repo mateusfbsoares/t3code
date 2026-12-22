@@ -528,6 +528,8 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      /** Closes the right panel tab that shows the embedded thread. */
+      onCloseTab?: () => void;
       routeKind: "server";
       draftId?: never;
     }
@@ -538,6 +540,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      onCloseTab?: never;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -622,6 +625,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    onCloseTab,
   } = props;
   const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
@@ -3043,6 +3047,7 @@ export default function ChatView(props: ChatViewProps) {
     beginLocalDispatch,
     resetLocalDispatch,
     scrollToEnd,
+    closeThreadTab: onCloseTab,
     persistThreadSettingsForNextTurn,
   });
   const activeThreadHasCompactableConversation = hasCompactableConversation({
