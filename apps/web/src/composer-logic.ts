@@ -82,7 +82,8 @@ export function enterFinishesDictation(input: {
 
 /**
  * Ctrl or Cmd+Enter while dictating finishes and sends in the open thread. Outside dictation the
- * same chord can queue, send in the background or move to the next thread.
+ * same chord can queue, send in the background or move to the next thread. With Shift it takes the
+ * opposite queue or steer action, so the caller reads `event.shiftKey`.
  */
 export function enterSendsDictation(
   event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean },
@@ -90,7 +91,6 @@ export function enterSendsDictation(
   return (
     event.key === "Enter" &&
     (event.ctrlKey || event.metaKey) &&
-    !event.shiftKey &&
     !event.altKey &&
     !event.isComposing &&
     event.keyCode !== 229 &&

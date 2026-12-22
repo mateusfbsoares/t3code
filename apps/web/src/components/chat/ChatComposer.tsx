@@ -3127,15 +3127,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const finishDictationOnEnter = (event: KeyboardEvent) => {
     if (voiceInputActive && enterSendsDictation(event)) {
       event.preventDefault();
+      const running = phase === "running" || phase === "connecting";
       submitComposer(
         undefined,
         resolveComposerDispatchMode({
-          running: phase === "running" || phase === "connecting",
-          alternateModifier: false,
+          running,
+          alternateModifier: event.shiftKey,
           canSteer,
           activeTurnDefault: followUpBehavior,
         }),
-        "foreground",
+        running && event.shiftKey ? "alternate" : "foreground",
       );
       return true;
     }

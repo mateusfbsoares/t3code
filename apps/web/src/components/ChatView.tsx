@@ -3423,15 +3423,14 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
-        // Leave Ctrl+Enter to dictation submission on non-Mac platforms.
+        // Leave Ctrl+Enter to dictation submission on non-Mac platforms, and Mod+Shift+Enter on all.
         if (
           (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput()) &&
           event.key === "Enter" &&
-          event.ctrlKey &&
-          !event.metaKey &&
-          !event.shiftKey &&
           !event.altKey &&
-          !isMacPlatform(navigator.platform)
+          (event.shiftKey
+            ? event.ctrlKey || event.metaKey
+            : event.ctrlKey && !event.metaKey && !isMacPlatform(navigator.platform))
         ) {
           return false;
         }
