@@ -43,6 +43,7 @@ export function TimelineMinimap({
   items,
   stripMap,
   onSelect,
+  onStepBack,
 }: {
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
@@ -55,6 +56,8 @@ export function TimelineMinimap({
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onSelect: (item: TimelineMinimapItem) => void;
+  /** Pins the latest prompt to the top, or the one before a prompt already pinned there. */
+  onStepBack: () => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -178,12 +181,10 @@ export function TimelineMinimap({
           }}
         >
           <TimelineMinimapNavigationButton
-            direction="previous"
-            disabled={previousItem === null}
+            direction="last"
+            disabled={false}
             interactive={navigationInteractive}
-            onClick={() => {
-              if (previousItem) onSelect(previousItem);
-            }}
+            onClick={onStepBack}
           />
           <button
             aria-label={gt`Jump to message: ${{ text: activeItem?.userText ?? gt`User message` }}`}
@@ -339,15 +340,15 @@ function TimelineMinimapNavigationButton({
   interactive,
   onClick,
 }: {
-  direction: "previous" | "next";
+  direction: "last" | "next";
   disabled: boolean;
   interactive: boolean;
   onClick: () => void;
 }) {
   const gt = useGT();
-  const previous = direction === "previous";
-  const label = previous ? gt`Previous turn` : gt`Next turn`;
-  const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
+  const last = direction === "last";
+  const label = last ? gt`Last turn` : gt`Next turn`;
+  const Icon = last ? ChevronUpIcon : ChevronDownIcon;
 
   return (
     <Tooltip>
@@ -357,7 +358,7 @@ function TimelineMinimapNavigationButton({
             className={cn(
               "absolute left-1 z-10 inline-flex -translate-x-1/2 opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
               interactive ? "pointer-events-auto" : "pointer-events-none",
-              previous ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
+              last ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
             )}
           />
         }
@@ -373,7 +374,7 @@ function TimelineMinimapNavigationButton({
           <Icon className="size-4 text-foreground/90" />
         </Button>
       </TooltipTrigger>
-      <TooltipPopup side={previous ? "top" : "bottom"}>{label}</TooltipPopup>
+      <TooltipPopup side={last ? "top" : "bottom"}>{label}</TooltipPopup>
     </Tooltip>
   );
 }

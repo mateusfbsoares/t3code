@@ -509,7 +509,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
             index: anchorIndex,
             animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
             viewPosition: 0,
-            viewOffset: CHAT_LIST_ANCHOR_OFFSET,
+            viewOffset: CHAT_TIMELINE_ANCHOR_OFFSET,
           })
           .then(() => {
             releaseHold();
@@ -620,6 +620,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setTimelineAnchor({ threadKey, messageId });
   };
 
+  /** Anchors a prompt the timeline already shows, wherever the reader scrolled to. */
+  const anchorShownTurn = (messageId: MessageId, rowIndex: number) => {
+    if (activeThreadKey === null) return;
+    const alreadyAnchored = timelineAnchorMessageId === messageId;
+    stopAnchorPositioning(visitScroll());
+    anchorNewTurn(activeThreadKey, messageId);
+    // An unchanged anchor keeps its end space, so the list never reports it ready again.
+    if (alreadyAnchored) onTimelineAnchorReady(messageId, rowIndex);
+  };
+  const anchorShownTurnStable = useStableCallback(anchorShownTurn);
+
   return {
     showScrollToBottom,
     timelineLiveFollowEnabled,
@@ -632,6 +643,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
     anchorNewTurn,
+    anchorShownTurnStable,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
   };

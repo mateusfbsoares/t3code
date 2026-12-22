@@ -27,7 +27,7 @@ import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import { deriveTimelineMinimapItems, type TimelineMinimapItem } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
   type EnvironmentId,
@@ -384,7 +384,11 @@ interface MessagesTimelineProps {
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
   turnNavigationRef?: Ref<TimelineTurnNavigation>;
+  /** Anchors an already shown prompt near the top, like a newly sent one. */
+  onAnchorTurn?: (messageId: MessageId, rowIndex: number) => void;
 }
+
+const PROMPT_AT_TOP_TOLERANCE_PX = 16;
 
 export interface TimelineTurnNavigation {
   /** Jumps like the minimap arrows; false when there is no turn that way. */
@@ -451,6 +455,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   turnNavigationRef,
+  onAnchorTurn,
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
@@ -1064,6 +1069,61 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  const selectMinimapItem = (item: TimelineMinimapItem) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index: item.rowIndex,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  // Where the last step is heading, so a second click before it lands counts from there.
+  const steppedToRef = useRef<{ readonly rowId: string; readonly latestId: string } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the reader's own scrolling, which ends a run of steps
+  useEffect(
+    () =>
+      attachedViewport?.subscribe((navigation) => {
+        // Pressing the button is a pointer event too; only a scrollbar press moves the list.
+        if (navigation.source !== "pointer" || navigation.onScrollbar) steppedToRef.current = null;
+      }),
+    [attachedViewport],
+  );
+  const promptIndexAtTop = () => {
+    const latestId = minimapItems.at(-1)?.id;
+    const steppedTo = steppedToRef.current;
+    if (steppedTo && steppedTo.latestId === latestId) {
+      return minimapItems.findIndex((item) => item.id === steppedTo.rowId);
+    }
+    const list = listRef.current;
+    const viewportTop = list?.getScrollableNode()?.getBoundingClientRect().top;
+    if (!list || viewportTop === undefined) return -1;
+    return minimapItems.findIndex((item) => {
+      const top = list.getState().elementAtIndex(item.rowIndex)?.getBoundingClientRect().top;
+      return (
+        top !== undefined &&
+        top - viewportTop >= -PROMPT_AT_TOP_TOLERANCE_PX &&
+        top - viewportTop <= CHAT_TIMELINE_ANCHOR_OFFSET + PROMPT_AT_TOP_TOLERANCE_PX
+      );
+    });
+  };
+  const stepBackToPrompt = () => {
+    const atTop = promptIndexAtTop();
+    const item = minimapItems.at(atTop < 0 ? -1 : Math.max(0, atTop - 1));
+    const latestId = minimapItems.at(-1)?.id;
+    if (!item || latestId === undefined) return;
+    const row = rows[item.rowIndex];
+    if (onAnchorTurn && row?.kind === "message") {
+      navigateTimeline();
+      onAnchorTurn(row.message.id, item.rowIndex);
+    } else {
+      selectMinimapItem(item);
+    }
+    steppedToRef.current = { rowId: item.id, latestId };
+    // An anchored prompt pauses scroll loading, so fetch what the next step needs.
+    if (item === minimapItems[0] && historyControls?.hasMoreHistory && !historyControls.loading) {
+      historyControls.onLoadEarlier();
+    }
+  };
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1986,14 +2046,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
-                }}
+                onSelect={selectMinimapItem}
+                onStepBack={stepBackToPrompt}
               />
             ) : null}
           </TooltipScrollDismissArea>
