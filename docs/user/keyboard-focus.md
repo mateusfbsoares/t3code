@@ -22,7 +22,6 @@ In a web browser, plain `F6` may focus the browser toolbar. Use `mod+F6` and `mo
 Point at the start of the text, hold `Shift` and move the mouse, then let go of `Shift`. The highlight works like one made by dragging, so you can copy or [cite](./composer.md#quote-an-assistant-response) it.
 
 - Scroll the wheel while holding `Shift` to reach more text.
-- Tap `Shift` on its own to clear the highlight.
 - `Esc` before letting go puts back what was selected before. So does typing a capital letter.
 
 ## Focus behavior
