@@ -107,6 +107,11 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
     : null;
 }
 
+/** The side chat pane that receives keys now, or null when they go to the main chat. */
+export function focusedSideChatPane(doc: Document): Element | null {
+  return sideChatOwnerFor(doc.activeElement);
+}
+
 function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return "";

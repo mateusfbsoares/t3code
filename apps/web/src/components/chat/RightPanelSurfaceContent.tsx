@@ -14,6 +14,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { KeyboardChatLine } from "./KeyboardChatLine";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -414,17 +415,19 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
-        <SideThreadPane
-          key={surface.id}
-          parentRef={threadRef}
-          surface={surface}
-          parentPanel={props.sideChatParentPanel}
-          onClose={() => onCloseSurface(surface)}
-          onBackToSubagents={props.onBackToSubagents}
-          onOpenInMainView={
-            props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
-          }
-        />
+        <div key={surface.id} className="relative h-full min-h-0">
+          <KeyboardChatLine sideThreadId={surface.threadId} />
+          <SideThreadPane
+            parentRef={threadRef}
+            surface={surface}
+            parentPanel={props.sideChatParentPanel}
+            onClose={() => onCloseSurface(surface)}
+            onBackToSubagents={props.onBackToSubagents}
+            onOpenInMainView={
+              props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
+            }
+          />
+        </div>
       );
     case "linked-thread":
       return (
