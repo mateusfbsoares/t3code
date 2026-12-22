@@ -71,7 +71,7 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
 /** The find of the window that shows the thread. */
 function findStoreFor(threadKey: string): typeof useThreadFindStore {
   const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  const view = threadRef ? threadPopoutWindow(rightPanelHostRef(threadRef)) : undefined;
   return view ? threadFindStoreOf(view) : useThreadFindStore;
 }
 
