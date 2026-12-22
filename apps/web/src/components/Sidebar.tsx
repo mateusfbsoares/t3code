@@ -2,7 +2,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isListedThreadLineage,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -143,6 +147,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -1920,6 +1925,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
+  /** Any active thread, the topmost listed first; without one, a new thread without a project. */
+  const openActiveThread = (from: ScopedThreadRef) => {
+    if (readRouteThreadKey(router) !== scopedThreadKey(from)) return;
+    const now = new Date().toISOString();
+    // A collapsed shelf or group, or a project filter, can leave active threads out of the rows.
+    const next = [
+      ...orderedThreadKeysRef.current.flatMap((key) => threadByKeyRef.current.get(key) ?? []),
+      ...listedThreads.filter((thread) => isListedThreadLineage(thread.lineage)),
+    ].find((thread) => {
+      const shell = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
+      return (
+        shell !== null &&
+        shell.archivedAt === null &&
+        shell.settledOverride !== "settled" &&
+        !effectiveSnoozed(shell, { now })
+      );
+    });
+    if (next) {
+      void navigateToThread(scopeThreadRef(next.environmentId, next.id));
+      return;
+    }
+    const scratch = createScratchProjectActions({
+      environments: () =>
+        [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
+          ([environmentId, presentation]) => ({ ...presentation, environmentId }),
+        ),
+      primaryEnvironmentId: () => primaryEnvironmentId,
+      registry: appAtomRegistry,
+      handleNewThread,
+    });
+    const environmentId = scratch.scratchEnvironmentId(from.environmentId);
+    if (environmentId !== null) void scratch.startScratchThread(environmentId);
+    else void router.navigate({ to: "/" });
+  };
+
   const attemptSettle = (
     threadRef: ScopedThreadRef,
     opts: { coSettlingKeys?: ReadonlySet<string> } = {},
@@ -1962,8 +2002,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const attemptSettleStable = useStableCallback(attemptSettle);
+  const settleOrOpenActive = useStableCallback((threadRef: ScopedThreadRef) => {
+    if (readThreadShell(threadRef)?.settledOverride === "settled") openActiveThread(threadRef);
+    else attemptSettle(threadRef);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
-  useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
+  useEffect(() => registerSettleAndAdvance(settleOrOpenActive), [settleOrOpenActive]);
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>

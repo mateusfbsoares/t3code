@@ -751,13 +751,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return false;
       if (!threadTriagePermitted(environmentId)) return false;
-      // A held key would toggle back on every repeat; act on the first press only.
+      // A held key would go on to settle the thread it opens; act on the first press only.
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
-      if (activeThreadSettled) {
-        void handleUnsettleActiveThread();
-        return;
-      }
-      if (settleAndAdvance(activeThreadRef)) return;
+      if (settleAndAdvance(activeThreadRef) || activeThreadSettled) return;
       void settleThread(activeThreadRef).then(
         toastThreadActionFailure(messages(msg("Failed to settle thread"))),
       );
