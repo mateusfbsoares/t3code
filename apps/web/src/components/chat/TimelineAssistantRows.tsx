@@ -24,6 +24,7 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import { RunUsageLine } from "./RunUsageLine";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
@@ -126,6 +127,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             copyStreaming={row.assistantCopyStreaming}
           />
         ) : null}
+        {row.showAssistantMeta ? <RunUsageLine runId={row.message.runId ?? null} /> : null}
       </div>
     </>
   );
@@ -252,6 +254,7 @@ export function AssistantMetaTimelineRow({
         copyStreaming={row.assistantCopyStreaming}
         alwaysVisible
       />
+      <RunUsageLine runId={row.message.runId ?? null} />
     </div>
   );
 }

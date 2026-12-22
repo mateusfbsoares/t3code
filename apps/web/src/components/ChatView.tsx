@@ -367,6 +367,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { DraftHeroUsage } from "./chat/DraftHeroUsage";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -4452,6 +4453,26 @@ export default function ChatView(props: ChatViewProps) {
                           draftId={draftId}
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
+                        />
+                        <DraftHeroUsage
+                          threadId={threadId}
+                          environmentId={environmentId}
+                          providerStatuses={providerStatuses as ServerProvider[]}
+                          settings={settings}
+                          activeProjectId={activeProject?.id ?? null}
+                          threadRef={composerDraftTarget}
+                          threadModelSelection={composerThreadModelSelection}
+                          projectModelSelection={activeProjectDefaultModelSelection}
+                          candidateInstanceIds={[
+                            composerThreadModelSelection?.instanceId,
+                            activeThread?.runtime?.providerInstanceId,
+                            activeProjectDefaultModelSelection?.instanceId,
+                          ]}
+                          lockedProvider={modelPickerLockedProvider}
+                          lockedInstanceId={
+                            composerThreadModelSelection?.instanceId ??
+                            activeThread?.runtime?.providerInstanceId
+                          }
                         />
                       </div>
                     </div>

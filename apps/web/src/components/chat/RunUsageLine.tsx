@@ -1,0 +1,457 @@
+import type {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ScopedThreadRef,
+  ServerProvider,
+  ThreadId,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import { useGT, useMessages } from "gt-react";
+import { use } from "react";
+
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { cn } from "../../lib/utils";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import { serverEnvironment } from "../../state/server";
+import { resolveActiveThreadRouteRef } from "../../threadRoutes";
+import { usableResets, useKnownResets, type KnownResets } from "./resetCredits";
+import {
+  formatRunChange,
+  formatRunPercent,
+  limitKind,
+  limitsAreStale,
+  NOTABLE_CHANGE,
+  liveProviderRows,
+  runLimitChanges,
+  runTokens,
+  SHOW_TOKENS,
+  splitLimitChanges,
+  type ProviderRow,
+} from "./runUsage.logic";
+import { useProviderLock, setProviderLock } from "./providerLocks";
+import { RunUsageGrid, type RunUsageGridRow } from "./RunUsageGrid";
+import { useRunLimits } from "./runUsageStore";
+import { useSwitchProvider } from "./useSwitchProvider";
+import { TimelineRowCtx } from "./timelineRowContext";
+
+/**
+ * What one prompt and its response used. The newest response also shows what each provider's plan
+ * has left right now; an older one would repeat those numbers or show outdated ones.
+ */
+export function RunUsageLine({ runId }: { readonly runId: RunId | null }) {
+  const { threadRef } = use(TimelineRowCtx);
+  if (threadRef === null || runId === null) return null;
+  return <RunUsage threadRef={threadRef} runId={runId} />;
+}
+
+/** How the rows write what a provider has left. */
+function usePlanText(now: number) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const percent = (value: number) => formatRunPercent(value, locale);
+  const timeLeft = (until: string) => formatDuration(Date.parse(until) - now, m);
+
+  const cell = (row: ProviderRow, kind: "session" | "weekly", change: string | null) => {
+    const value = row[kind];
+    const resetsAt = row[`${kind}ResetsAt`];
+    if (value === undefined && change === null) return undefined;
+    return {
+      left: value === undefined ? null : percent(Math.round(value)),
+      change,
+      resetsIn: resetsAt === undefined ? null : timeLeft(resetsAt),
+      stale: limitsAreStale(row.checkedAt, now),
+    };
+  };
+  const resetFigure = (resets: ReadonlyArray<KnownResets>, driver: string) => {
+    const reset = resets.find((entry) => entry.driver === driver);
+    return (
+      reset && {
+        count: reset.count,
+        timeLeft: reset.expiresAt === undefined ? null : timeLeft(reset.expiresAt),
+      }
+    );
+  };
+  return { cell, resetFigure };
+}
+
+/** The global default provider for new chats and unlocked threads. */
+function useDefaultDriver(
+  environmentId: EnvironmentId,
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+): ProviderDriverKind | null {
+  const defaultModelSelection = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.defaultModelSelection,
+  );
+  const stickyActiveProvider = useComposerDraftStore((store) => store.stickyActiveProvider);
+  const instanceId = defaultModelSelection?.instanceId ?? stickyActiveProvider;
+  if (!instanceId) return null;
+  const provider = providers?.find((entry) => entry.instanceId === instanceId);
+  return provider?.driver ?? null;
+}
+
+/** What each provider's plan has left before a new chat starts, marking the selected one. */
+export function NewChatUsage({
+  threadId,
+  environmentId,
+  instanceId,
+  driver,
+  model,
+  effort,
+}: {
+  readonly threadId: ThreadId;
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly model: string;
+  readonly effort: string | null;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const defaultDriver = useDefaultDriver(environmentId, providers);
+  const knownResets = useKnownResets(environmentId);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const text = usePlanText(now);
+  const provider = providers?.find((entry) => entry.instanceId === instanceId);
+  const rows = liveProviderRows(
+    providers ?? [],
+    { driver, name: provider?.displayName ?? driver, instanceId, model },
+    now,
+  );
+  if (!rows.some(({ session, weekly }) => session !== undefined || weekly !== undefined)) {
+    return null;
+  }
+  const resets = usableResets(knownResets, now);
+  return (
+    <UsageRows
+      threadId={threadId}
+      environmentId={environmentId}
+      ownLabel={gt`Selected for this chat`}
+      rows={rows.map((row) => ({
+        driver: row.driver,
+        name: row.name,
+        own: row.own,
+        isDefault: row.driver === defaultDriver,
+        effort: row.own ? effort : null,
+        session: text.cell(row, "session", null),
+        weekly: text.cell(row, "weekly", null),
+        resets: text.resetFigure(resets, row.driver),
+      }))}
+    />
+  );
+}
+
+function UsageRows({
+  threadId,
+  environmentId,
+  interactive = threadId !== null,
+  compact = false,
+  className,
+  rows,
+  ownLabel,
+}: {
+  /** The open thread for locking/unlocking; null on older responses or when no thread is open. */
+  readonly threadId: ThreadId | null;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  /** Makes the rows switch providers; false on older responses, which show only their own use. */
+  readonly interactive?: boolean | undefined;
+  readonly compact?: boolean | undefined;
+  readonly className?: string | undefined;
+  readonly rows: ReadonlyArray<RunUsageGridRow>;
+  readonly ownLabel: string;
+}) {
+  return (
+    <div data-run-usage="" className={cn("mt-1 w-fit max-w-full overflow-hidden", className)}>
+      {interactive ? (
+        <SwitchableGrid
+          threadId={threadId}
+          environmentId={environmentId}
+          rows={rows}
+          ownLabel={ownLabel}
+          compact={compact}
+        />
+      ) : (
+        <RunUsageGrid rows={rows} ownLabel={ownLabel} compact={compact} />
+      )}
+    </div>
+  );
+}
+
+function SwitchableGrid({
+  threadId,
+  environmentId,
+  rows,
+  ownLabel,
+  compact,
+}: {
+  readonly threadId: ThreadId | null;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly rows: ReadonlyArray<RunUsageGridRow>;
+  readonly ownLabel: string;
+  readonly compact: boolean;
+}) {
+  const locked = useProviderLock(threadId);
+  const onSwitch = useSwitchProvider(threadId, environmentId);
+  const onUnlock = () => {
+    if (threadId !== null) setProviderLock(threadId, null);
+  };
+  return (
+    <RunUsageGrid
+      rows={rows}
+      ownLabel={ownLabel}
+      compact={compact}
+      actions={{ locked, onSwitch, onUnlock }}
+    />
+  );
+}
+
+/** Live provider limits in the sidebar above the thread inbox tabs, with the same switch & lock actions. */
+export function SidebarUsage() {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const routeTarget = useShownThreadRouteTarget().shownTarget;
+  const routeDraftThread = useComposerDraftStore((store) =>
+    routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
+  );
+  const routeDraftRedirect = useComposerDraftStore((store) =>
+    routeTarget?.kind === "draft" ? store.getPromotedDraftRedirect(routeTarget.draftId) : null,
+  );
+  const routeThreadRef = resolveActiveThreadRouteRef(
+    routeTarget,
+    routeDraftThread,
+    routeDraftRedirect,
+  );
+  const threadShell = useQuietThreadShell(routeThreadRef);
+  const composerDraft = useComposerDraftStore((store) =>
+    routeThreadRef !== null
+      ? store.getComposerDraft(routeThreadRef)
+      : routeTarget?.kind === "draft"
+        ? store.getComposerDraft(routeTarget.draftId)
+        : null,
+  );
+  const stickyActiveProvider = useComposerDraftStore((store) => store.stickyActiveProvider);
+  const stickyModelSelectionByProvider = useComposerDraftStore(
+    (store) => store.stickyModelSelectionByProvider,
+  );
+
+  const environmentId =
+    routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId;
+  if (!environmentId) return null;
+
+  const openThreadId = routeThreadRef?.threadId ?? routeDraftThread?.threadId ?? null;
+  let activeInstanceId: ProviderInstanceId | null = null;
+  let activeModel = "";
+  if (routeThreadRef !== null) {
+    if (composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider) {
+      activeInstanceId = composerDraft.activeProvider;
+      activeModel = composerDraft.modelSelectionByProvider[activeInstanceId]?.model ?? "";
+    } else if (threadShell) {
+      activeInstanceId = threadShell.modelSelection.instanceId;
+      activeModel = threadShell.modelSelection.model;
+    }
+  } else if (routeTarget?.kind === "draft") {
+    activeInstanceId = composerDraft?.activeProvider ?? stickyActiveProvider;
+    activeModel =
+      (activeInstanceId
+        ? (composerDraft?.modelSelectionByProvider[activeInstanceId]?.model ??
+          stickyModelSelectionByProvider[activeInstanceId]?.model)
+        : undefined) ?? "";
+  } else {
+    activeInstanceId = stickyActiveProvider;
+    activeModel =
+      (activeInstanceId ? stickyModelSelectionByProvider[activeInstanceId]?.model : undefined) ??
+      "";
+  }
+
+  return (
+    <SidebarUsageRows
+      environmentId={environmentId}
+      openThreadId={openThreadId}
+      activeInstanceId={activeInstanceId}
+      activeModel={activeModel}
+    />
+  );
+}
+
+function SidebarUsageRows({
+  environmentId,
+  openThreadId,
+  activeInstanceId,
+  activeModel,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly openThreadId: ThreadId | null;
+  readonly activeInstanceId: ProviderInstanceId | null;
+  readonly activeModel: string;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const defaultDriver = useDefaultDriver(environmentId, providers);
+  const knownResets = useKnownResets(environmentId);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const text = usePlanText(now);
+  const activeProvider = activeInstanceId
+    ? providers?.find((entry) => entry.instanceId === activeInstanceId)
+    : undefined;
+  const rows = liveProviderRows(
+    providers ?? [],
+    activeProvider
+      ? {
+          driver: activeProvider.driver,
+          name: activeProvider.displayName ?? activeProvider.driver,
+          instanceId: activeProvider.instanceId,
+          model: activeModel,
+        }
+      : null,
+    now,
+  );
+  if (!rows.some(({ session, weekly }) => session !== undefined || weekly !== undefined)) {
+    return null;
+  }
+  const resets = usableResets(knownResets, now);
+  return (
+    <UsageRows
+      threadId={openThreadId}
+      environmentId={environmentId}
+      interactive
+      compact
+      className="mx-auto mt-1.5 px-0.5"
+      ownLabel={gt`Selected provider`}
+      rows={rows.map((row) => ({
+        driver: row.driver,
+        name: row.name,
+        own: row.own,
+        isDefault: row.driver === defaultDriver,
+        session: text.cell(row, "session", null),
+        weekly: text.cell(row, "weekly", null),
+        resets: text.resetFigure(resets, row.driver),
+      }))}
+    />
+  );
+}
+
+function RunUsage({
+  threadRef,
+  runId,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly runId: RunId;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const thread = useQuietThreadProjection(threadRef);
+  const threadShell = useQuietThreadShell(threadRef);
+  const composerDraft = useComposerDraftStore((store) => store.getComposerDraft(threadRef));
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId));
+  const defaultDriver = useDefaultDriver(threadRef.environmentId, providers);
+  const stored = useRunLimits();
+  const knownResets = useKnownResets(threadRef.environmentId);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const text = usePlanText(now);
+  const run = thread?.projection.runs.find(({ id }) => id === runId);
+  if (!thread || !run) return null;
+
+  const tokens = runTokens(thread.projection, runId);
+  const readings = stored[runId];
+  const split = splitLimitChanges(stored, runId);
+  const limits = split ?? runLimitChanges(readings);
+  if (tokens === null && limits.length === 0) return null;
+
+  const provider = providers?.find(({ instanceId }) => instanceId === run.providerInstanceId);
+  const driver = provider?.driver ?? run.providerInstanceId;
+  // What is left describes the account now, not this turn, so only the newest response shows it.
+  const newest =
+    thread.projection.runs.findLast(
+      ({ completedAt, status }) => completedAt !== null && status !== "rolled_back",
+    )?.id === runId;
+  const resets = newest ? usableResets(knownResets, now) : [];
+  const selectedInstanceId =
+    composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
+      ? composerDraft.activeProvider
+      : (threadShell?.modelSelection.instanceId ?? run.providerInstanceId);
+  const selectedModel =
+    composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
+      ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider]?.model ??
+        run.modelSelection.model)
+      : (threadShell?.modelSelection.model ?? run.modelSelection.model);
+  const selectedProvider = providers?.find(({ instanceId }) => instanceId === selectedInstanceId);
+  const selectedDriver = selectedProvider?.driver ?? driver;
+  const own = { driver, name: provider?.displayName ?? driver };
+  const rows: ReadonlyArray<ProviderRow> = newest
+    ? liveProviderRows(
+        providers ?? [],
+        {
+          driver: selectedDriver,
+          name: selectedProvider?.displayName ?? selectedDriver,
+          instanceId: selectedInstanceId,
+          model: selectedModel,
+        },
+        now,
+      )
+    : [{ ...own, own: true }];
+
+  const short = (value: number) => formatContextWindowTokens(value, locale);
+  const atLeast = tokens?.partial ? "≥" : "";
+  const shared = readings?.shared === true;
+  const changes = limits.map((limit) => ({
+    kind: limitKind(limit),
+    notable: limit.change !== null && limit.change >= NOTABLE_CHANGE,
+    change:
+      limit.change === null
+        ? null
+        : formatRunChange(
+            {
+              change: limit.change,
+              used: limit.used,
+              shared,
+              ...(limit.group === undefined ? {} : { group: limit.group }),
+            },
+            locale,
+          ),
+  }));
+
+  const gridRows = rows.map((row) => {
+    const isRunProvider = row.driver === driver;
+    const cell = (kind: "session" | "weekly") => {
+      const used = isRunProvider ? changes.find((entry) => entry.kind === kind) : undefined;
+      return text.cell(row, kind, used?.notable ? used.change : null);
+    };
+    return {
+      driver: row.driver,
+      name: row.name,
+      own: row.own,
+      isDefault: newest && row.driver === defaultDriver,
+      session: cell("session"),
+      weekly: cell("weekly"),
+      tokens:
+        SHOW_TOKENS && isRunProvider && tokens
+          ? { input: atLeast + short(tokens.input), output: atLeast + short(tokens.output) }
+          : undefined,
+      resets: text.resetFigure(resets, row.driver),
+    };
+  });
+
+  // An older response that used little of the plan has nothing to show.
+  if (!gridRows.some(({ session, weekly, tokens }) => session || weekly || tokens)) return null;
+
+  return (
+    <UsageRows
+      threadId={newest ? threadRef.threadId : null}
+      environmentId={threadRef.environmentId}
+      rows={gridRows}
+      ownLabel={
+        newest && selectedDriver !== driver
+          ? gt`Selected for next message`
+          : gt`Used for this response`
+      }
+    />
+  );
+}
