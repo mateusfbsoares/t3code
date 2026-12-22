@@ -16,12 +16,15 @@ const DATABASE_NAME = "t3code:dictation-takes";
 const TAKES = "takes";
 const CHUNKS = "chunks";
 const KEEP_TAKES_KEY = "t3code:keep-dictation-takes:v1";
+const CONTINUE_TAKES_KEY = "t3code:continue-dictation-takes:v1";
 const SAMPLE_RATE = 16_000;
 /** The most audio a crash can lose. */
 const FLUSH_SAMPLES = SAMPLE_RATE / 2;
 /** Anything shorter is a stray press, not speech worth offering back. */
 const MIN_RECOVERABLE_MS = 1_000;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
+/** Opening the microphone unasked is only expected right after the interruption. */
+const CONTINUE_WINDOW_MS = 10 * 60 * 1_000;
 
 export interface DictationTake {
   readonly id: string;
@@ -218,6 +221,36 @@ function createClaim(
   };
 }
 
+// Per page: a take that could not be recovered by itself once waits for the user.
+const continuedTakes = new Set<string>();
+let newestStartedAt = 0;
+
+/** Whether nobody has tried this take yet, nor dictated anything after it. */
+export function awaitsContinuation(take: DictationTake): boolean {
+  return !continuedTakes.has(take.id) && take.startedAt >= newestStartedAt;
+}
+
+export function markContinued(take: DictationTake): void {
+  continuedTakes.add(take.id);
+}
+
+// `navigator.userActivation` can carry over from the page before a reload, so listen instead.
+let userActed = false;
+if (typeof window !== "undefined") {
+  for (const type of ["pointerdown", "keydown"]) {
+    window.addEventListener(type, () => (userActed = true), { capture: true, once: true });
+  }
+}
+
+/** The take predates this page and nobody has touched the page yet, so the app is just opening. */
+export function isFoundOnOpening(take: DictationTake): boolean {
+  return take.startedAt < performance.timeOrigin && !userActed;
+}
+
+export function wasJustInterrupted(take: DictationTake): boolean {
+  return Date.now() - (take.startedAt + take.durationMs) < CONTINUE_WINDOW_MS;
+}
+
 /** Starts saving a dictation as it records, or returns null when saving is off or unsupported. */
 export function beginDictationTake(input: {
   readonly ownerKey: string;
@@ -226,7 +259,8 @@ export function beginDictationTake(input: {
   if (!readLocalStorageValue(KEEP_TAKES_KEY, true, Schema.Boolean)) return null;
   if (typeof indexedDB === "undefined" || !navigator.locks) return null;
   const id = randomUUID();
-  return createClaim({ ...input, id, startedAt: Date.now() }, acquire(id));
+  newestStartedAt = Date.now();
+  return createClaim({ ...input, id, startedAt: newestStartedAt }, acquire(id));
 }
 
 /** Takes over a saved dictation, or returns null when another window has it or it is gone. */
@@ -275,6 +309,14 @@ export function useRecoverableDictations(): readonly DictationTake[] {
 
 export function useKeepsDictationTakes(): boolean {
   return useLocalStorage(KEEP_TAKES_KEY, true, Schema.Boolean)[0];
+}
+
+export function useContinuesDictations(): boolean {
+  return useLocalStorage(CONTINUE_TAKES_KEY, true, Schema.Boolean)[0];
+}
+
+export function chooseContinueDictations(automatic: boolean): void {
+  writeLocalStorageValue(CONTINUE_TAKES_KEY, automatic, true, Schema.Boolean);
 }
 
 /** Turning this off also deletes what is already saved. */

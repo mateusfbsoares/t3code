@@ -59,6 +59,7 @@ import {
   useRetainedVoiceInputSession,
   useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
+  type SavedDictation,
   type VoiceInputSessionActivity,
   type VoiceInputTarget,
 } from "./voiceInputSession";
@@ -293,7 +294,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const startRequestRef = useRef(0);
   const grantedPressRef = useRef<{
     readonly owner: string;
-    readonly takeId: string | null;
+    readonly saved: SavedDictation | null;
     readonly settle: () => void;
   } | null>(null);
   // Ends a granted press that will not start, so whoever awaits `start()` stops waiting.
@@ -600,11 +601,11 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     },
   );
 
-  const startOrRecover = useStableCallback(async (takeId: string | null) => {
+  const startOrRecover = useStableCallback(async (saved: SavedDictation | null) => {
     const record = (onStatus?: (latestStatus: EnvironmentSpeechStatus) => void) =>
-      takeId === null
+      saved === null
         ? destinationSession?.start(createTarget(), onStatus)
-        : destinationSession?.recover(createTarget(), takeId, onStatus);
+        : destinationSession?.recover(createTarget(), saved, onStatus);
     if (latestRef.current.input.disabled || (session && voiceInputBlocksSubmission(session.state)))
       return;
     if (session !== destinationSession && session?.state.phase === "error") session.interrupt();
@@ -625,7 +626,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         const environmentId = destination.localDefaultEnvironmentId;
         dropGrantedPress();
         await new Promise<void>((settle) => {
-          const press = { owner: latestRef.current.input.ownerKey, takeId, settle };
+          const press = { owner: latestRef.current.input.ownerKey, saved, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
             if (grantedPressRef.current === press) dropGrantedPress();
@@ -639,7 +640,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       return;
     }
     if (!destinationSession) return;
-    if (takeId === null && rawAudioChoice === null && input.acceptsAudio) {
+    if (saved === null && rawAudioChoice === null && input.acceptsAudio) {
       setRawAudioChoice(false);
       toastManager.add({
         type: "info",
@@ -717,7 +718,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     )
       return;
     grantedPressRef.current = null;
-    if (canResume) void startOrRecover(press.takeId).finally(press.settle);
+    if (canResume) void startOrRecover(press.saved).finally(press.settle);
     else press.settle();
   }, [
     grantId,
@@ -792,7 +793,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     start,
     canRecover: rawAudio || destinationReady,
     /** Finishes a saved dictation into this draft, wherever it was recorded. */
-    recover: useStableCallback((takeId: string) => startOrRecover(takeId)),
+    recover: useStableCallback((saved: SavedDictation) => startOrRecover(saved)),
+    /** Recovering by itself needs a destination the user already chose. */
+    canContinue:
+      (rawAudio || (grantId !== null && destinationReady)) &&
+      !input.disabled &&
+      input.presented !== false,
     rawAudio,
     prewarm: useStableCallback(() => {
       if (rawAudio || !grantId || !prepared || cloudProvider || onDevice || state.phase !== "idle")

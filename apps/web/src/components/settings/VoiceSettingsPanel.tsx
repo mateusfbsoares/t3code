@@ -79,7 +79,12 @@ import {
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
-import { chooseKeepDictationTakes, useKeepsDictationTakes } from "../../speech/dictationTakes";
+import {
+  chooseContinueDictations,
+  chooseKeepDictationTakes,
+  useContinuesDictations,
+  useKeepsDictationTakes,
+} from "../../speech/dictationTakes";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -1432,6 +1437,7 @@ function TranscriptionTest(props: {
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
   const keepsTakes = useKeepsDictationTakes();
+  const continuesTakes = useContinuesDictations();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1870,6 +1876,19 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Keep unfinished dictations`}
               checked={keepsTakes}
               onCheckedChange={chooseKeepDictationTakes}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-continue-dictations")}
+          devicePreference
+          description={gt`Go back to an unfinished dictation, add its transcript and start recording again. The microphone only opens by itself within 10 minutes of the interruption. When off, the composer asks first.`}
+          control={
+            <Switch
+              aria-label={gt`Continue unfinished dictations automatically`}
+              checked={keepsTakes && continuesTakes}
+              disabled={!keepsTakes}
+              onCheckedChange={chooseContinueDictations}
             />
           }
         />

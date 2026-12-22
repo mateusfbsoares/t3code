@@ -337,6 +337,7 @@ it("tests the selected model after download and preserves its transcript across 
           cancel: () => {},
           skipPostProcessing: () => {},
           canRecover: false,
+          canContinue: false,
           recover: async () => {},
         }),
         async () => {
@@ -501,6 +502,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             cancel: () => setState(idle),
             skipPostProcessing: () => {},
             canRecover: false,
+            canContinue: false,
             recover: async () => {},
           };
         },

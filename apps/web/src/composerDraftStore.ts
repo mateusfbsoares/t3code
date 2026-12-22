@@ -1743,6 +1743,10 @@ export function questionAttachmentDraftEnvironmentPrefix(environmentId: Environm
   return `${encodeURIComponent(JSON.stringify(environmentId))}:question-`;
 }
 
+export function isQuestionAttachmentDraftKey(draftKey: string): boolean {
+  return draftKey.includes(":question-");
+}
+
 function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {
   return (
     (queuedRunEditThreadRef(draftKey) ?? parseScopedThreadKey(draftKey))?.environmentId ===

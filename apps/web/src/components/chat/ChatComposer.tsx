@@ -2447,7 +2447,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isNewThread: routeKind === "draft" || activeThread?.latestUserMessageAt === null,
     busy: voiceInputActive || speechInput.busyElsewhere,
     canRecover: speechInput.canRecover && !dictationDisabled,
-    onRecover: (takeId) => void speechInput.recover(takeId),
+    canContinue: speechInput.canContinue,
+    onRecover: (saved) => void speechInput.recover(saved),
   });
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =

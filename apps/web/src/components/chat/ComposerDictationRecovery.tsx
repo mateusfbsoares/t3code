@@ -3,13 +3,25 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { MicIcon } from "lucide-react";
+import { useEffect } from "react";
 
-import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
+  DraftId,
+  isQuestionAttachmentDraftKey,
+  useComposerDraftStore,
+} from "../../composerDraftStore";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  awaitsContinuation,
   discardDictationTake,
+  isFoundOnOpening,
+  markContinued,
+  useContinuesDictations,
   useRecoverableDictations,
+  wasJustInterrupted,
   type DictationTake,
 } from "../../speech/dictationTakes";
+import type { SavedDictation } from "../../speech/voiceInputSession";
 import { useAllEnvironmentShellsBootstrapped, useThreadShell } from "../../state/entities";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
@@ -18,7 +30,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 /**
  * Offers back a dictation that ended before its transcript reached the draft. A new thread is where
  * the app opens, so its composer also points to the dictations of other drafts, and takes over
- * those whose draft is gone.
+ * those whose draft is gone. With automatic continuation it does all that by itself, once per take.
  */
 export function useDictationRecoveryBanner(input: {
   readonly ownerKey: string;
@@ -26,13 +38,16 @@ export function useDictationRecoveryBanner(input: {
   /** A dictation is already running, or another one holds the microphone. */
   readonly busy: boolean;
   readonly canRecover: boolean;
-  readonly onRecover: (takeId: string) => void;
+  /** Recovering needs no further choice from the user, and this composer is on screen. */
+  readonly canContinue: boolean;
+  readonly onRecover: (saved: SavedDictation) => void;
 }): ComposerBannerStackItem | null {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
   const takes = useRecoverableDictations();
   const own = takes.find((candidate) => candidate.ownerKey === input.ownerKey);
+  const isOwn = own !== undefined;
   const take: DictationTake | undefined = own ?? (input.isNewThread ? takes[0] : undefined);
 
   const isDraft = useComposerDraftStore(
@@ -42,14 +57,10 @@ export function useDictationRecoveryBanner(input: {
   const thread = useThreadShell(threadRef);
   const threadsLoaded = useAllEnvironmentShellsBootstrapped();
 
-  if (!take || input.busy) return null;
   // Until every thread is listed, a missing one may still turn up.
-  if (threadRef && !thread && !threadsLoaded) return null;
-
-  const duration = formatDuration(take.durationMs, m);
-  const threadLabel = thread?.title ?? take.label ?? gt`Untitled thread`;
+  const offered = !input.busy && (!threadRef || thread !== null || threadsLoaded) ? take : null;
   const elsewhere = !own && (isDraft || thread !== null);
-  const openDraft = () =>
+  const openDraft = useStableCallback((ownerKey: string) => {
     void (thread && threadRef
       ? navigate({
           to: "/$environmentId/$threadId",
@@ -57,8 +68,33 @@ export function useDictationRecoveryBanner(input: {
         })
       : navigate({
           to: "/draft/$draftId",
-          params: buildDraftThreadRouteParams(DraftId.make(take.ownerKey)),
+          params: buildDraftThreadRouteParams(DraftId.make(ownerKey)),
         }));
+  });
+
+  const continues = useContinuesDictations();
+  const { canContinue } = input;
+  const recover = useStableCallback(input.onRecover);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resumes a dictation found in browser storage once the microphone's destination connects; no user event marks that moment
+  useEffect(() => {
+    if (!offered || !continues || !canContinue || !awaitsContinuation(offered)) return;
+    if (document.visibilityState !== "visible") return;
+    const thenRecord = wasJustInterrupted(offered);
+    if (elsewhere) {
+      // Only as the app opens: never pull someone away from what they are already doing.
+      if (thenRecord && isFoundOnOpening(offered)) openDraft(offered.ownerKey);
+      return;
+    }
+    // Words from a draft that is gone only follow the user while they are still fresh. An answer to
+    // an agent's question belongs to its own thread.
+    if (!isOwn && (!thenRecord || isQuestionAttachmentDraftKey(offered.ownerKey))) return;
+    markContinued(offered);
+    recover({ id: offered.id, thenRecord });
+  }, [offered, continues, canContinue, elsewhere, isOwn, openDraft, recover]);
+
+  if (!offered) return null;
+  const duration = formatDuration(offered.durationMs, m);
+  const threadLabel = thread?.title ?? offered.label ?? gt`Untitled thread`;
   return {
     id: "dictation-recovery",
     variant: "info",
@@ -72,11 +108,11 @@ export function useDictationRecoveryBanner(input: {
         : gt`${{ duration }} saved. Voice input isn’t available right now.`,
     actions: (
       <>
-        <Button size="xs" variant="ghost" onClick={() => void discardDictationTake(take.id)}>
+        <Button size="xs" variant="ghost" onClick={() => void discardDictationTake(offered.id)}>
           {gt({ context: "verb, deletes an unfinished dictation" })`Discard`}
         </Button>
         {elsewhere ? (
-          <Button size="xs" variant="outline" onClick={openDraft}>
+          <Button size="xs" variant="outline" onClick={() => openDraft(offered.ownerKey)}>
             {gt({ context: "verb, opens a thread" })`Open`}
           </Button>
         ) : (
@@ -84,7 +120,7 @@ export function useDictationRecoveryBanner(input: {
             size="xs"
             variant="outline"
             disabled={!input.canRecover}
-            onClick={() => input.onRecover(take.id)}
+            onClick={() => input.onRecover({ id: offered.id, thenRecord: false })}
           >
             {gt({ context: "verb, transcribes an unfinished dictation" })`Recover`}
           </Button>
