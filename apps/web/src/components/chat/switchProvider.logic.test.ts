@@ -1,8 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { type ModelSelection, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { activeThreads, switchStep } from "./switchProvider.logic";
+import { activeThreads, sameSelection } from "./switchProvider.logic";
 
 const now = "2026-12-22T18:00:00.000Z";
 const thread = (id: string, fields: Partial<EnvironmentThreadShell> = {}) =>
@@ -32,20 +32,20 @@ describe("activeThreads", () => {
   });
 });
 
-describe("switchStep", () => {
-  const claude = ProviderDriverKind.make("claudeAgent");
-  const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
-  const claudeModel = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "opus" };
-  const step = (...picks: [typeof codexModel | null, typeof codexModel | null]) =>
-    switchStep(claude, ({ instanceId }) => instanceId, ...picks);
-
-  it("changes only a thread that shows another provider", () => {
-    expect(step(codexModel, null)).toEqual({ type: "pick" });
-    expect(step(claudeModel, null)).toEqual({ type: "none" });
-    expect(step(codexModel, claudeModel)).toEqual({ type: "none" });
+describe("sameSelection", () => {
+  const pick = (model: string, options?: ModelSelection["options"]): ModelSelection => ({
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    model,
+    ...(options ? { options } : {}),
   });
+  const effort = { id: "effort", value: "medium" };
+  const thinking = { id: "thinking", value: true };
 
-  it("returns a thread to its own model when only an unsent pick moved it away", () => {
-    expect(step(claudeModel, codexModel)).toEqual({ type: "restore", selection: claudeModel });
+  it("tells apart models and options of one provider, whatever the option order", () => {
+    expect(sameSelection(pick("opus-new"), pick("opus-old"))).toBe(false);
+    expect(sameSelection(pick("opus", [effort]), pick("opus"))).toBe(false);
+    expect(sameSelection(pick("opus", [effort, thinking]), pick("opus", [thinking, effort]))).toBe(
+      true,
+    );
   });
 });

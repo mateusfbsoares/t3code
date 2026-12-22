@@ -41,22 +41,15 @@ export function switchTarget(
   return enabled.find(({ usageLimits }) => usageLimits?.windows.length) ?? enabled[0];
 }
 
-export type SwitchStep =
-  /** Already on the provider. */
-  | { readonly type: "none" }
-  /** The thread itself runs on the provider, so dropping an unsent pick is enough. */
-  | { readonly type: "restore"; readonly selection: ModelSelection }
-  | { readonly type: "pick" };
-
-/** What brings one thread to `driver`, given its own model and the composer's unsent pick. */
-export function switchStep(
-  driver: ProviderDriverKind,
-  driverOf: (selection: ModelSelection) => string | undefined,
-  own: ModelSelection | null,
-  picked: ModelSelection | null,
-): SwitchStep {
-  const shown = picked ?? own;
-  if (shown && driverOf(shown) === driver) return { type: "none" };
-  if (own && driverOf(own) === driver) return { type: "restore", selection: own };
-  return { type: "pick" };
+/** Whether two picks run the same way: account, model and options, in any order. */
+export function sameSelection(a: ModelSelection, b: ModelSelection): boolean {
+  const key = ({ instanceId, model, options }: ModelSelection) =>
+    JSON.stringify([
+      instanceId,
+      model,
+      (options ?? [])
+        .map(({ id, value }) => [id, value])
+        .toSorted(([x], [y]) => (x! < y! ? -1 : 1)),
+    ]);
+  return key(a) === key(b);
 }

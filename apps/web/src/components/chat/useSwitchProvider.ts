@@ -32,13 +32,13 @@ import { useConnectedEnvironmentIds } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readProviderLocks } from "./providerLocks";
-import { activeThreads, switchStep, switchTarget } from "./switchProvider.logic";
+import { activeThreads, sameSelection, switchTarget } from "./switchProvider.logic";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const UNDO_MS = 10_000;
 
 /** Preferred model slug when switching to a provider via the usage rows, if available. */
-const PREFERRED_MODEL_BY_DRIVER: Readonly<Partial<Record<ProviderDriverKind, string>>> = {
+const PREFERRED_MODEL_BY_DRIVER: Readonly<Record<string, string>> = {
   claudeAgent: "claude-opus-5-5",
   codex: "gpt-6.2-sol",
 };
@@ -125,8 +125,9 @@ function restorePicks(
 }
 
 /**
- * Selects a provider in the composer of every unlocked active thread and new chat. Like a pick in
- * the model picker, it applies from each thread's next message, so running work is not interrupted.
+ * Selects a provider and its model in the composer of every unlocked active thread and new chat.
+ * Like a pick in the model picker, it applies from each thread's next message, so running work is
+ * not interrupted.
  */
 export function useSwitchProvider(
   openThreadId: ThreadId | null,
@@ -167,21 +168,14 @@ export function useSwitchProvider(
           ? (before.modelSelectionByProvider[before.activeProvider] ?? null)
           : null;
       const providers = readProviders(environmentId);
-      const step = switchStep(
-        driver,
-        ({ instanceId }) => providers.find((entry) => entry.instanceId === instanceId)?.driver,
-        own,
-        picked,
-      );
-      if (step.type === "none") return "none";
-      const provider = switchTarget(providers, driver);
-      const selection =
-        step.type === "restore"
-          ? step.selection
-          : provider
-            ? modelFor(environmentId, providers, provider)
-            : null;
+      const shown = picked ?? own;
+      const current = providers.find((entry) => entry.instanceId === shown?.instanceId);
+      // A thread already on the provider keeps its account and only takes the model.
+      const provider =
+        current?.driver === driver && current.enabled ? current : switchTarget(providers, driver);
+      const selection = provider ? modelFor(environmentId, providers, provider) : null;
       if (!selection) return "unavailable";
+      if (shown && sameSelection(shown, selection)) return "none";
       store.setModelSelection(target, selection, { explicit: true, replaceOptions: true });
       changed.set(key, { before, after: useComposerDraftStore.getState().draftsByThreadKey[key] });
       return "switched";
