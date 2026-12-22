@@ -336,6 +336,8 @@ it("tests the selected model after download and preserves its transcript across 
           bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
           cancel: () => {},
           skipPostProcessing: () => {},
+          canRecover: false,
+          recover: async () => {},
         }),
         async () => {
           await using screen = await render(
@@ -498,6 +500,8 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
             cancel: () => setState(idle),
             skipPostProcessing: () => {},
+            canRecover: false,
+            recover: async () => {},
           };
         },
         async () => {

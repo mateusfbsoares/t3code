@@ -27,6 +27,11 @@ import {
   pendingCloudAudioChoice,
 } from "./voiceConsent";
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
+import {
+  chooseKeepDictationTakes,
+  useRecoverableDictations,
+  type DictationTake,
+} from "./dictationTakes";
 
 const mocks = vi.hoisted(() => ({
   voice: undefined as unknown as ReturnType<typeof useEnvironmentSpeechInput>,
@@ -62,6 +67,9 @@ const mocks = vi.hoisted(() => ({
   storedDraft: "" as string | null,
   renders: 0,
   onLevel: undefined as ((level: number) => void) | undefined,
+  onPcm: undefined as ((pcm: Float32Array) => void) | undefined,
+  transcribedSamples: [] as number[],
+  streamFails: false,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -212,6 +220,7 @@ function mockPlatform(
 ) {
   mocks.platforms.push(environmentId);
   mocks.onLevel = input.onLevel;
+  mocks.onPcm = input.onPcm;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -224,9 +233,18 @@ function mockPlatform(
     transcriber: {
       prepare: async () => {
         mocks.recordingOptions.push(input.getTranscriptionOptions());
+        const streamFails = mocks.streamFails;
+        mocks.streamFails = false;
         return {
           locale: "en",
-          transcribe: async () => {
+          ...(streamFails
+            ? { streaming: { finish: () => Promise.reject(new Error("stream closed")) } }
+            : {}),
+          transcribe: async (uri: string) => {
+            if (uri.startsWith("blob:http"))
+              mocks.transcribedSamples.push(
+                (await (await fetch(uri)).arrayBuffer()).byteLength / 4,
+              );
             mocks.transcribeCalls.push(
               input.cloudProvider
                 ? `${[input.cloudProvider, (input as { cloudModel?: string }).cloudModel].filter(Boolean).join(":")} via ${environmentId}`
@@ -280,6 +298,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  mocks.transcribedSamples = [];
+  mocks.streamFails = false;
 }
 
 function setDestination(environmentId: string | null) {
@@ -815,4 +835,82 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
   } finally {
     localStorage.removeItem(key);
   }
+});
+
+function Takes({ onTakes }: { readonly onTakes: (takes: readonly DictationTake[]) => void }) {
+  const takes = useRecoverableDictations();
+  useLayoutEffect(() => onTakes(takes), [onTakes, takes]);
+  return null;
+}
+
+/** Records two seconds into a stored thread draft, in the 100 ms chunks the microphone delivers. */
+async function dictateTwoSeconds() {
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  for (let i = 0; i < 20; i++) mocks.onPcm?.(new Float32Array(1_600).fill(0.25));
+}
+
+it.each([
+  ["its connection drops", false],
+  ["its live stream fails", true],
+])("recovers everything said when %s", async (name, streamFails) => {
+  setup({ destination: "env-a" });
+  mocks.streamFails = streamFails;
+  const ownerKey = name;
+  let takes: readonly DictationTake[] = [];
+  const own = () => takes.filter((take) => take.ownerKey === ownerKey);
+  const view = () => (
+    <>
+      <Probe ownerKey={ownerKey} persistent />
+      <Takes onTakes={(next) => void (takes = next)} />
+    </>
+  );
+  await using screen = await render(view());
+  await dictateTwoSeconds();
+  // Another window must not offer a dictation that is still recording.
+  expect(own()).toEqual([]);
+
+  if (streamFails) {
+    await act(() => mocks.voice.stop());
+    expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+    await act(() => mocks.voice.start());
+  } else {
+    mocks.connected.delete("env-a");
+    await screen.rerender(view());
+    await vi.waitFor(() => expect(own()).toMatchObject([{ durationMs: 2_000 }]));
+    mocks.connected.add("env-a");
+    await screen.rerender(view());
+    await vi.waitFor(() => expect(mocks.voice.canRecover).toBe(true));
+    await act(() => mocks.voice.recover(own()[0]!.id));
+  }
+  expect(mocks.transcribedSamples).toEqual([32_000]);
+  await vi.waitFor(() =>
+    expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything()),
+  );
+  await vi.waitFor(() => expect(own()).toEqual([]));
+});
+
+it.each([
+  ["the transcript lands", () => mocks.voice.stop(), true],
+  ["the user discards the recording", () => mocks.voice.cancel(), true],
+  ["saving is turned off", () => mocks.connected.delete("env-a"), false],
+])("keeps no audio once %s", async (name, finish, keeps) => {
+  setup({ destination: "env-a" });
+  chooseKeepDictationTakes(keeps);
+  const ownerKey = name;
+  await using screen = await render(<Probe ownerKey={ownerKey} persistent />);
+  await dictateTwoSeconds();
+  await act(async () => void (await finish()));
+  await screen.rerender(<Probe ownerKey={ownerKey} persistent />);
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));
+  chooseKeepDictationTakes(true);
+
+  await vi.waitFor(async () => {
+    const { held = [], pending = [] } = await navigator.locks.query();
+    expect([...held, ...pending]).toEqual([]);
+  });
+  const onTakes = vi.fn<(takes: readonly DictationTake[]) => void>();
+  await screen.rerender(<Takes onTakes={onTakes} />);
+  await vi.waitFor(() => expect(onTakes.mock.calls.length).toBeGreaterThan(1));
+  expect(onTakes.mock.lastCall?.[0].filter((take) => take.ownerKey === ownerKey)).toEqual([]);
 });

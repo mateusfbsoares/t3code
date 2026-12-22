@@ -79,6 +79,7 @@ import {
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
+import { chooseKeepDictationTakes, useKeepsDictationTakes } from "../../speech/dictationTakes";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -1430,6 +1431,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const keepsTakes = useKeepsDictationTakes();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1856,6 +1858,18 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Raw audio`}
               checked={rawAudio === true}
               onCheckedChange={setRawAudio}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-keep-dictations")}
+          devicePreference
+          description={gt`Save dictations on this device while you record, so one cut short by a quit or crash can be recovered for 7 days.`}
+          control={
+            <Switch
+              aria-label={gt`Keep unfinished dictations`}
+              checked={keepsTakes}
+              onCheckedChange={chooseKeepDictationTakes}
             />
           }
         />

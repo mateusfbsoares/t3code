@@ -41,6 +41,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
+- On web and desktop, a dictation cut short by quitting, a crash or a lost connection isn't lost. Reopen the draft and press **Recover** to add its transcript, or **Discard**. A new thread links to it when it belongs to another draft. The audio stays on your device for up to 7 days, until you do either. To stop saving it, turn off **Settings → Voice → Keep unfinished dictations**.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 

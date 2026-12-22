@@ -29,6 +29,8 @@ export function createBrowserPcmCapture(
   input: {
     readonly getMicrophoneId: () => string | Promise<string>;
     readonly onLevel: (level: number) => void;
+    /** Every recorded chunk, whether it is streamed or buffered. Must not keep the array. */
+    readonly onPcm?: ((pcm: Float32Array) => void) | undefined;
     readonly onError: (failure: VoiceInputFailure) => void;
   },
   prepare: (
@@ -126,6 +128,7 @@ export function createBrowserPcmCapture(
             input.onLevel(data);
             return;
           }
+          input.onPcm?.(data);
           if (feed) feed(data);
           else chunks.push(data);
         };

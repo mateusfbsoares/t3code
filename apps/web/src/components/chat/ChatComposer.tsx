@@ -4,6 +4,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { useDictationRecoveryBanner } from "./ComposerDictationRecovery";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
@@ -2441,6 +2442,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const dictationRecoveryBanner = useDictationRecoveryBanner({
+    ownerKey: questionAttachmentTarget ?? composerDraftTargetKey,
+    isNewThread: routeKind === "draft" || activeThread?.latestUserMessageAt === null,
+    busy: voiceInputActive || speechInput.busyElsewhere,
+    canRecover: speechInput.canRecover && !dictationDisabled,
+    onRecover: (takeId) => void speechInput.recover(takeId),
+  });
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -3562,14 +3570,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 }),
           },
         ];
-  const shelfItems = hasBlockingComposerTopDrawer
-    ? bannerItems.filter(
-        (item) =>
-          item.id === HELD_COMPOSER_SEND_BANNER_ID ||
-          (item.group === "environment" &&
-            (item.variant === "error" || item.variant === "warning")),
-      )
-    : bannerItems;
+  const shelfItems = [
+    ...(hasBlockingComposerTopDrawer
+      ? bannerItems.filter(
+          (item) =>
+            item.id === HELD_COMPOSER_SEND_BANNER_ID ||
+            (item.group === "environment" &&
+              (item.variant === "error" || item.variant === "warning")),
+        )
+      : bannerItems),
+    ...(dictationRecoveryBanner ? [dictationRecoveryBanner] : []),
+  ];
 
   const acceptsComposerText =
     !activePendingIsResponding &&
