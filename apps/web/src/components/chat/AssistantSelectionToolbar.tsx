@@ -132,6 +132,26 @@ export function AssistantSelectionToolbar({
     toolbar.style.top = `${position.y}px`;
   });
 
+  const readButtonRef = useRef<HTMLButtonElement>(null);
+  const handleReadShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const button = readButtonRef.current;
+    if (!button || event.isComposing || event.defaultPrevented) return;
+    const context = getShortcutContext?.(event.target) ?? {
+      editableFocus: isEditableFocused(event.target),
+    };
+    if (resolveShortcutCommand(event, keybindings, { context }) !== "chat.readFromHere") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) button.click();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keydown while this timeline is on screen
+  useEffect(() => {
+    if (hiddenThread) return;
+    const doc = view.document;
+    doc.addEventListener("keydown", handleReadShortcut, true);
+    return () => doc.removeEventListener("keydown", handleReadShortcut, true);
+  }, [hiddenThread, view]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
     if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
@@ -315,7 +335,7 @@ export function AssistantSelectionToolbar({
         </Button>
       ) : null}
       {readable ? (
-        <Button type="button" size="sm" variant="ghost" onClick={read}>
+        <Button ref={readButtonRef} type="button" size="sm" variant="ghost" onClick={read}>
           <Volume2Icon aria-hidden="true" />
           {gt`Read from here`}
         </Button>
