@@ -100,6 +100,7 @@ export function SubagentPaneHeader(props: {
       >
         {props.title}
       </h2>
+      <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
       {props.trailing}
       {props.onOpenInMainView ? (
         <SharedTooltipTrigger
@@ -351,6 +352,7 @@ export default function SideThreadPane(props: {
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
+          <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
           <SharedTooltipTrigger
             render={
               <Button

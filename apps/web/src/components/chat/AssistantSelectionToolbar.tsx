@@ -31,6 +31,7 @@ import {
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { findSelectionActionsSlot, isInSelectionActionsSlot } from "~/lib/selectionActionsSlot";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { Button } from "../ui/button";
 import { usePortalContainer } from "../ui/portal-container";
@@ -116,7 +117,7 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
+    if (!toolbar || !selection || isInSelectionActionsSlot(toolbar)) return;
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
@@ -246,9 +247,11 @@ export function AssistantSelectionToolbar({
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     let { sourceAnchor } = selection;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger, and beside
+    // the text when Cite was clicked in the header.
     if (
       event.detail > 0 &&
+      !isInSelectionActionsSlot(event.currentTarget) &&
       !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
     ) {
       const source = sourceAnchor.source.getBoundingClientRect();
@@ -276,12 +279,20 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   if (!onCite && !onAskInSideChat && !readable) return null;
+  const slot = viewport && findSelectionActionsSlot(viewport);
   return createPortal(
     <div
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className={
+        slot
+          ? // Without room for the names, the icons stand alone and screen readers still get the names.
+            slot.dataset.selectionActionsSlot === "icons"
+            ? "flex gap-0.5 [&_button]:w-7 [&_button]:justify-start [&_button]:gap-4 [&_button]:overflow-hidden [&_button]:px-1.5"
+            : "flex gap-0.5 @max-2xl/chat-header:[&_button]:w-7 @max-2xl/chat-header:[&_button]:justify-start @max-2xl/chat-header:[&_button]:gap-4 @max-2xl/chat-header:[&_button]:overflow-hidden @max-2xl/chat-header:[&_button]:px-1.5"
+          : "fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      }
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -321,6 +332,6 @@ export function AssistantSelectionToolbar({
         </Button>
       ) : null}
     </div>,
-    portalContainer ?? document.body,
+    slot ?? portalContainer ?? document.body,
   );
 }
