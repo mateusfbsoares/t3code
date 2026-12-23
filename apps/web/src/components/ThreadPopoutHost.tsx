@@ -1,10 +1,11 @@
 import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -13,6 +14,11 @@ import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
+import {
+  forgetThreadPopout,
+  readSavedThreadPopouts,
+  startSavingThreadPopouts,
+} from "../savedThreadPopouts";
 import {
   type CommandHandlers,
   registerCommands,
@@ -26,12 +32,14 @@ import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
 } from "../threadRoutes";
+import { popOutThread } from "../threadPopoutActions";
 import {
   closeAllThreadPopouts,
   closeThreadPopout,
   revealThreadPopout,
   useThreadPopoutStore,
   type ThreadPopout,
+  type ThreadPopoutSize,
 } from "../threadPopoutStore";
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
@@ -181,12 +189,71 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   );
 }
 
+/**
+ * Reopens a thread's window once its environment lists the thread, which can take a while for a
+ * remote one. A thread that was archived or deleted meanwhile is forgotten instead.
+ */
+function RestoreThreadPopout({
+  threadRef,
+  size,
+  onSettled,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly size: ThreadPopoutSize;
+  readonly onSettled: (threadRef: ScopedThreadRef) => void;
+}) {
+  const messages = useMessages();
+  const shell = useQuietThreadShell(threadRef);
+  const listed = shell !== null && shell.deletedAt === null;
+  const authoritative = isThreadRouteSnapshotAuthoritative(
+    useEnvironmentShellStatus(threadRef.environmentId),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the native window once the server lists its thread
+  useEffect(() => {
+    if (listed) popOutThread(threadRef, messages, size);
+    else if (authoritative) forgetThreadPopout(threadRef);
+    else return;
+    onSettled(threadRef);
+  }, [authoritative, listed, messages, onSettled, size, threadRef]);
+  return null;
+}
+
+/** Reopens the windows that were open when the app last closed or reloaded. */
+function RestoreThreadPopouts() {
+  const [pending, setPending] = useState(readSavedThreadPopouts);
+  const settle = (threadRef: ScopedThreadRef) =>
+    setPending((current) => current.filter((entry) => entry.threadRef !== threadRef));
+  return pending.map(({ threadRef, size }) => (
+    <RestoreThreadPopout
+      key={threadKey(threadRef)}
+      threadRef={threadRef}
+      size={size}
+      onSettled={settle}
+    />
+  ));
+}
+
 /** Draws each popped-out thread into its window. */
 export function ThreadPopoutHost() {
   const popouts = useThreadPopoutStore((state) => state.popouts);
+  const enabled = useClientSettings((settings) => settings.threadPopoutWindowsEnabled);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native windows when a route without the app shell, such as /connect, unmounts this host
-  useEffect(() => closeAllThreadPopouts, []);
-  return popouts.map((popout) => <ThreadPopoutWindow key={popout.key} popout={popout} />);
+  useEffect(() => {
+    const stopSaving = startSavingThreadPopouts();
+    return () => {
+      // The windows closed here open again with the host.
+      stopSaving();
+      closeAllThreadPopouts();
+    };
+  }, []);
+  return (
+    <>
+      {popouts.map((popout) => (
+        <ThreadPopoutWindow key={popout.key} popout={popout} />
+      ))}
+      {enabled ? <RestoreThreadPopouts /> : null}
+    </>
+  );
 }
 
 /** What the main window shows for a thread that is open in its own window. */
