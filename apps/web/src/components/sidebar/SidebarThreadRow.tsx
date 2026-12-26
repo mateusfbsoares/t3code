@@ -603,6 +603,7 @@ function SidebarThreadTooltip({
       >
         {lines.description ? (
           <div
+            data-thread-preview-description
             data-testid="sidebar-hover-description"
             className="text-xs wrap-break-word text-muted-foreground"
             dir={textDirection(lines.description) ?? "auto"}
@@ -2498,6 +2499,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       threadRef: scopeThreadRef(thread.environmentId, thread.id),
       anchorRight: rect.right,
       anchorTop: rect.top,
+      onOpenThread: () => onThreadActivate(threadRef),
       metadataCard: detailsTooltip,
     });
   };
