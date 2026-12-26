@@ -7,11 +7,14 @@ const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 
 describe("nowBadge", () => {
   it("escalates as the window closes", () => {
-    expect(nowBadge(at(180), now)).toEqual({ level: "later", label: "3h" });
-    expect(nowBadge(at(40), now)).toEqual({ level: "soon", label: "40m" });
-    expect(nowBadge(at(12), now)).toEqual({ level: "now", label: "12m" });
+    expect(nowBadge(at(3 * 1440), now)).toEqual({ level: "later", label: "3d" });
+    expect(nowBadge(at(3 * 1440 - 1), now)).toEqual({ level: "soon", label: "2d" });
+    expect(nowBadge(at(180), now)).toEqual({ level: "soon", label: "3h" });
+    expect(nowBadge(at(31), now)).toEqual({ level: "soon", label: "31m" });
+    expect(nowBadge(at(30), now)).toEqual({ level: "now", label: "30m" });
     expect(nowBadge(at(0), now)).toEqual({ level: "now", label: "now" });
-    expect(nowBadge(at(-12), now)).toEqual({ level: "now", label: "12m late" });
+    expect(nowBadge(at(-12), now)).toEqual({ level: "late", label: "12m late" });
+    expect(nowBadge(at(-200), now)).toEqual({ level: "late", label: "3h late" });
     expect(nowBadge(null, now)).toEqual({ level: "now", label: "now" });
   });
 });

@@ -3,7 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useParams, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { InboxIcon, PinIcon, XIcon, ZapIcon } from "lucide-react";
+import { InboxIcon, PinIcon, TriangleAlertIcon, XIcon, ZapIcon } from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
   useEffect,
@@ -15,7 +15,7 @@ import {
 import { readLocalApi } from "~/localApi";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { nowBadge, type NowEntry, sortNowEntries } from "../../nowThreads.logic";
+import { nowBadge, type NowEntry, type NowLevel, sortNowEntries } from "../../nowThreads.logic";
 import {
   changeNowThread,
   type DeskNowItem,
@@ -117,11 +117,21 @@ function PinnedThreadTabStatus({
   );
 }
 
-const NOW_TAB_CLASS = {
-  now: "bg-destructive/20 font-semibold text-destructive-foreground ring-1 ring-inset ring-destructive hover:bg-destructive/30",
-  soon: "bg-warning/15 font-medium text-warning-foreground ring-1 ring-inset ring-warning/70 hover:bg-warning/25",
-  later: "bg-muted/50 text-muted-foreground ring-1 ring-inset ring-border hover:bg-accent/70",
-} as const;
+const NOW_TAB_CLASS: Record<Exclude<NowLevel, "later">, string> = {
+  late: "bg-destructive font-semibold text-white hover:bg-destructive/90",
+  now: "bg-destructive/20 font-semibold text-destructive-foreground ring-1 ring-inset ring-destructive inset-shadow-[3px_0_0_var(--destructive)] hover:bg-destructive/30",
+  soon: "bg-destructive/8 font-medium text-destructive-foreground/85 ring-1 ring-inset ring-destructive/40 hover:bg-destructive/15",
+};
+
+/** The dot that marks a window closing right now. */
+function NowDot() {
+  return (
+    <span
+      aria-hidden
+      className="size-1.5 shrink-0 animate-status-pulse rounded-full bg-destructive motion-reduce:animate-none"
+    />
+  );
+}
 
 const CLOCK_STEP_MS = 15_000;
 const readClock = () => Math.floor(Date.now() / CLOCK_STEP_MS) * CLOCK_STEP_MS;
@@ -172,6 +182,7 @@ function NowThreadTabButton({
   const title = useThreadTitle(threadRef);
   const gt = useGT();
   const { level, label } = nowBadge(entry.until, time);
+  if (level === "later") return null;
   const removeLabel = gt`Remove from Now`;
   return (
     <div
@@ -196,7 +207,13 @@ function NowThreadTabButton({
         label={entry.reason ? `${title} · ${entry.reason}` : title}
         side="bottom"
       >
-        <ZapIcon className="size-2.5 shrink-0" />
+        {level === "late" ? (
+          <TriangleAlertIcon aria-hidden className="size-2.5 shrink-0" />
+        ) : level === "now" ? (
+          <NowDot />
+        ) : (
+          <ZapIcon aria-hidden className="size-2.5 shrink-0" />
+        )}
         <span className="min-w-0 truncate">{title}</span>
         <span className="ml-auto shrink-0 pl-1 font-semibold tabular-nums">{label}</span>
         <PinnedThreadTabStatus threadRef={threadRef} className="ml-0" />
@@ -236,6 +253,7 @@ function NowThreadTabMenuItem({
 function DeskNowTab({ item, inMenu = false }: { item: DeskNowItem; inMenu?: boolean }) {
   const gt = useGT();
   const title = item.title;
+  const level = item.level ?? "now";
   const label = gt`Open urgent Desk item: ${{ title }}`;
   const open = () => {
     void readLocalApi()?.shell.openExternal(item.url).catch(console.error);
@@ -256,14 +274,16 @@ function DeskNowTab({ item, inMenu = false }: { item: DeskNowItem; inMenu?: bool
           aria-label={label}
           className={cn(
             "flex h-4 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-left text-3xs leading-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-            NOW_TAB_CLASS.now,
+            NOW_TAB_CLASS[level],
           )}
+          data-desk-tab={level}
           onClick={open}
         />
       }
       label={label}
       side="bottom"
     >
+      {level === "now" ? <NowDot /> : null}
       <InboxIcon aria-hidden className="size-2.5 shrink-0" />
       <span className="min-w-0 truncate">{title}</span>
     </SharedTooltipTrigger>
@@ -417,20 +437,28 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
     const threadRef = threadRefs.find((ref) => ref.threadId === entry.threadId);
     return threadRef ? [{ key: scopedThreadKey(threadRef), threadRef, entry }] : [];
   });
+  // A window three days or more away waits out of sight until it gets closer.
+  const shownNowTabs = nowTabs.filter(({ entry }) => nowBadge(entry.until, time).level !== "later");
   // "Now" comes first, and a pinned thread that is also "Now" shows only there.
   const threadTabs: ReadonlyArray<{
     readonly key: string;
     readonly threadRef: ScopedThreadRef;
     readonly entry?: NowEntry;
-  }> = [...nowTabs, ...tabs.filter((tab) => !nowTabs.some((now) => now.key === tab.key))];
+  }> = [...shownNowTabs, ...tabs.filter((tab) => !shownNowTabs.some((now) => now.key === tab.key))];
   const allTabs = [
     ...deskItems.map((item) => ({ key: `desk:${item.id}`, deskItem: item })),
     ...threadTabs,
   ];
-  if (allTabs.length === 0) return null;
+  // With nothing to show, the watchers below still run.
+  if (allTabs.length === 0 && nowTabs.length === 0) return null;
   const { cols, rows, visible } = layoutTabs(allTabs.length, size.width, size.height);
   const rest = allTabs.slice(visible);
-  const hasDeskOverflow = rest.some((tab) => "deskItem" in tab);
+  const hiddenDeskLevels = rest.flatMap((tab) =>
+    "deskItem" in tab ? [tab.deskItem.level ?? "now"] : [],
+  );
+  const hasDeskOverflow = hiddenDeskLevels.length > 0;
+  const deskOverflowLevel =
+    (["late", "now"] as const).find((level) => hiddenDeskLevels.includes(level)) ?? "soon";
   const menuLabel = hasDeskOverflow
     ? gt`More Now and pinned tabs`
     : visible === 0
@@ -472,7 +500,7 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
                   className={cn(
                     "flex h-4 min-w-6 cursor-pointer items-center justify-center gap-0.5 rounded-sm text-3xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
                     hasDeskOverflow
-                      ? NOW_TAB_CLASS.now
+                      ? NOW_TAB_CLASS[deskOverflowLevel]
                       : onBackdropAt(visible)
                         ? "bg-white/6 text-white/80 hover:bg-white/15 hover:text-white"
                         : "bg-muted/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground",

@@ -172,6 +172,33 @@ it("shows Now threads first with their countdown, once each", async () => {
     now.element().getBoundingClientRect().top,
   );
   await expect.element(now).toHaveTextContent("now");
+  const level = () =>
+    document.querySelector("[data-now-thread-tab]")?.getAttribute("data-now-thread-tab");
+  const epoch = Date.parse("2026-12-26T20:00:00Z");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(epoch);
+  const due = (minutes: number) =>
+    useNowThreadsStore.setState({
+      entries: [
+        {
+          threadId: "thread-1",
+          until: new Date(epoch + minutes * 60_000).toISOString(),
+          reason: "",
+          addedAt: "2026-12-26T00:00:00Z",
+        },
+      ],
+    });
+  due(-90);
+  await vi.waitFor(() => expect(level()).toBe("late"));
+  due(5 * 60);
+  await vi.waitFor(() => expect(level()).toBe("soon"));
+  // Three days or more away: no Now tab, and the pinned tab is back.
+  due(4 * 1440);
+  await vi.waitFor(() => expect(level()).toBeUndefined());
+  expect(page.getByRole("button", { name: /^Open pinned tab/ }).elements()).toHaveLength(2);
+  due(10);
+  await vi.waitFor(() => expect(level()).toBe("now"));
+  vi.useRealTimers();
   expect(page.getByRole("button", { name: /^Open pinned tab/ }).elements()).toHaveLength(1);
   expect(now.element().getBoundingClientRect().top).toBeLessThan(
     page

@@ -10,6 +10,7 @@ import {
 import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
+import { nowBadge } from "../../nowThreads.logic";
 import { useDeskNowItems, useNowThreadsStore } from "../../nowThreadsStore";
 import { usePinnedThreadTabsStore } from "../../pinnedThreadTabsStore";
 import { SidebarUsage } from "../chat/RunUsageLine";
@@ -52,7 +53,10 @@ export function SidebarThreadHeader({
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const pinnedCount = usePinnedThreadTabsStore((state) => state.tabs.length);
-  const nowCount = useNowThreadsStore((state) => state.entries.length);
+  const nowCount = useNowThreadsStore(
+    (state) =>
+      state.entries.filter((entry) => nowBadge(entry.until, Date.now()).level !== "later").length,
+  );
   const deskCount = useDeskNowItems((state) => state.items.length);
   const hasTabs = pinnedCount + nowCount + deskCount > 0;
   return (
