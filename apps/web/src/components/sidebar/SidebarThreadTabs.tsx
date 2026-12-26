@@ -31,6 +31,7 @@ import {
   type SidebarProviderEntry,
 } from "./SidebarThreadRow";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
+import { SidebarThreadModelControls } from "./SidebarThreadModelPicker";
 import { useThreadLines } from "./threadSummaryStore";
 
 export const SidebarTabSchema = Schema.Literals([
@@ -86,6 +87,7 @@ export function SidebarThreadTabs({
   const gt = useGT();
   const [previewed, setPreviewed] = useState<SidebarTab | null>(null);
   const [snoozePickerOpen, setSnoozePickerOpen] = useState(false);
+  const [modelPickerTab, setModelPickerTab] = useState<SidebarTab | null>(null);
   // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
   const entries = [
     {
@@ -138,7 +140,8 @@ export function SidebarThreadTabs({
           const showIcon = value !== "working" || isWorkingActive;
           // The open tab's threads are already listed right below.
           const canPreview = value !== tab && threads.length > 0;
-          const keepOpenForPicker = value === "snoozed" && snoozePickerOpen;
+          const keepOpenForPicker =
+            (value === "snoozed" && snoozePickerOpen) || modelPickerTab === value;
           return (
             <PreviewCard
               key={value}
@@ -154,6 +157,7 @@ export function SidebarThreadTabs({
                     value={value}
                     aria-label={`${label} ${count}`}
                     onClick={() => {
+                      setModelPickerTab(null);
                       setPreviewed(null);
                       onSelect(value);
                     }}
@@ -215,8 +219,14 @@ export function SidebarThreadTabs({
                           onSnoozePickerOpenChange={
                             value === "snoozed" ? setSnoozePickerOpen : undefined
                           }
+                          onModelPickerOpenChange={(open) =>
+                            setModelPickerTab((current) =>
+                              open ? value : current === value ? null : current,
+                            )
+                          }
                           onOpen={() => {
                             setSnoozePickerOpen(false);
+                            setModelPickerTab(null);
                             setPreviewed(null);
                             onOpenThread(thread);
                           }}
@@ -267,6 +277,7 @@ function PreviewThread({
   onSnooze,
   onUnsnooze,
   onSnoozePickerOpenChange,
+  onModelPickerOpenChange,
   onOpen,
   onOpenSideChat,
 }: {
@@ -278,6 +289,7 @@ function PreviewThread({
   onSnooze?: ((preset: Pick<SnoozePreset, "snoozedUntil">) => void) | undefined;
   onUnsnooze?: (() => void) | undefined;
   onSnoozePickerOpenChange?: ((open: boolean) => void) | undefined;
+  onModelPickerOpenChange?: ((open: boolean) => void) | undefined;
   onOpen: () => void;
   onOpenSideChat?: ((sideChatId: ThreadId) => void) | undefined;
 }) {
@@ -351,10 +363,13 @@ function PreviewThread({
           <span className="max-w-48 shrink-0 truncate text-muted-foreground">{projectName}</span>
         ) : null}
         {hasProvider || resolvedModel.label ? (
-          <span
-            aria-hidden
-            data-testid="sidebar-tab-preview-model"
-            className="ml-auto inline-flex h-4 min-w-0 shrink-0 items-center gap-1 text-2xs text-muted-foreground/80"
+          <SidebarThreadModelControls
+            thread={thread}
+            resolvedModel={resolvedModel}
+            providerEntryByInstanceId={providerEntryByInstanceId}
+            testId="sidebar-tab-preview-model"
+            className="ml-auto text-2xs text-muted-foreground/80"
+            onOpenChange={onModelPickerOpenChange}
           >
             <SidebarProviderStack
               thread={thread}
@@ -391,7 +406,7 @@ function PreviewThread({
                 ) : null}
               </>
             ) : null}
-          </span>
+          </SidebarThreadModelControls>
         ) : null}
       </span>
       {lines.description ? (
