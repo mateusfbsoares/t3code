@@ -82,6 +82,26 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("offers Resume generated title only for manually renamed threads", () => {
+    const withoutManual = buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: true });
+    expect(withoutManual.some((item) => item.id === "use-generated-title")).toBe(false);
+
+    const sidebarWithManual = buildSidebarThreadMenuItems({
+      ...baseState,
+      hasManualTitle: true,
+      confirmsDelete: true,
+    });
+    const sidebarIds = sidebarWithManual.map((item) => item.id);
+    expect(sidebarIds.indexOf("use-generated-title")).toBe(sidebarIds.indexOf("rename") + 1);
+
+    const headerWithManual = buildThreadActionMenuItems({
+      ...baseState,
+      hasManualTitle: true,
+    });
+    const headerIds = headerWithManual.map((item) => item.id);
+    expect(headerIds.indexOf("use-generated-title")).toBe(headerIds.indexOf("rename") + 1);
+  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {
@@ -113,5 +133,19 @@ describe("buildSidebarThreadMenuItems", () => {
       "archive",
       "delete",
     ]);
+  });
+});
+
+describe("sidebar row subgroup menu", () => {
+  it("offers the group's subgroups under Organize", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      grouped: true,
+      subgroups: { names: ["Rules"], assigned: false },
+      confirmsDelete: true,
+    });
+    const organize = items.find((item) => item.id === "organize");
+    const subgroups = organize?.children?.find((item) => item.id === "subgroups");
+    expect(subgroups?.children?.map((item) => item.id)).toEqual(["subgroup:Rules", "subgroup-new"]);
   });
 });
