@@ -5,12 +5,14 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronRightIcon,
+  CircleDashedIcon,
+  InboxIcon,
   LockIcon,
   StarIcon,
   TicketIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactElement, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
@@ -34,6 +36,8 @@ export interface RunUsageGridRow {
   readonly weekly?: LimitCell | undefined;
   readonly tokens?: { readonly input: string; readonly output: string } | undefined;
   readonly resets?: { readonly count: number; readonly timeLeft: string | null } | undefined;
+  /** Threads on this provider right now; absent where no sidebar lists them. */
+  readonly threads?: { readonly working: number; readonly inbox: number } | undefined;
 }
 
 /** Holds the place of a missing session limit, so the weekly one is not mistaken for it. */
@@ -76,31 +80,31 @@ export function RunUsageGrid({
   ownLabel,
   actions,
   compact = false,
+  wrapRow,
 }: {
   readonly rows: ReadonlyArray<RunUsageGridRow>;
   /** What the arrow means, for screen readers. */
   readonly ownLabel: string;
   readonly actions?: RunUsageActions | undefined;
   readonly compact?: boolean | undefined;
+  /** Adds to a clickable row, such as a hover card. */
+  readonly wrapRow?:
+    | ((row: RunUsageGridRow, button: ReactElement<Record<string, unknown>>) => ReactNode)
+    | undefined;
 }) {
   const gt = useGT();
+  const hasThreads = rows.some((row) => row.threads !== undefined);
   const hasResets = rows.some((row) => row.resets !== undefined);
   const hasTokens = rows.some((row) => row.tokens !== undefined);
-  const gridCols = hasTokens
-    ? hasResets
-      ? "grid-cols-[repeat(7,auto)]"
-      : "grid-cols-[repeat(6,auto)]"
-    : hasResets
-      ? "grid-cols-[repeat(5,auto)]"
-      : "grid-cols-[repeat(4,auto)]";
+  const columns = 4 + (hasResets ? 1 : 0) + (hasTokens ? 2 : 0) + (hasThreads ? 1 : 0);
   return (
     <span
       className={cn(
         "grid w-fit items-center text-xs tabular-nums",
-        gridCols,
         compact ? "gap-x-1" : "gap-x-3",
         actions ? "gap-y-0" : "gap-y-0.5",
       )}
+      style={{ gridTemplateColumns: `repeat(${columns}, auto)` }}
     >
       {rows.map((row, index) => {
         const { driver, name, own } = row;
@@ -119,6 +123,25 @@ export function RunUsageGrid({
             : row.pool === "3p"
               ? gt`Switch every unlocked thread to ${{ name }} (other models).`
               : gt`Switch every unlocked thread to ${{ name }}.`;
+        const button = actions ? (
+          <button
+            type="button"
+            className={cn(
+              ROW_CELLS,
+              compact ? "px-1" : "px-1.5",
+              "cursor-pointer rounded-md py-0.5 text-start outline-none transition-colors duration-100 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            )}
+            onClick={() =>
+              actions.onSwitch(driverKind, {
+                ...(row.pool ? { pool: row.pool } : {}),
+                ...(row.instanceId ? { instanceId: row.instanceId } : {}),
+              })
+            }
+          >
+            <span className="sr-only">{switchLabel}</span>
+            <RowCells row={row} compact={compact} hasResets={hasResets} columns={columns} />
+          </button>
+        ) : null;
         return (
           <span
             key={rowKey}
@@ -156,24 +179,8 @@ export function RunUsageGrid({
                 </button>
               ) : null}
             </span>
-            {actions ? (
-              <button
-                type="button"
-                className={cn(
-                  ROW_CELLS,
-                  compact ? "px-1" : "px-1.5",
-                  "cursor-pointer rounded-md py-0.5 text-start outline-none transition-colors duration-100 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                )}
-                onClick={() =>
-                  actions.onSwitch(driverKind, {
-                    ...(row.pool ? { pool: row.pool } : {}),
-                    ...(row.instanceId ? { instanceId: row.instanceId } : {}),
-                  })
-                }
-              >
-                <span className="sr-only">{switchLabel}</span>
-                <RowCells row={row} compact={compact} hasResets={hasResets} />
-              </button>
+            {button ? (
+              <Fragment>{wrapRow ? wrapRow(row, button) : button}</Fragment>
             ) : (
               <span
                 className={cn(
@@ -182,7 +189,7 @@ export function RunUsageGrid({
                   actions && (compact ? "px-1" : "px-1.5"),
                 )}
               >
-                <RowCells row={row} compact={compact} hasResets={hasResets} />
+                <RowCells row={row} compact={compact} hasResets={hasResets} columns={columns} />
               </span>
             )}
           </span>
@@ -199,10 +206,12 @@ function RowCells({
   row,
   compact,
   hasResets,
+  columns,
 }: {
   readonly row: RunUsageGridRow;
   readonly compact: boolean;
   readonly hasResets: boolean;
+  readonly columns: number;
 }) {
   const gt = useGT();
   const {
@@ -217,6 +226,7 @@ function RowCells({
     weekly,
     tokens,
     resets,
+    threads,
   } = row;
   const driverKind = ProviderDriverKind.make(driver);
   const gap = compact ? undefined : "ml-3";
@@ -269,7 +279,15 @@ function RowCells({
           {session ? <Limit {...session} /> : UNKNOWN}
         </span>
       ) : driver === "acpRegistry" ? (
-        <span className="col-start-2 -col-end-1 whitespace-nowrap opacity-80">{shortName}</span>
+        // Stops before the thread counts, so they stay on this line.
+        <span
+          className={cn(
+            "col-start-2 whitespace-nowrap opacity-80",
+            threads ? "-col-end-2" : "-col-end-1",
+          )}
+        >
+          {shortName}
+        </span>
       ) : null}
       {weekly ? (
         <span className={cn("col-start-3 whitespace-nowrap", gap)}>
@@ -305,7 +323,47 @@ function RowCells({
           </Figure>
         </>
       ) : null}
+      {threads ? (
+        // The last column; the arrow sits outside this subgrid, so it counts one less here.
+        <span
+          className={cn("inline-flex items-center justify-end gap-1.5 whitespace-nowrap", gap)}
+          style={{ gridColumnStart: columns - 1 }}
+        >
+          <ThreadCount
+            icon={CircleDashedIcon}
+            count={threads.working}
+            label={gt`Working threads`}
+            className="text-info-foreground"
+          />
+          <ThreadCount icon={InboxIcon} count={threads.inbox} label={gt`Inbox threads`} />
+        </span>
+      ) : null}
     </>
+  );
+}
+
+function ThreadCount({
+  icon: Icon,
+  count,
+  label,
+  className,
+}: {
+  readonly icon: LucideIcon;
+  readonly count: number;
+  readonly label: string;
+  readonly className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex min-w-7 items-center justify-end gap-0.5 font-normal",
+        count === 0 ? "opacity-35" : className,
+      )}
+    >
+      <Icon aria-hidden className="size-3 shrink-0" />
+      <span className="sr-only">{label}</span>
+      {count}
+    </span>
   );
 }
 

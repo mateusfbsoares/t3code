@@ -45,7 +45,6 @@ export const SidebarTabSchema = Schema.Literals([
 ]);
 export type SidebarTab = typeof SidebarTabSchema.Type;
 
-const PREVIEW_DELAY_MS = 250;
 const PREVIEW_THREAD_COUNT = 10;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
@@ -156,7 +155,7 @@ export function SidebarThreadTabs({
               }
             >
               <PreviewCardTrigger
-                delay={PREVIEW_DELAY_MS}
+                delay={0}
                 render={
                   <Tabs.Tab
                     value={value}
@@ -317,7 +316,7 @@ export function SidebarThreadTabs({
   );
 }
 
-function PreviewThread({
+export function PreviewThread({
   thread,
   projectName,
   environmentLabel,

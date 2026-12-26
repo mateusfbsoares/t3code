@@ -35,6 +35,7 @@ import {
   splitLimitChanges,
   type ProviderRow,
 } from "./runUsage.logic";
+import { ProviderThreadsPreview, useProviderThreads } from "../sidebar/ProviderThreadsPreview";
 import { useProviderLock, setProviderLock } from "./providerLocks";
 import { RunUsageGrid, type RunUsageGridRow } from "./RunUsageGrid";
 import { useRunLimits } from "./runUsageStore";
@@ -271,9 +272,37 @@ function SwitchableGrid({
   const onUnlock = () => {
     if (threadId !== null) setProviderLock(threadId, null);
   };
+  const { value, threadsOf } = useProviderThreads();
+  const target = (row: RunUsageGridRow) => ({
+    driver: row.driver,
+    instanceId: row.instanceId,
+    pool: row.pool,
+  });
   return (
     <RunUsageGrid
-      rows={rows}
+      rows={rows.map((row) => {
+        const groups = threadsOf(target(row));
+        return groups
+          ? {
+              ...row,
+              threads: { working: groups.working.length, inbox: groups.inbox.length },
+            }
+          : row;
+      })}
+      // The menu belongs to the sidebar's rows; the chat's rows only switch.
+      wrapRow={
+        value && compact
+          ? (row, button) => (
+              <ProviderThreadsPreview
+                name={row.name}
+                target={target(row)}
+                value={value}
+                threadsOf={threadsOf}
+                trigger={button}
+              />
+            )
+          : undefined
+      }
       ownLabel={ownLabel}
       compact={compact}
       actions={{ locked, onSwitch, onUnlock }}

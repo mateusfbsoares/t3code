@@ -314,6 +314,7 @@ import {
 } from "../lib/threadSubgroupActions";
 import { SidebarThreadPath } from "./sidebar/SidebarThreadPath";
 import { SidebarTabSchema, SidebarThreadTabs, type SidebarTab } from "./sidebar/SidebarThreadTabs";
+import { ProviderThreadsPublisher } from "./sidebar/providerThreadsStore";
 import { SidebarArchivedThreads } from "./sidebar/SidebarArchivedThreads";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -4793,6 +4794,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 </SharedTooltipTrigger>
               </div>
             ) : null}
+            <ProviderThreadsPublisher
+              working={workingThreads}
+              inbox={inboxThreads}
+              snoozed={snoozedThreads}
+              archived={archivedThreads}
+              entriesByEnvironment={providerEntriesByEnvironment}
+              timestampFormat={timestampFormat}
+              projectNameOf={(thread) =>
+                projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+              }
+              environmentLabelOf={(thread) =>
+                environmentLabelById.get(thread.environmentId) ?? null
+              }
+              onOpenThread={(thread) =>
+                thread.archivedAt != null
+                  ? openArchivedThread(thread)
+                  : void navigateToThread(scopeThreadRef(thread.environmentId, thread.id))
+              }
+              onUnarchiveThread={(thread) =>
+                void unarchiveThread(scopeThreadRef(thread.environmentId, thread.id))
+              }
+              onOpenSideChat={(thread, sideChatId) =>
+                openSideChat(scopeThreadRef(thread.environmentId, thread.id), sideChatId)
+              }
+              onSnoozeThread={(thread, choice) =>
+                attemptSnooze(scopeThreadRef(thread.environmentId, thread.id), choice)
+              }
+              onUnsnoozeThread={(thread) =>
+                attemptUnsnooze(scopeThreadRef(thread.environmentId, thread.id))
+              }
+            />
             {/* Search covers every tab. */}
             {isSearchingThreads ? null : (
               <SidebarThreadTabs
