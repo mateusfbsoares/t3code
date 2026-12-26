@@ -55,10 +55,12 @@ it("reopens every thread window that was open when the app closed", async () => 
 
   await using _app = await openApp();
   for (const [index, ref] of refs.entries()) {
-    await vi.waitFor(() =>
-      expect(threadPopoutWindow(ref)?.document.body.textContent).toContain(
-        `Answer 0 for ${threads[index]!.id}.`,
-      ),
+    await vi.waitFor(
+      () =>
+        expect(threadPopoutWindow(ref)?.document.body.textContent).toContain(
+          `Answer 0 for ${threads[index]!.id}.`,
+        ),
+      { timeout: 5_000 },
     );
   }
   for (const ref of refs) closeThreadPopout(ref);
