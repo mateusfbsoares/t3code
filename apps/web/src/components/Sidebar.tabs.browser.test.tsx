@@ -16,12 +16,14 @@ import {
   useQuietThreadShells,
   useServerConfigEnvironmentIds,
 } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
 import { makeThreadFixture } from "../test-fixtures";
 import Sidebar from "./Sidebar";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock("../state/entities", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
@@ -204,6 +206,41 @@ it("replaces titles with generated titles and descriptions in every tab and hove
     expect(row.element().getBoundingClientRect().height).toBeGreaterThan(40);
   }
   fetchSpy.mockRestore();
+  vi.useRealTimers();
+});
+
+it("leaves this computer's sleep out of local working time and shows it as idle", async () => {
+  setup();
+  vi.setSystemTime(NOW);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  window.localStorage.setItem(
+    "t3-patches:idle-time:v1",
+    JSON.stringify({ lastMark: NOW, spans: [[NOW - 90 * 60_000, NOW - 30 * 60_000]] }),
+  );
+  window.dispatchEvent(new Event("focus"));
+  const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("Running", {
+      runtime: { ...running.runtime, activeRunId: RunId.make("run") },
+      latestRun: {
+        runId: RunId.make("run"),
+        status: "running",
+        requestedAt: ago(2),
+        startedAt: ago(2),
+        completedAt: null,
+      } as NonNullable<EnvironmentThreadShell["latestRun"]>,
+    }),
+  ]);
+  await using screen = await render(ui(365));
+  await screen.getByRole("tab", { name: "Working 1" }).hover();
+  await expect
+    .poll(() => page.getByTestId("sidebar-tab-preview").element().textContent)
+    .toMatch(/Working for 1h 0m, plus 1h 0m idle \(computer asleep or app closed\)/);
+  await screen.getByRole("tab", { name: "Working 1" }).click();
+  await expect.element(screen.getByText("1h 0m · 1h 0m idle")).toBeVisible();
+  vi.mocked(usePrimaryEnvironmentId).mockRestore();
+  window.localStorage.removeItem("t3-patches:idle-time:v1");
+  window.dispatchEvent(new Event("focus"));
   vi.useRealTimers();
 });
 

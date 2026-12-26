@@ -36,6 +36,8 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { idleOverlapMs, IDLE_GAP_MS, readIdleState } from "./idleTime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -241,22 +243,47 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+type WorkingDurationVariant = "pill" | "sentence";
+
+function WorkingDuration(props: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+  variant?: WorkingDurationVariant;
+}) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
-  return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+  return (
+    <WorkingDurationLabel
+      environmentId={props.environmentId}
+      startedMs={startedMs}
+      variant={props.variant ?? "pill"}
+    />
+  );
 }
 
 // Self-ticking on the shared clock, keeping the snapshot stable until the displayed duration changes.
-function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: number }) {
-  const readShownMs = () =>
-    workingDurationShownMs(
-      toServerClock(props.environmentId, secondTick.getSnapshot()) - props.startedMs,
-    );
-  const clock = visibleClock(secondTick, useOwnerWindow());
-  const shownMs = useSyncExternalStore(clock.subscribe, readShownMs, readShownMs);
+// Only the local environment pauses while this computer sleeps, so only it subtracts idle time.
+function WorkingDurationLabel(props: {
+  environmentId: EnvironmentId;
+  startedMs: number;
+  variant: WorkingDurationVariant;
+}) {
+  const local = usePrimaryEnvironmentId() === props.environmentId;
   const messages = useMessages();
-  return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
+  const readLabel = () => {
+    const clientNow = secondTick.getSnapshot();
+    const elapsedMs = toServerClock(props.environmentId, clientNow) - props.startedMs;
+    const idleMs = local ? idleOverlapMs(readIdleState(), clientNow - elapsedMs, clientNow) : 0;
+    const active = formatWorkingDurationLabel(workingDurationShownMs(elapsedMs - idleMs), messages);
+    if (idleMs < IDLE_GAP_MS) return active;
+    const idle = formatWorkingDurationLabel(workingDurationShownMs(idleMs), messages);
+    return props.variant === "sentence"
+      ? messages(msg`${{ active }}, plus ${{ idle }} idle (computer asleep or app closed)`)
+      : messages(msg`${{ active }} · ${{ idle }} idle`);
+  };
+  const clock = visibleClock(secondTick, useOwnerWindow());
+  const label = useSyncExternalStore(clock.subscribe, readLabel, readLabel);
+  return <span className="tabular-nums">{label}</span>;
 }
 
 function terminalProcessLabel(count: number, resolve: MessageResolver): string {
@@ -1180,7 +1207,13 @@ export function ThreadStateTime({ thread }: { thread: SidebarThreadSummary }) {
       ? resolveWorkingStartedAt(thread)
       : null;
   if (startedAt === null) return null;
-  const duration = <WorkingDuration environmentId={thread.environmentId} startedAt={startedAt} />;
+  const duration = (
+    <WorkingDuration
+      environmentId={thread.environmentId}
+      startedAt={startedAt}
+      variant="sentence"
+    />
+  );
   return (
     <span className="inline-flex shrink-0 items-center gap-1 text-info-foreground">
       <ClockIcon aria-hidden className="size-3 shrink-0" />
