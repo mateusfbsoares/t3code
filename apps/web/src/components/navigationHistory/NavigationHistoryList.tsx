@@ -31,8 +31,8 @@ import {
 import { useThreadLines } from "../sidebar/threadSummaryStore";
 import { Kbd } from "../ui/kbd";
 
-// Long enough that a quick Shift+H does not flash the list.
-const SHOW_DELAY_MS = 150;
+// Shift released this soon after the letter still counts as releasing both together.
+const TAP_MS = 200;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 interface HistoryStop {
@@ -51,22 +51,29 @@ interface HistoryView {
   readonly now: string;
 }
 
-let stepListener: ((direction: HistoryDirection, code: string) => boolean) | null = null;
+let stepListener: ((direction: HistoryDirection, event: KeyboardEvent) => boolean) | null = null;
 
 /**
- * Called by the Back and Forward commands. A Shift shortcut only moves the selection, and the
- * thread opens once Shift and the letter are both released. False means navigate now.
+ * Called by the Back and Forward commands. With a Shift shortcut a tap goes one step once both keys
+ * are up. Holding Shift instead opens the list on the current page, where further presses pick.
+ * False means navigate now.
  */
 export function stepHistoryShortcut(direction: HistoryDirection, event: KeyboardEvent): boolean {
   // Forwarded keys are synthetic, and their release never arrives here.
   if (!event.shiftKey || !event.isTrusted) return false;
-  return stepListener?.(direction, event.code) ?? false;
+  return stepListener?.(direction, event) ?? false;
 }
 
 // Desktop routes live in the hash, web routes in the pathname.
 function entryPath(url: string): string {
   const { hash, pathname } = new URL(url);
   return (hash.startsWith("#/") ? hash.slice(1) : pathname).split(/[?#]/, 1)[0]!;
+}
+
+// Stops are newest first, so Back moves down the list.
+function step(view: HistoryView, direction: HistoryDirection): HistoryView {
+  const selected = view.selected + (direction === "back" ? 1 : -1);
+  return { ...view, selected: Math.max(0, Math.min(view.stops.length - 1, selected)) };
 }
 
 function readHistory(): HistoryView | null {
@@ -102,15 +109,19 @@ export function NavigationHistoryList() {
   useEffect(() => {
     let pending: HistoryView | null = null;
     let letter: string | null = null;
+    let tapTimer: ReturnType<typeof setTimeout> | undefined;
+    // Set while only the first press has happened, which has not moved anything yet.
+    let tap: HistoryDirection | null = null;
     let shown = false;
-    let showTimer: ReturnType<typeof setTimeout> | undefined;
     let releaseKeys: (() => void) | null = null;
 
     const cancel = () => {
       pending = null;
       letter = null;
+      tap = null;
       shown = false;
-      clearTimeout(showTimer);
+      clearTimeout(tapTimer);
+      tapTimer = undefined;
       releaseKeys?.();
       releaseKeys = null;
       setView(null);
@@ -125,7 +136,9 @@ export function NavigationHistoryList() {
       cancel();
       if (stop && moved) window.navigation.traverseTo(stop.key);
     };
-    stepListener = (direction, code) => {
+    stepListener = (direction, event) => {
+      // Autorepeat of the first press is still that press.
+      if (tap && event.repeat) return true;
       const from = pending ?? readHistory();
       if (!from) return false;
       // Capture scopes run newest first, so Escape reaches this before the page's own.
@@ -133,31 +146,32 @@ export function NavigationHistoryList() {
         {},
         {
           capture: true,
-          onKeyDown: (event) => {
-            if (event.key !== "Escape") return false;
-            event.preventDefault();
-            event.stopImmediatePropagation();
+          onKeyDown: (keyDown) => {
+            if (keyDown.key !== "Escape") return false;
+            keyDown.preventDefault();
+            keyDown.stopImmediatePropagation();
             cancel();
             return true;
           },
         },
       );
-      letter = code;
-      // Stops are newest first, so Back moves down the list.
-      const selected = from.selected + (direction === "back" ? 1 : -1);
-      update({ ...from, selected: Math.max(0, Math.min(from.stops.length - 1, selected)) });
+      letter = event.code;
+      tap = pending ? null : direction;
+      update(pending ? step(from, direction) : from);
       return true;
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (!pending) return;
       if (event.code === letter) letter = null;
-      if (!event.shiftKey && letter === null) return commit();
-      if (shown || letter !== null) return;
-      clearTimeout(showTimer);
-      showTimer = setTimeout(() => {
+      if (letter !== null) return;
+      if (event.shiftKey) {
         shown = true;
         setView(pending);
-      }, SHOW_DELAY_MS);
+        if (tap) tapTimer ??= setTimeout(() => (tap = null), TAP_MS);
+        return;
+      }
+      if (tap) pending = step(pending, tap);
+      commit();
     };
     // Something else navigated or changed the history while a stop was being picked.
     const refresh = () => {

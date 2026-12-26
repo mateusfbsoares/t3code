@@ -23,6 +23,12 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+vi.mock(import("./threadSummaryStore"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadTitleHistory: (_environmentId, threadId) =>
+    threadId === "hover-preview" ? ["Earlier hover title", "Original hover title"] : [],
+}));
+
 it("shows the real conversation and composer below details in a sidebar hover", async () => {
   await page.viewport(1400, 900);
   const open = threadWithHistory("hover-current", 1);
@@ -49,6 +55,22 @@ it("shows the real conversation and composer below details in a sidebar hover", 
   await expect.element(preview.getByText(`${hovered.id}: question 2`)).toBeVisible();
   await expect.element(preview.getByText(`Answer 2 for ${hovered.id}.`)).toBeVisible();
   await expect.element(editor).toBeVisible();
+
+  const title = details.getByText(hovered.title, { exact: true }).element();
+  const history = details.getByRole("list", { name: "Previous titles" });
+  await expect.element(history).toHaveTextContent("Earlier hover title");
+  await expect.element(history).toHaveTextContent("Original hover title");
+  await expect.element(details.getByText("Previous titles", { exact: true })).not.toBeInTheDocument();
+  expect(history.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    title.getBoundingClientRect().right,
+  );
+
+  const mainAnswer = page.getByText(`Answer 0 for ${open.id}.`);
+  const previewAnswer = preview.getByText(`Answer 2 for ${hovered.id}.`);
+  expect(parseFloat(getComputedStyle(previewAnswer.element()).fontSize)).toBeLessThan(
+    parseFloat(getComputedStyle(mainAnswer.element()).fontSize),
+  );
+
   expect(details.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
     chat.getBoundingClientRect().top,
   );

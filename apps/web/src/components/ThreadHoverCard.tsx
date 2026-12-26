@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ComponentProps, ReactNode } from "react";
+import { createContext, use, type ComponentProps, type ReactNode } from "react";
 import { ThreadTitleHistory } from "./ThreadTitleHistory";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipPopup } from "./ui/tooltip";
@@ -40,6 +40,8 @@ export function ThreadHoverCardTrigger({
   );
 }
 
+export const InlineThreadTitleHistoryContext = createContext(false);
+
 export function ThreadHoverCard({
   path,
   title,
@@ -54,15 +56,22 @@ export function ThreadHoverCard({
   threadRef?: ScopedThreadRef;
   footer?: ReactNode;
 }) {
+  const inlineHistory = use(InlineThreadTitleHistoryContext);
+  const history = threadRef ? (
+    <ThreadTitleHistory threadRef={threadRef} currentTitle={title} inline={inlineHistory} />
+  ) : null;
   return (
     <div data-thread-hover-card className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div className="min-w-0">
         {path}
-        <div
-          className="min-w-0 text-xs leading-tight font-medium wrap-anywhere whitespace-normal text-foreground"
-          dir={textDirection(title)}
-        >
-          {title}
+        <div className="flex min-w-0 items-baseline gap-x-3">
+          <div
+            className="min-w-0 text-xs leading-tight font-medium wrap-anywhere whitespace-normal text-foreground"
+            dir={textDirection(title)}
+          >
+            {title}
+          </div>
+          {inlineHistory ? history : null}
         </div>
       </div>
       {children ? (
@@ -70,7 +79,7 @@ export function ThreadHoverCard({
           {children}
         </div>
       ) : null}
-      {threadRef ? <ThreadTitleHistory threadRef={threadRef} currentTitle={title} /> : null}
+      {inlineHistory ? null : history}
       {footer}
     </div>
   );

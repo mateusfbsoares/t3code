@@ -6,11 +6,11 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { NavigationHistoryList, stepHistoryShortcut } from "./NavigationHistoryList";
@@ -66,11 +66,15 @@ async function renderHistory() {
 const list = () => page.getByRole("listbox", { name: "Navigation history" });
 const selected = (name: string) => page.getByRole("option", { selected: true, name });
 
-it("picks a stop while Shift is held and opens it on release", async () => {
+it("opens on the current page, picks with further presses and opens on release", async () => {
   const { app } = await renderHistory();
   await using _app = app;
 
   await userEvent.keyboard("{Shift>}J");
+  await expect.element(selected("Workflows Current")).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Issues ⇧J" })).toBeVisible();
+
+  await userEvent.keyboard("J");
   await expect.element(selected("Issues")).toBeVisible();
   await expect.element(page.getByRole("option", { name: "Workflows Current ⇧K" })).toBeVisible();
   await expect.element(page.getByRole("option", { name: "Usage ⇧J" })).toBeVisible();
@@ -84,6 +88,20 @@ it("picks a stop while Shift is held and opens it on release", async () => {
   await userEvent.keyboard("{/Shift}");
   await expect.element(page.getByText("Page /issues")).toBeVisible();
   await expect.element(list()).not.toBeInTheDocument();
+});
+
+it("stays on the current page when Shift is held and nothing else is pressed", async () => {
+  const { app } = await renderHistory();
+  await using _app = app;
+
+  using _timers = fakeTimers();
+  await userEvent.keyboard("{Shift>}J");
+  await expect.element(selected("Workflows Current")).toBeVisible();
+  // Past the window in which releasing Shift still counts as a tap.
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  await userEvent.keyboard("{/Shift}");
+  await expect.element(list()).not.toBeInTheDocument();
+  await expect.element(page.getByText("Page /workflows")).toBeVisible();
 });
 
 it("navigates a quick tap once both keys are up, whichever is released first", async () => {
@@ -116,7 +134,7 @@ it("opens a clicked row", async () => {
   await using _app = app;
 
   await userEvent.keyboard("{Shift>}J");
-  await userEvent.click(page.getByRole("option", { name: "Usage ⇧J" }));
+  await userEvent.click(page.getByRole("option", { name: "Usage" }).first());
   await expect.element(page.getByText("Page /usage")).toBeVisible();
   await userEvent.keyboard("{/Shift}");
 });

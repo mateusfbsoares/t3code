@@ -9,6 +9,7 @@ import { ComposerHandleContext } from "~/composerHandleContext";
 import { trackSafePolygon } from "~/lib/safePolygon";
 import { useQuietThreadShell } from "~/state/entities";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { InlineThreadTitleHistoryContext } from "../ThreadHoverCard";
 
 const ChatView = lazy(() => import("../ChatView"));
 
@@ -115,7 +116,10 @@ function InteractiveThreadPreviewContent({ entry }: { entry: SidebarThreadHoverP
     entry.onOpenThread();
   };
   return (
-    <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      data-side-chat-pane
+      className="flex min-h-0 min-w-0 flex-1 flex-col [--text-sm:0.8rem] [--text-base:0.9rem] [&_.composer-tiptap]:text-[calc(var(--font-size-prompt,0.875rem)*0.9)]"
+    >
       <Suspense fallback={loadingThread}>
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
@@ -176,9 +180,11 @@ export function SidebarThreadHoverPreviewPortal() {
       {active.metadataCard ? (
         <div
           data-testid="sidebar-thread-preview-details"
-          className="@container max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-b border-border/70 px-3 sm:px-5 [&>[data-thread-hover-card]]:max-w-none [&_[data-thread-hover-metadata]]:@sm:grid-cols-2 [&_[data-thread-hover-metadata]]:@xl:grid-cols-3 [&_[data-thread-preview-description]]:col-span-full"
+          className="@container max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-muted/45 px-3 sm:px-5 [&>[data-thread-hover-card]]:max-w-none [&_[data-thread-hover-metadata]]:@sm:grid-cols-2 [&_[data-thread-hover-metadata]]:@xl:grid-cols-3 [&_[data-thread-preview-description]]:col-span-full"
         >
-          {active.metadataCard}
+          <InlineThreadTitleHistoryContext value>
+            {active.metadataCard}
+          </InlineThreadTitleHistoryContext>
         </div>
       ) : null}
       <InteractiveThreadPreviewContent key={scopedThreadKey(active.threadRef)} entry={active} />
