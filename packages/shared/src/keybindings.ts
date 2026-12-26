@@ -1,15 +1,15 @@
+import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
-  canonicalJsonDigest,
   type KeybindingRule,
   type KeybindingShortcut,
   type KeybindingWhenNode,
+  type ResolvedKeybindingRule,
+  type ResolvedKeybindingsConfig,
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingRule,
-  type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
 
 export {
   createKeybindingShortcutMatcher,
@@ -163,12 +163,24 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+]", command: "thread.next" },
   { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
   { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
-  { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
-  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
-  { key: "mod+shift+h", command: "chat.focusMain" },
-  { key: "mod+shift+l", command: "rightPanel.focus" },
-  { key: "ctrl+tab", command: "rightPanel.nextTab", when: "isDesktop" },
-  { key: "ctrl+shift+tab", command: "rightPanel.previousTab", when: "isDesktop" },
+  {
+    key: "ctrl+tab",
+    command: "thread.next",
+    when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+  },
+  {
+    key: "ctrl+shift+tab",
+    command: "thread.previous",
+    when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+  },
+  { key: "mod+shift+h", command: "chat.focusMain", when: "!modelPickerOpen" },
+  { key: "mod+shift+l", command: "rightPanel.focus", when: "!modelPickerOpen" },
+  { key: "ctrl+tab", command: "rightPanel.nextTab", when: "isDesktop && rightPanelFocus" },
+  {
+    key: "ctrl+shift+tab",
+    command: "rightPanel.previousTab",
+    when: "isDesktop && rightPanelFocus",
+  },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
@@ -436,6 +448,29 @@ export function compileResolvedKeybindingsConfig(
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
+/**
+ * The official Ctrl+Tab thread rules, which the defaults above narrow. The official server sends
+ * them back with the saved keybindings whenever the app's defaults differ from its own, and they
+ * would outrank the right panel's Ctrl+Tab, so each copy is swapped for the narrowed default.
+ */
+const OFFICIAL_CTRL_TAB_THREAD_RULES = compileResolvedKeybindingsConfig([
+  { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+]);
+
+function narrowOfficialCtrlTabRule(binding: ResolvedKeybindingRule): ResolvedKeybindingRule {
+  if (!OFFICIAL_CTRL_TAB_THREAD_RULES.some((rule) => sameResolvedKeybindingRule(rule, binding)))
+    return binding;
+  return (
+    DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) =>
+        rule.command === binding.command &&
+        rule.shortcut.key === binding.shortcut.key &&
+        rule.shortcut.shiftKey === binding.shortcut.shiftKey,
+    ) ?? binding
+  );
+}
+
 /** Compiled defaults digest gating overrides-only wire keybindings; mismatches fall back to full rules. */
 export const KEYBINDINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
   maxCount: MAX_KEYBINDINGS_COUNT,
@@ -591,7 +626,7 @@ export function mergeWithDefaultKeybindings(
   const retainedDefaults = DEFAULT_RESOLVED_KEYBINDINGS.filter(
     (binding) => !overriddenCommands.has(binding.command),
   );
-  const merged = [...retainedDefaults, ...custom];
+  const merged = [...retainedDefaults, ...custom.map(narrowOfficialCtrlTabRule)];
 
   if (merged.length <= MAX_KEYBINDINGS_COUNT) {
     return merged;
