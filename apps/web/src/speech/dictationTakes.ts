@@ -27,6 +27,57 @@ const MIN_RECOVERABLE_MS = 1_000;
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
 /** Opening the microphone unasked is only expected right after the interruption. */
 const CONTINUE_WINDOW_MS = 10 * 60 * 1_000;
+/** 50 ms frames for detecting whether the speaker paused before being interrupted. */
+const PAUSE_FRAME_SAMPLES = SAMPLE_RATE / 20;
+/** At least a second of trailing silence suggests the speaker had finished the sentence. */
+const TRAILING_PAUSE_FRAMES = 20;
+const MIN_SPEECH_RMS = 0.003;
+const ABBREVIATION_END = /(?:^|[\s([{"'“‘])(?:\p{L}\.){2,}$/u;
+
+/** Whether a 16 kHz PCM recording ended with a clear pause after speech rather than mid-speech. */
+export function endedAfterPause(samples: Float32Array): boolean {
+  const frameCount = Math.floor(samples.length / PAUSE_FRAME_SAMPLES);
+  if (frameCount <= TRAILING_PAUSE_FRAMES) return false;
+
+  const rms = new Float32Array(frameCount);
+  for (let frame = 0; frame < frameCount; frame++) {
+    let energy = 0;
+    const offset = frame * PAUSE_FRAME_SAMPLES;
+    for (let i = 0; i < PAUSE_FRAME_SAMPLES; i++) {
+      const sample = samples[offset + i]!;
+      energy += sample * sample;
+    }
+    rms[frame] = Math.sqrt(energy / PAUSE_FRAME_SAMPLES);
+  }
+
+  const sorted = Float32Array.from(rms).sort();
+  const speechLevel = sorted[Math.floor((frameCount - 1) * 0.9)]!;
+  if (speechLevel < MIN_SPEECH_RMS) return false;
+  const lowLevel = sorted[Math.floor((frameCount - 1) * 0.1)]!;
+  // Ignore the 10th percentile when the whole clip is continuous speech with no pauses.
+  const noiseFloor = lowLevel < speechLevel * 0.35 ? lowLevel : 0;
+  const threshold = Math.max(
+    MIN_SPEECH_RMS,
+    speechLevel * 0.18,
+    Math.min(speechLevel * 0.5, noiseFloor * 2.5),
+  );
+
+  let silentFrames = 0;
+  for (let frame = frameCount - 1; frame >= 0; frame--) {
+    if (rms[frame]! >= threshold) break;
+    silentFrames += 1;
+  }
+  return silentFrames >= TRAILING_PAUSE_FRAMES;
+}
+
+/** Removes a single trailing period added by transcription when speech was cut off mid-sentence. */
+export function stripInterruptedTrailingPeriod(transcript: string): string {
+  const trimmed = transcript.trimEnd();
+  if (!trimmed.endsWith(".") || trimmed.endsWith("..") || ABBREVIATION_END.test(trimmed)) {
+    return transcript;
+  }
+  return trimmed.slice(0, -1);
+}
 
 export interface DictationTake {
   readonly id: string;

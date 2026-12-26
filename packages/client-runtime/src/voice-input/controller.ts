@@ -402,6 +402,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private recoveryTranscriptTransform: ((transcript: string) => string) | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -426,11 +427,14 @@ export class VoiceInputController {
   }
 
   /** Finishes a recording that was saved earlier, as if it had just been stopped. Takes over `uri`. */
-  recover(uri: string): Promise<void> {
-    return this.begin(uri);
+  recover(uri: string, transformTranscript?: (transcript: string) => string): Promise<void> {
+    return this.begin(uri, transformTranscript ?? null);
   }
 
-  private async begin(savedUri: string | null): Promise<void> {
+  private async begin(
+    savedUri: string | null,
+    transformTranscript: ((transcript: string) => string) | null = null,
+  ): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
     if (savedUri) {
       this.retryRecording = null;
@@ -518,6 +522,7 @@ export class VoiceInputController {
       if (savedUri) {
         this.recordingUri = savedUri;
         this.capturedDraft = initiatingDraft;
+        this.recoveryTranscriptTransform = transformTranscript;
         // Releasing the capture that never ran tells the transcriber not to wait for live audio.
         this.recordingConfigured = true;
         await this.finishRecording(true, savedUri);
@@ -731,9 +736,12 @@ export class VoiceInputController {
       const signal = this.transcriptionAbortController.signal;
       const capturedDraft = this.capturedDraft;
       let transcript: string;
+      // A live start that resolved without text leaves the recorded file as the only source.
+      let fromFile = false;
       try {
         const live = this.liveTranscription ? await this.liveTranscription : null;
         if (live && "error" in live) throw live.error;
+        fromFile = live?.text == null && !transcription.streaming;
         transcript =
           live?.text ??
           (await runTranscriptionOperation(() =>
@@ -746,8 +754,7 @@ export class VoiceInputController {
           if (
             this.dependencies.retryFailedRecording &&
             errorCode(error) !== "preparation-failed" &&
-            !this.liveTranscription &&
-            !transcription.streaming &&
+            fromFile &&
             recordingUri
           ) {
             this.retryRecording = {
@@ -794,6 +801,10 @@ export class VoiceInputController {
           }
         }
         if (!this.isCurrent(operationToken)) return;
+      }
+
+      if (this.recoveryTranscriptTransform && transcript.trim().length > 0) {
+        transcript = this.recoveryTranscriptTransform(transcript);
       }
 
       const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
@@ -874,6 +885,7 @@ export class VoiceInputController {
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;
+    this.recoveryTranscriptTransform = null;
   }
 
   private deleteOwnedRecordings(): void {

@@ -10,18 +10,18 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
-  ClientSettings,
-  EnvironmentId,
   EnvironmentSpeechStatus,
   SpeechCustomWords,
   SpeechPostProcessingOptions,
   SpeechStreamText,
   SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
@@ -35,6 +35,8 @@ import {
 import {
   beginDictationTake,
   claimDictationTake,
+  endedAfterPause,
+  stripInterruptedTrailingPeriod,
   type DictationTakeClaim,
   type SavedDictation,
 } from "./dictationTakes";
@@ -138,6 +140,8 @@ export class VoiceInputSession {
   private take: DictationTakeClaim | null = null;
   /** Record again once the saved dictation being transcribed lands, unless the user steps in. */
   private recordsAfterRecovery = false;
+  /** Recording was resumed automatically after recovery; silent submit still sends the draft. */
+  private continuedFromRecovery = false;
   private pendingSubmission: {
     readonly ownerKey: string;
     readonly submit: (text: string) => void;
@@ -330,13 +334,28 @@ export class VoiceInputSession {
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
+          const pending = this.pendingSubmission;
+          const continued = this.continuedFromRecovery;
           this.pendingSubmission = null;
+          this.continuedFromRecovery = false;
+          if (
+            continued &&
+            state.errorCode === "no-speech" &&
+            pending !== null &&
+            this.target?.ownerKey === pending.ownerKey
+          ) {
+            const draft = this.target.readDraft();
+            if (draft && draft.text.trim().length > 0) pending.submit(draft.text);
+          }
           return;
         }
-        if (state.phase === "idle" && this.pendingSubmission !== null) {
-          const pending = this.pendingSubmission;
-          this.pendingSubmission = null;
-          if (pending.text !== undefined) pending.submit(pending.text);
+        if (state.phase === "idle") {
+          this.continuedFromRecovery = false;
+          if (this.pendingSubmission !== null) {
+            const pending = this.pendingSubmission;
+            this.pendingSubmission = null;
+            if (pending.text !== undefined) pending.submit(pending.text);
+          }
         }
       },
     });
@@ -377,12 +396,14 @@ export class VoiceInputSession {
   start(
     target: VoiceInputTarget,
     onSpeechStatus?: (status: EnvironmentSpeechStatus) => void,
+    continuedFromRecovery = false,
   ): Promise<void> {
     if (this.disposed) return Promise.resolve();
     const sameOwner = this.target?.ownerKey === target.ownerKey;
     if (voiceInputBlocksSubmission(this.controller.currentState) && !sameOwner)
       return Promise.resolve();
     this.setTarget(target, onSpeechStatus);
+    this.continuedFromRecovery = continuedFromRecovery;
     return this.controller.currentState.phase === "error" && sameOwner && this.take
       ? this.retry(this.take)
       : this.controller.start();
@@ -390,7 +411,7 @@ export class VoiceInputSession {
 
   /** Streaming leaves no audio in memory, but the saved take still has all of it. */
   private async retry(take: DictationTakeClaim): Promise<void> {
-    if (!this.controller.holdsFailedRecording && (await this.transcribeTake(take))) return;
+    if (!this.controller.holdsFailedRecording && (await this.transcribeTake(take, false))) return;
     await this.controller.start();
   }
 
@@ -414,7 +435,7 @@ export class VoiceInputSession {
     this.take = take;
     this.setTarget(target, onSpeechStatus);
     this.recordsAfterRecovery = thenRecord;
-    if (!(await this.transcribeTake(take)) && this.take === take) this.releaseTake();
+    if (!(await this.transcribeTake(take, true)) && this.take === take) this.releaseTake();
     const { phase, errorCode } = this.controller.currentState;
     if (
       this.recordsAfterRecovery &&
@@ -422,7 +443,7 @@ export class VoiceInputSession {
       presentedOwners.has(this.target.ownerKey) &&
       (phase === "idle" || errorCode === "no-speech")
     )
-      await this.start(this.target, this.onSpeechStatus);
+      await this.start(this.target, this.onSpeechStatus, true);
   }
 
   private setTarget(
@@ -431,6 +452,7 @@ export class VoiceInputSession {
   ): void {
     this.pendingSubmission = null;
     this.recordsAfterRecovery = false;
+    this.continuedFromRecovery = false;
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -440,10 +462,15 @@ export class VoiceInputSession {
     this.publish({ ...this.snapshot, target, draftHadText });
   }
 
-  private async transcribeTake(take: DictationTakeClaim): Promise<boolean> {
+  private async transcribeTake(
+    take: DictationTakeClaim,
+    interrupted: boolean,
+  ): Promise<boolean> {
     const samples = await take.read();
     if (!samples || this.take !== take) return false;
-    await this.controller.recover(URL.createObjectURL(new Blob([samples])));
+    const transform =
+      interrupted && !endedAfterPause(samples) ? stripInterruptedTrailingPeriod : undefined;
+    await this.controller.recover(URL.createObjectURL(new Blob([samples])), transform);
     return true;
   }
 
@@ -502,6 +529,7 @@ export class VoiceInputSession {
 
   cancel(): void {
     this.recordsAfterRecovery = false;
+    this.continuedFromRecovery = false;
     this.pendingSubmission = null;
     this.controller.cancel();
   }
@@ -521,6 +549,7 @@ export class VoiceInputSession {
     if (this.target?.ownerKey !== ownerKey) return;
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.recordsAfterRecovery = false;
+    this.continuedFromRecovery = false;
     this.pendingSubmission = null;
     this.releaseTake();
     this.controller.ownerChanged();
@@ -528,6 +557,7 @@ export class VoiceInputSession {
 
   dispose(): void {
     this.disposed = true;
+    this.continuedFromRecovery = false;
     this.pendingSubmission = null;
     this.releaseTake();
     this.controller.dispose();

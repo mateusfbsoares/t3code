@@ -4,16 +4,14 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  type EnvironmentSpeechModel,
-  type ProjectId,
-  type SpeechCustomWords,
-  type SpeechPostProcessingOptions,
-  type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type {
+  EnvironmentSpeechModel,
+  SpeechCustomWords,
+  SpeechPostProcessingOptions,
+  SpeechTranscriptionOptions,
+} from "@t3tools/contracts/speech";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -29,6 +27,7 @@ import {
 import { writeBrowserClientSettings } from "../clientPersistenceStorage";
 import {
   chooseKeepDictationTakes,
+  stripInterruptedTrailingPeriod,
   useRecoverableDictations,
   type DictationTake,
 } from "./dictationTakes";
@@ -931,6 +930,130 @@ it.each([
   expect(mocks.microphoneRequests).toHaveLength(phase === "recording" ? 2 : 1);
   expect(mocks.committed).toHaveBeenCalledTimes(meanwhile === "cancel" ? 0 : 1);
   expect(sent).toHaveBeenCalledTimes(meanwhile === "send" ? 1 : 0);
+});
+
+it("sends the recovered draft on no-speech while keeping the notice after automatic continuation", async () => {
+  setup({ destination: "env-a" });
+  const ownerKey = "send-recovered-on-no-speech";
+  let takes: readonly DictationTake[] = [];
+  const own = () => takes.filter((take) => take.ownerKey === ownerKey);
+  const view = () => (
+    <>
+      <Probe ownerKey={ownerKey} persistent />
+      <Takes onTakes={(next) => void (takes = next)} />
+    </>
+  );
+  mocks.committed.mockImplementation((text: string) => {
+    mocks.draft = text;
+  });
+  try {
+    await using screen = await render(view());
+    await dictateTwoSeconds();
+    mocks.connected.delete("env-a");
+    await screen.rerender(view());
+    await vi.waitFor(() => expect(own()).toHaveLength(1));
+    mocks.connected.add("env-a");
+    await screen.rerender(view());
+    await vi.waitFor(() => expect(mocks.voice.canContinue).toBe(true));
+
+    mocks.transcripts = ["recovered prompt", ""];
+    await act(() => mocks.voice.recover({ id: own()[0]!.id, thenRecord: true }));
+    expect(mocks.voice.state.phase).toBe("recording");
+    expect(mocks.draft).toBe("recovered prompt");
+
+    const sent = vi.fn();
+    await act(() => {
+      mocks.voice.submitAfterDictation(sent);
+    });
+    await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+    expect(mocks.voice.state.errorCode).toBe("no-speech");
+    expect(sent).toHaveBeenCalledExactlyOnceWith("recovered prompt");
+  } finally {
+    mocks.committed.mockReset();
+  }
+});
+
+it("does not send an existing draft on no-speech during a normal recording", async () => {
+  setup({ destination: "env-a" });
+  mocks.draft = "existing prompt";
+  mocks.transcripts = [""];
+  await using _screen = await render(<Probe ownerKey="normal-no-speech" persistent />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+
+  const sent = vi.fn();
+  await act(() => {
+    mocks.voice.submitAfterDictation(sent);
+  });
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("error"));
+  expect(mocks.voice.state.errorCode).toBe("no-speech");
+  expect(sent).not.toHaveBeenCalled();
+});
+
+it("drops a trailing period when interrupted mid-speech, but keeps it after a pause", async () => {
+  setup({ destination: "env-a" });
+  const ownerKey = "interrupted-trailing-period";
+  let takes: readonly DictationTake[] = [];
+  const own = () => takes.filter((take) => take.ownerKey === ownerKey);
+  const view = () => (
+    <>
+      <Probe ownerKey={ownerKey} persistent />
+      <Takes onTakes={(next) => void (takes = next)} />
+    </>
+  );
+  await using screen = await render(view());
+
+  // Cut off while still talking: drop the trailing period.
+  await dictateTwoSeconds();
+  mocks.connected.delete("env-a");
+  await screen.rerender(view());
+  await vi.waitFor(() => expect(own()).toHaveLength(1));
+  mocks.connected.add("env-a");
+  await screen.rerender(view());
+  await vi.waitFor(() => expect(mocks.voice.canContinue).toBe(true));
+
+  mocks.transcripts = ["I was still talking."];
+  await act(() => mocks.voice.recover({ id: own()[0]!.id, thenRecord: true }));
+  expect(mocks.committed).toHaveBeenLastCalledWith("I was still talking", expect.anything());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.cancel());
+
+  // Interrupted after a >1s pause of quiet background noise: keep the trailing period.
+  await act(() => mocks.voice.start());
+  for (let i = 0; i < 15; i++) mocks.onPcm?.(new Float32Array(1_600).fill(0.25));
+  for (let i = 0; i < 12; i++) mocks.onPcm?.(new Float32Array(1_600).fill(0.004));
+  mocks.connected.delete("env-a");
+  await screen.rerender(view());
+  await vi.waitFor(() => expect(own()).toHaveLength(1));
+  mocks.connected.add("env-a");
+  await screen.rerender(view());
+  await vi.waitFor(() => expect(mocks.voice.canContinue).toBe(true));
+
+  mocks.transcripts = ["I had finished talking."];
+  await act(() => mocks.voice.recover({ id: own()[0]!.id, thenRecord: true }));
+  expect(mocks.committed).toHaveBeenLastCalledWith("I had finished talking.", expect.anything());
+  await act(() => mocks.voice.cancel());
+});
+
+it("keeps trailing periods on normal retries and preserves non-sentence punctuation", async () => {
+  expect(stripInterruptedTrailingPeriod("still talking.")).toBe("still talking");
+  expect(stripInterruptedTrailingPeriod("wait...")).toBe("wait...");
+  expect(stripInterruptedTrailingPeriod("really?")).toBe("really?");
+  expect(stripInterruptedTrailingPeriod("done!")).toBe("done!");
+  expect(stripInterruptedTrailingPeriod("use e.g.")).toBe("use e.g.");
+
+  setup({ destination: "env-a" });
+  mocks.streamFails = true;
+  await using _screen = await render(<Probe ownerKey="retry-keeps-period" persistent />);
+  await dictateTwoSeconds();
+  await act(() => mocks.voice.stop());
+  expect(mocks.voice.state.errorCode).toBe("transcription-failed");
+
+  mocks.transcripts = ["Finished normally."];
+  await act(() => mocks.voice.start());
+  await vi.waitFor(() =>
+    expect(mocks.committed).toHaveBeenLastCalledWith("Finished normally.", expect.anything()),
+  );
 });
 
 it.each([
