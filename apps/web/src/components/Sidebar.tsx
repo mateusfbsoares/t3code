@@ -732,9 +732,11 @@ function useSidebarThreads(input: {
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
+    // A thread can list in both Inbox and Working. The shown tab decides its section.
+    ...(inboxTab ? ([[workingThreads, "working"]] as const) : []),
     [pinnedThreads, "pinned"],
     [activeThreads, "active"],
-    [workingThreads, "working"],
+    ...(inboxTab ? [] : ([[workingThreads, "working"]] as const)),
     [snoozedThreads, "snoozed"],
     [settledThreads, "settled"],
   ] as const) {
@@ -795,6 +797,9 @@ function useSidebarThreads(input: {
     activeKeys: activeThreads.map(threadShellKey),
   };
 }
+
+// The one group whose working threads stay listed in the inbox too, under its heading.
+const INBOX_WAITING_GROUP_NAME = "Waiting trigger to continue";
 
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
@@ -871,7 +876,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   });
   const isWorking = workingShelfEnabled ? inboxObservation.isWorking : isThreadWorking;
   // With the Working shelf off, running threads stay in the inbox as before.
-  const inInbox = (thread: EnvironmentThreadShell) => !workingShelfEnabled || !isWorking(thread);
+  const inInbox = (thread: EnvironmentThreadShell) =>
+    !workingShelfEnabled || thread.group?.name === INBOX_WAITING_GROUP_NAME || !isWorking(thread);
   const pinnedThreads = partition.pinnedThreads.filter(inInbox);
   const activeThreads = partition.activeThreads.filter(inInbox);
   // A side chat can run while its parent is settled or snoozed. The parent waits in Working too.
@@ -2973,7 +2979,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const inboxThreads = [...pinnedThreads, ...activeThreads].filter(isVisibleThread);
+  // Threads also listed in Working count only there.
+  const alsoWorking = new Set(workingShelfEnabled ? workingThreads.map(threadShellKey) : []);
+  const inboxThreads = [...pinnedThreads, ...activeThreads].filter(
+    (thread) => isVisibleThread(thread) && !alsoWorking.has(threadShellKey(thread)),
+  );
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
