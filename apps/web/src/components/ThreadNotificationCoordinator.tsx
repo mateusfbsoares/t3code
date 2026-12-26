@@ -51,6 +51,7 @@ import {
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
 import { headerThreadNotices } from "../headerThreadNotices";
+import { headerNoticeHistory } from "../headerNoticeHistory";
 import { threadSettledByUser } from "../threadSettledByUser";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -337,6 +338,15 @@ export function startThreadNotifications(
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
+    // Kept however it is delivered: header, toast or system notification.
+    if (!isViewing(environmentId, thread)) {
+      headerNoticeHistory.record({
+        title,
+        description: thread.title,
+        tone: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+        threadRef,
+      });
+    }
     const openThread = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",

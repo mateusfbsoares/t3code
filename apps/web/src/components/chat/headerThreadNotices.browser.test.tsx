@@ -255,5 +255,9 @@ it("gives the notice all the room the title leaves free", async () => {
     Number.parseFloat(style.columnGap);
   expect(notice.getBoundingClientRect().width).toBeCloseTo(free, 0);
   const pill = notice.querySelector("[data-header-thread-notice]")!;
-  expect(pill.getBoundingClientRect().width).toBeCloseTo(free, 0);
+  // The history button keeps its place after the notice.
+  const history = notice.querySelector('[data-slot="header-notice-history"]')!;
+  const taken =
+    history.getBoundingClientRect().width + Number.parseFloat(getComputedStyle(notice).columnGap);
+  expect(pill.getBoundingClientRect().width).toBeCloseTo(free - taken, 0);
 });

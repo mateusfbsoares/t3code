@@ -26,6 +26,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { headerThreadNotices } from "~/headerThreadNotices";
+import { headerNoticeHistory } from "~/headerNoticeHistory";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -119,6 +120,14 @@ const headerToastIds = new Map<ToastId, number>();
 const toastManager: BaseToastManager = {
   ...bufferedToastManager,
   add(options) {
+    if (options.data?.placement === "chat-header" && typeof options.title === "string") {
+      headerNoticeHistory.record({
+        title: options.title,
+        description: typeof options.description === "string" ? options.description : "",
+        tone: options.type === "success" ? "success" : "warning",
+        ...(options.data.threadRef ? { threadRef: options.data.threadRef } : {}),
+      });
+    }
     if (
       options.data?.placement !== "chat-header" ||
       options.type !== "success" ||

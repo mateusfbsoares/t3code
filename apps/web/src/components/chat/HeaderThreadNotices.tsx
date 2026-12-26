@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { CheckCheckIcon, ChevronDownIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { HeaderNoticeHistory } from "~/components/chat/HeaderNoticeHistory";
 import { useThreadLines } from "~/components/sidebar/threadSummaryStore";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "~/components/ThreadHoverCard";
 import { Button } from "~/components/ui/button";
@@ -141,17 +142,18 @@ export function HeaderThreadNotices(props: { className?: string }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts mounted headers so the coordinator falls back to toasts when none can show notices
   useEffect(() => headerThreadNotices.registerHost(), []);
   const [newest, ...older] = notices;
-  if (!newest) return null;
+  // One tree with or without a notice, so the history stays open when one arrives or goes.
   return (
     <div
-      data-slot="header-thread-notices"
+      data-slot={newest ? "header-thread-notices" : undefined}
       className={cn(
+        "relative flex items-center gap-1 [-webkit-app-region:no-drag]",
         // Everything the title leaves free, and never squeezed out by a long one.
-        "relative flex min-w-[min(16rem,35%)] flex-1 items-center gap-1 [-webkit-app-region:no-drag]",
+        newest ? "min-w-[min(16rem,35%)] flex-1" : "shrink-0",
         props.className,
       )}
     >
-      <NoticeRow notice={newest} className="flex-1" />
+      {newest ? <NoticeRow notice={newest} className="flex-1" /> : null}
       {older.length > 0 ? (
         <div
           className="relative shrink-0"
@@ -170,7 +172,7 @@ export function HeaderThreadNotices(props: { className?: string }) {
             />
           </button>
           {expanded ? (
-            <div className="absolute top-full right-0 z-50 pt-1">
+            <div className="absolute top-full right-0 z-50 pt-1 [-webkit-app-region:no-drag]">
               <div className="dropdown-glass flex w-max max-w-[28rem] flex-col gap-1 rounded-lg p-1.5 text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]">
                 {older.map((notice) => (
                   <NoticeRow key={notice.id} notice={notice} onOpened={() => setExpanded(false)} />
@@ -191,6 +193,7 @@ export function HeaderThreadNotices(props: { className?: string }) {
           ) : null}
         </div>
       ) : null}
+      <HeaderNoticeHistory current={newest} />
     </div>
   );
 }
