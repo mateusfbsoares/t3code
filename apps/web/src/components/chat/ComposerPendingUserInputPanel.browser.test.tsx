@@ -1,4 +1,4 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -39,7 +39,6 @@ function panel(onToggleOption: (questionId: string, optionValue: string) => bool
       answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
-      onAdvance={vi.fn()}
       onDismiss={vi.fn()}
     />
   );
@@ -222,7 +221,6 @@ it("shows the next question from the top after the previous one was scrolled", a
         answers={{}}
         questionIndex={questionIndex}
         onToggleOption={vi.fn(() => true)}
-        onAdvance={vi.fn()}
         onDismiss={vi.fn()}
       />
     </div>

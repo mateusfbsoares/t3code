@@ -2,17 +2,15 @@ import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type {
+  ProviderApprovalDecision,
+  UserInputAttachments,
+} from "@t3tools/contracts/providerPolicy";
 import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ProviderApprovalDecision,
-  type RuntimeRequestId,
-  type ScopedThreadRef,
-  type ThreadId,
-  type UserInputAttachments,
-} from "@t3tools/contracts";
-import {
-  derivePendingThreadRequests,
+  type PendingThreadRequests,
   questionAnswerModel,
   seedUserInputDraftAnswers,
   userInputDraftKey,
@@ -282,7 +280,9 @@ function makePendingCustomAnswerSetter(input: {
 export function usePendingThreadRequests(input: {
   readonly environmentId: EnvironmentId;
   readonly activeThreadId: ThreadId | null;
-  readonly serverProjection: ThreadStructure | null;
+  readonly serverProjection: Pick<ThreadStructure, "thread"> | null;
+  /** The thread's pending requests, read apart from `serverProjection` so tool calls leave it be. */
+  readonly pendingRequests: PendingThreadRequests | null;
   readonly supportsQuestionAttachments: boolean;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly setComposerDraftPrompt: (target: ScopedThreadRef | DraftId, prompt: string) => void;
@@ -295,6 +295,7 @@ export function usePendingThreadRequests(input: {
     environmentId,
     activeThreadId,
     serverProjection,
+    pendingRequests: threadPendingRequests,
     supportsQuestionAttachments,
     composerDraftTarget,
     setComposerDraftPrompt,
@@ -333,8 +334,10 @@ export function usePendingThreadRequests(input: {
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const pendingRequests =
-    serverProjection !== null && serverProjection.thread.id === activeThreadId
-      ? derivePendingThreadRequests(serverProjection)
+    serverProjection !== null &&
+    serverProjection.thread.id === activeThreadId &&
+    threadPendingRequests !== null
+      ? threadPendingRequests
       : NO_PENDING_REQUESTS;
   // The projection changes on every streamed event, so shared empties keep the
   // composer and approval panel from re-rendering while nothing is pending.
@@ -556,64 +559,6 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return false;
     }
-    // The option replaces the custom answer. Anything typed there is the user's text, so it
-    // goes back to the thread draft instead of vanishing, with what was attached to it.
-    const displacedAnswer =
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
-    const currentPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
-    const questionTarget = activeThreadId
-      ? questionAttachmentDraftId(
-          environmentId,
-          activeThreadId,
-          activePendingUserInput.requestId,
-          questionId,
-        )
-      : null;
-    // The answer can be attachments alone, so they leave the question with or without text.
-    // Without room for them the option is not taken: they would be sent with it.
-    const attachmentIds =
-      activeThreadId && questionTarget
-        ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
-            environmentId,
-            threadId: activeThreadId,
-          })
-        : [];
-    if (attachmentIds === null) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("The attachment limit has been reached.")),
-        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
-      });
-      return false;
-    }
-    if (nextPrompt !== currentPrompt) {
-      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      displacedAnswers.current.push({
-        draft: displacedDraftKey,
-        key: `${activePendingRequestKey}:${questionId}`,
-        text: displacedAnswer ?? "",
-        attachmentIds,
-      });
-      toastManager.add({
-        type: "info",
-        title: m(msg("Your typed text was set aside")),
-        description: m(msg("It will be back in the composer once the question is answered.")),
-        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
-      });
-      if (questionTarget) {
-        const store = useComposerDraftStore.getState();
-        store.addThreadContexts(
-          composerDraftTarget,
-          threadContextsReferencedByAnswer(
-            displacedAnswer ?? "",
-            store.getComposerDraft(questionTarget)?.threadContexts ?? [],
-          ),
-          { appendReference: false },
-        );
-      }
-    }
     setPendingUserInputAnswersByRequestId((existing) => {
       const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
       if (!question) {
@@ -632,8 +577,6 @@ export function usePendingThreadRequests(input: {
         },
       };
     });
-    promptRef.current = "";
-    composerRef.current?.resetCursorState({ cursor: 0 });
     return true;
   };
   const onSelectActivePendingUserInputOptionStable = useStableCallback(

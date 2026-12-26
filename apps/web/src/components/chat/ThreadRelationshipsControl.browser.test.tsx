@@ -1,14 +1,10 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  NodeId,
-  ThreadId,
-  type OrchestrationV2ThreadFamily,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadFamily } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -84,6 +80,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
+  useSubagentChildShellsComplete: () => false,
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
@@ -441,4 +438,29 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   await screen.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
+});
+
+it("folds settled side chats away from the open ones", async () => {
+  setup();
+  const sideChat = (id: string, settledOverride: "settled" | null) => ({
+    id: ThreadId.make(id),
+    title: id,
+    settledOverride,
+    lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: true },
+    forkedFrom: null,
+  });
+  state.relatedShells = [sideChat("Open question", null), sideChat("Answered", "settled")];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage={false}
+      showSideChats
+    />,
+  );
+
+  await expect.element(screen.getByText("Open question")).toBeVisible();
+  await expect.element(screen.getByText("Answered")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /^Settled/ }).click();
+  await expect.element(screen.getByText("Answered")).toBeVisible();
 });

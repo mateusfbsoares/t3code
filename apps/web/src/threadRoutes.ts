@@ -1,7 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Option from "effect/Option";
 import type { DraftId } from "./composerDraftStore";
 
@@ -41,6 +42,18 @@ export function resolveThreadRouteRenderState(input: {
   if (input.draftThreadExists || (input.serverThreadExists && !input.serverThreadDeleted)) {
     return "ready";
   }
+  // Lists leave some threads out, and only a live list proves one is gone. Until then a saved
+  // conversation opens as a listed thread does.
+  const saved = Option.getOrUndefined(input.unlistedThreadDetail.data)?.thread;
+  if (
+    !input.bootstrapComplete &&
+    !input.serverThreadExists &&
+    input.unlistedThreadDetail.status !== "deleted" &&
+    saved?.deletedAt === null &&
+    saved.archivedAt === null
+  ) {
+    return "ready";
+  }
   if (input.environmentUnreachable) {
     return "unreachable";
   }
@@ -55,9 +68,8 @@ export function resolveThreadRouteRenderState(input: {
   if (projection === null) {
     return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
   }
-  return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
-    ? "missing"
-    : "ready";
+  // An archived thread is in no list but still opens, read-only until it is unarchived.
+  return projection.thread.deletedAt !== null ? "missing" : "ready";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {

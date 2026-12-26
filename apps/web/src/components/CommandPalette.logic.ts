@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -14,10 +15,8 @@ import {
   type SearchRange,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import {
-  filterSearchableThreads,
-  threadSearchSubject,
-} from "@t3tools/client-runtime/state/thread-search";
+import { insertLead, threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import type { ShortcutMatchContext } from "../keybindings";
@@ -28,23 +27,23 @@ import {
   type AddProjectRemoteSource,
   type AddProjectRemoteSourceReadiness,
 } from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef, EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { FilesystemBrowseEntry } from "@t3tools/contracts/filesystem";
 import {
-  type ScopedThreadRef,
-  type EnvironmentId,
-  type ProjectId,
-  type EnvironmentMachineKind,
-  type FilesystemBrowseEntry,
   type KeybindingCommand,
-  type SourceControlDiscoveryResult,
-  type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import type {
+  SourceControlDiscoveryResult,
+  SourceControlRepositoryInfo,
+} from "@t3tools/contracts/sourceControl";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
@@ -76,12 +75,12 @@ export function browseInputEndPaddingClass(input: {
   readonly hasHighlightedBrowseItem: boolean;
 }): string {
   if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pe-38!";
+    return "*:data-[slot=autocomplete-input]:pr-38!";
   }
   if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pe-30!";
+    return "*:data-[slot=autocomplete-input]:pr-30!";
   }
-  return "*:data-[slot=autocomplete-input]:pe-24!";
+  return "*:data-[slot=autocomplete-input]:pr-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";
@@ -214,10 +213,12 @@ export function resolveAddProjectEntry(
 }
 
 export interface CommandPaletteThreadContentMatch {
-  readonly source: "user" | "assistant";
+  readonly source: "user" | "assistant" | "title" | "description";
   readonly snippet: string;
   readonly query: string;
   readonly quality?: number | undefined;
+  readonly id?: string | undefined;
+  readonly prompt?: string | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -227,11 +228,14 @@ export interface CommandPaletteItem {
   readonly title: ReactNode;
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
+  /** The start of a string `title` that is laid out apart from the name after it. */
+  readonly titlePrefix?: string;
   readonly description?: ReactNode;
   /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
+  readonly activityAt?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadRef?: ScopedThreadRef;
@@ -489,6 +493,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
+    renderIcon?: (thread: TThread) => ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
     renderDescription?: (thread: TThread, meta: { projectTitle: string | undefined }) => ReactNode;
@@ -499,7 +504,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads);
+  // Include side chats as independent search results alongside listed threads.
+  const visibleThreads = input.threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.handoff?.state !== "departed" &&
+      thread.delegatedFrom == null &&
+      (isListedThreadLineage(thread.lineage) || thread.lineage.sideChat === true) &&
+      isVisibleThread(thread),
+  );
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -545,7 +558,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
           resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
           resolve,
         ),
-        icon: input.icon,
+        activityAt: resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
+        icon: input.renderIcon ? input.renderIcon(thread) : input.icon,
       },
       leadingContent ? { titleLeadingContent: leadingContent } : {},
       trailingContent ? { titleTrailingContent: trailingContent } : {},
@@ -576,6 +590,7 @@ function rankPaletteItem(
   readonly explain?: () => SearchMatchHint | undefined;
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
+  readonly contextOnly?: boolean;
 } | null {
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
@@ -603,7 +618,8 @@ function scorePaletteItem(
 
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
- * Exact message phrases go after whole names and before weaker matches.
+ * Exact message phrases go after whole names and before weaker matches. The leading message match
+ * joins the threads, above those matched only by project or environment name.
  */
 export function filterCommandPaletteGroups(
   input: {
@@ -620,6 +636,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** The value of the message item that leads; see `leadFor`. */
+    leadingMessageValue?: string | null;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -718,6 +736,7 @@ export function filterCommandPaletteGroups(
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const wholeNames: CommandPaletteGroup[] = [];
   const groups: CommandPaletteGroup[] = [];
+  const contextOnly = new Set<string>();
   for (const { group, ranked: entries } of ranked) {
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
@@ -738,6 +757,7 @@ export function filterCommandPaletteGroups(
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
       (wholeName ? exactItems : items).push(result);
+      if (match.contextOnly) contextOnly.add(item.value);
     }
     if (exactItems.length > 0) {
       wholeNames.push({ ...group, value: `${group.value}-exact`, items: exactItems });
@@ -750,17 +770,32 @@ export function filterCommandPaletteGroups(
     [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
   const phrases = phraseItems.filter((item) => !listed.has(item.value));
-  const otherMessages = messageItems.filter(
+  const unlistedMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
-  const label = resolve(msg("In messages"));
+  const mergedThreads = [
+    ...wholeNames.flatMap((group) => (group.value.startsWith("threads-") ? group.items : [])),
+    ...groups.flatMap((group) => (group.value.startsWith("threads-") ? group.items : [])),
+    ...phrases,
+    ...unlistedMessages,
+  ].toSorted((left, right) => {
+    const secondaryDelta = Number(left.secondary ?? false) - Number(right.secondary ?? false);
+    if (secondaryDelta !== 0) return secondaryDelta;
+    return (right.activityAt ?? "").localeCompare(left.activityAt ?? "");
+  });
+  const otherGroups = [
+    ...wholeNames.filter((group) => !group.value.startsWith("threads-")),
+    ...groups.filter((group) => !group.value.startsWith("threads-")),
+  ];
+  const threadsLabel =
+    groups.find((group) => group.value === "threads-search")?.label ??
+    wholeNames.find((group) => group.value === "threads-search-exact")?.label ??
+    resolve(msg("Threads"));
   return [
-    ...wholeNames,
-    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups,
-    ...(otherMessages.length > 0
-      ? [{ value: "threads-messages", label, items: otherMessages }]
+    ...(mergedThreads.length > 0
+      ? [{ value: "threads-search", label: threadsLabel, items: mergedThreads }]
       : []),
+    ...otherGroups,
   ];
 }
 
@@ -787,7 +822,7 @@ export function buildNestedSearchItems(
         if (topLevelNames.has(title)) return [];
         const { searchTitle: _searchTitle, ...rest } = child;
         // Only the combined title: child keywords like "theme" would list every theme.
-        return [{ ...rest, title, searchTerms: [title] }];
+        return [{ ...rest, title, titlePrefix: prefix, searchTerms: [title] }];
       }),
     );
   });

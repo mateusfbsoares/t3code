@@ -17,23 +17,21 @@ import {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
-  type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
-  type VoiceShortcutMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as Option from "effect/Option";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
@@ -79,6 +77,12 @@ import {
   rememberMicrophones,
 } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
+import {
+  chooseContinueDictations,
+  chooseKeepDictationTakes,
+  useContinuesDictations,
+  useKeepsDictationTakes,
+} from "../../speech/dictationTakes";
 import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
@@ -147,7 +151,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -426,7 +430,6 @@ function DictionaryEditor(props: {
         <div className="min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap">
           <Textarea
             ref={termInputRef}
-            dir="auto"
             value={termDraft}
             rows={1}
             maxLength={5_100}
@@ -474,7 +477,6 @@ function DictionaryEditor(props: {
               {aliasDraft?.term === term ? (
                 <Input
                   autoFocus
-                  dir="auto"
                   value={aliasDraft.value}
                   maxLength={50}
                   aria-label={gt`Alias for ${{ term }}`}
@@ -575,7 +577,13 @@ function ProjectDictionaryRow() {
 function CleanupModelRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { environment, connectedEnvironments } = useSettingsScope();
+  const {
+    environment,
+    connectedEnvironments,
+    configPending,
+    targets: scopeTargets,
+    target,
+  } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -614,7 +622,11 @@ function CleanupModelRow() {
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "speechPostProcessingModelSelection",
+    settings,
+    instanceEntries,
+  );
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {
@@ -637,7 +649,7 @@ function CleanupModelRow() {
       control={
         connectedEnvironments.length === 0 ? (
           <span className="text-sm text-muted-foreground">
-            <T>Connect an environment first.</T>
+            {configPending ? <T>Loading…</T> : <T>Connect an environment first.</T>}
           </span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[32rem]/settings-row:justify-end">
@@ -680,11 +692,15 @@ function CleanupModelRow() {
               onCheckedChange={(checked) =>
                 updateSettings({
                   speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
+                    ? separateModelSeed({
+                        key: "speechPostProcessingModelSelection",
+                        targets: scopeTargets,
+                        source: target,
+                        settings,
+                        providers: textGenerationProviders,
+                        entries: instanceEntries,
+                        preferred: selection,
+                      })
                     : null,
                 })
               }
@@ -1279,6 +1295,7 @@ function SpeechModelBrowser(props: {
               size="compact"
               aria-label={gt`Path to a model file or folder already on this environment`}
               placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
+              dir="ltr"
               value={existingPath}
               onChange={(e) => setExistingPath(e.target.value)}
             />
@@ -1430,6 +1447,8 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const keepsTakes = useKeepsDictationTakes();
+  const continuesTakes = useContinuesDictations();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1541,6 +1560,7 @@ export function VoiceSettingsPanel() {
     "voice-microphone",
     "microphone-test",
     "dictation-shortcut-mode",
+    "speech-translate-to-english",
     "speech-silence-filtering",
     "remove-filler-words",
     "speech-streaming",
@@ -1558,6 +1578,10 @@ export function VoiceSettingsPanel() {
       searchTargetFallbacks={{
         "speech-language":
           model || destination.cloudProvider || destination.device
+            ? undefined
+            : "voice-transcription-destination",
+        "speech-translate-to-english":
+          prepared && (catalog.loading || model?.supportsTranslation)
             ? undefined
             : "voice-transcription-destination",
         "speech-models": prepared ? undefined : "voice-transcription-destination",
@@ -1859,12 +1883,36 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...setting("voice-keep-dictations")}
+          devicePreference
+          description={gt`Save dictations on this device while you record, so one cut short by a quit or crash can be recovered for 7 days.`}
+          control={
+            <Switch
+              aria-label={gt`Keep unfinished dictations`}
+              checked={keepsTakes}
+              onCheckedChange={chooseKeepDictationTakes}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-continue-dictations")}
+          devicePreference
+          description={gt`Within 10 minutes of the interruption, go back to the dictation, add its transcript and start recording again. After that, or when off, the composer asks first.`}
+          control={
+            <Switch
+              aria-label={gt`Continue unfinished dictations automatically`}
+              checked={keepsTakes && continuesTakes}
+              disabled={!keepsTakes}
+              onCheckedChange={chooseContinueDictations}
+            />
+          }
+        />
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow
               {...setting("voice-microphone")}
               title={gt`Microphone`}
-              devicePreference
               description={gt`Voice input uses the first connected microphone in this list.`}
               control={
                 <SharedTooltipTrigger
@@ -1935,6 +1983,7 @@ export function VoiceSettingsPanel() {
           <AdvancedGroup title={gt`Recognition`}>
             {model?.supportsTranslation ? (
               <SettingsRow
+                {...setting("speech-translate-to-english")}
                 title={gt`Translate to English`}
                 devicePreference
                 description={gt`Speak any language and get English text.`}
@@ -2062,7 +2111,6 @@ export function VoiceSettingsPanel() {
                     <DeviceEditorLock>
                       <Textarea
                         aria-label={gt`Custom cleanup instructions`}
-                        dir="auto"
                         maxLength={10_000}
                         value={settings.speechPostProcessingPrompt.customInstructions}
                         onChange={(event) =>
@@ -2089,9 +2137,8 @@ export function VoiceSettingsPanel() {
                     key={settings.speechCorrectionWord}
                     defaultValue={settings.speechCorrectionWord}
                     maxLength={50}
-                    placeholder="sorry"
+                    placeholder={gt({ context: "example voice correction cue" })`sorry`}
                     aria-label={gt`Correction cue`}
-                    dir="auto"
                     className="@min-[32rem]/settings-row:w-40"
                     onBlur={(event) => {
                       const next = event.target.value.trim();

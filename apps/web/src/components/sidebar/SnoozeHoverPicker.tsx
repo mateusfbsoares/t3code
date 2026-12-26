@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { T, useGT, useMessages } from "gt-react";
@@ -31,8 +31,8 @@ export function SnoozeHoverPicker({
   environmentId: EnvironmentId;
   timestampFormat: TimestampFormat;
   onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  onUnsnooze?: () => void;
-  onOpenChange?: (open: boolean) => void;
+  onUnsnooze?: (() => void) | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
   side?: "right" | "bottom" | "left" | "top";
   align?: "start" | "center" | "end";
   sideOffset?: number;

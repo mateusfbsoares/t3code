@@ -1,13 +1,12 @@
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  type ProviderInstanceId,
-  type EnvironmentId,
-  type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/keybindings";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -49,7 +48,7 @@ import {
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
@@ -75,7 +74,7 @@ import {
   shouldShowInstanceBadge,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
-import { providerModelKey, sortProviderModelItems } from "../../modelOrdering";
+import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 
 type ModelPickerItem = {
@@ -92,6 +91,7 @@ type ModelPickerItem = {
   acpRegistryIconUrl?: string | undefined;
   continuationGroupKey?: string | undefined;
   isLegacy?: boolean | undefined;
+  notice?: string;
   isUnavailable?: boolean | undefined;
 };
 
@@ -331,6 +331,20 @@ function ModelPickerList({
       </ComboboxListVirtualized>
     </div>
   );
+}
+
+// Ctrl+Shift+J/K/H/L move through the model list and docked effort column, by key position so
+// any keyboard layout works.
+function modelPickerMotionKey(
+  event: KeyboardEvent,
+): "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" | null {
+  if (!event.ctrlKey || !event.shiftKey || event.metaKey || event.altKey) return null;
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.code === "KeyJ") return "ArrowDown";
+  if (event.code === "KeyK") return "ArrowUp";
+  if (event.code === "KeyH") return "ArrowLeft";
+  if (event.code === "KeyL") return "ArrowRight";
+  return null;
 }
 
 // Capture gives picker shortcuts priority over the composer.
@@ -622,6 +636,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.subProvider ? { subProvider: model.subProvider } : {}),
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
+          ...(model.notice ? { notice: model.notice } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
           instanceId,
           driverKind: entry.driverKind,
@@ -915,6 +930,79 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+    const motion = modelPickerMotionKey(event);
+    if (motion !== null && !event.defaultPrevented && !isCommandPaletteOpen(view)) {
+      const activeElement = isElementOfAnyWindow(view.document.activeElement)
+        ? view.document.activeElement
+        : null;
+      const inEffortColumn = activeElement?.closest("[data-model-picker-effort]") !== null && activeElement !== null;
+      const inOptionMenu =
+        activeElement?.closest("[data-model-picker-option-menu]") !== null && activeElement !== null;
+      const dispatchArrow = (target: Element, key: "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight") => {
+        const TargetKeyboardEvent = target.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
+        target.dispatchEvent(
+          new TargetKeyboardEvent("keydown", {
+            key,
+            code: key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+
+      if (motion === "ArrowRight") {
+        if (inOptionMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (inEffortColumn) {
+          event.preventDefault();
+          event.stopPropagation();
+          dispatchArrow(activeElement, "ArrowRight");
+          return;
+        }
+        if (!props.onFocusEffort) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const highlighted = highlightedModelKeyRef.current
+          ? parseModelPickerModelKey(highlightedModelKeyRef.current)
+          : null;
+        const pickedNew =
+          highlighted !== null &&
+          highlightedModelKeyRef.current !== activeModelKey &&
+          handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
+        if (!pickedNew) props.onFocusEffort();
+        return;
+      }
+
+      if (motion === "ArrowLeft") {
+        if (inOptionMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          dispatchArrow(activeElement, "ArrowLeft");
+          return;
+        }
+        if (!inEffortColumn && !props.onFocusEffort) return;
+        event.preventDefault();
+        event.stopPropagation();
+        searchInputRef.current?.focus({ preventScroll: true });
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (inEffortColumn || inOptionMenu) {
+        dispatchArrow(activeElement, motion);
+        return;
+      }
+      const input = searchInputRef.current;
+      if (!input) return;
+      if (input.ownerDocument.activeElement !== input) input.focus({ preventScroll: true });
+      // The combobox owns highlighting and virtual scrolling, so the motion replays its arrow key.
+      dispatchArrow(input, motion);
+      return;
+    }
     if (
       event.defaultPrevented ||
       event.repeat ||
@@ -1016,6 +1104,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           inline
           items={allItemKeys}
           filteredItems={filteredItemKeys}
+          inputValue={searchQuery}
           filter={null}
           autoHighlight
           open
@@ -1253,6 +1342,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     providerBadgeText={badgeTextByInstanceId.get(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}
+                    notice={model.notice}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
