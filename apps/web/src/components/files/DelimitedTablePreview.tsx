@@ -7,6 +7,8 @@ export function DelimitedTablePreview(props: {
   readonly text: string;
   readonly truncated: boolean;
   readonly delimiter: "," | "\t";
+  readonly revealLine?: number | null;
+  readonly revealRequestId?: number;
 }) {
   return (
     <Suspense fallback={<FileSurfaceLoading />}>

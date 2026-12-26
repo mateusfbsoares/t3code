@@ -4,7 +4,11 @@ import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { partitionThreadList } from "./threadList.ts";
 
-function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell {
+function shell(
+  id: string,
+  snoozedUntil: string | null,
+  snoozedAt: string | null = null,
+): EnvironmentThreadShell {
   const thread: Partial<EnvironmentThreadShell> = {
     id: ThreadId.make(id),
     environmentId: EnvironmentId.make("env-a"),
@@ -13,6 +17,7 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
     updatedAt: "2026-04-10T00:00:00.000Z",
     archivedAt: null,
     lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: ThreadId.make(id) },
+    snoozedAt,
     snoozedUntil,
   };
   return thread as EnvironmentThreadShell;
@@ -40,6 +45,32 @@ describe("partitionThreadList", () => {
       "tie-a",
       "tie-b",
       "late",
+    ]);
+  });
+
+  it("orders finite wakes soonest first, indefinite at the bottom, and most recently snoozed first on ties", () => {
+    const indefinite = "9999-12-31T23:59:59.000Z";
+    const partition = partitionThreadList({
+      threads: [
+        shell("indef-old", indefinite, "2026-04-03T12:00:00.000Z"),
+        shell("indef-mid", indefinite, "2026-04-05T12:00:00.000Z"),
+        shell("late", "2026-04-12T09:00:00.000Z", "2026-04-10T11:00:00.000Z"),
+        shell("tie-older", "2026-04-11T09:00:00.000Z", "2026-04-09T09:00:00.000Z"),
+        shell("tie-newer", "2026-04-11T09:00:00.000Z", "2026-04-10T09:00:00.000Z"),
+        shell("early", "2026-04-10T13:00:00.000Z", "2026-04-08T12:00:00.000Z"),
+        shell("indef-recent", indefinite, "2026-04-10T01:00:00.000Z"),
+      ],
+      now: "2026-04-10T12:00:00.000Z",
+    });
+
+    expect(partition.snoozedThreads.map((thread) => thread.id)).toEqual([
+      "early",
+      "tie-newer",
+      "tie-older",
+      "late",
+      "indef-recent",
+      "indef-mid",
+      "indef-old",
     ]);
   });
 });
