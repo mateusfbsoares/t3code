@@ -64,6 +64,7 @@ const MODEL_PICKER_KEYBINDING_COMMANDS = [
 export const STATIC_KEYBINDING_COMMANDS = [
   "workspace.focusNext",
   "workspace.focusPrevious",
+  "chat.focusMain",
   "sidebar.toggle",
   "navigation.back",
   "navigation.forward",
@@ -79,6 +80,9 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "threadPanel.toggle",
   "rightPanel.toggleMaximized",
   "rightPanel.close",
+  "rightPanel.focus",
+  "rightPanel.nextTab",
+  "rightPanel.previousTab",
   "view.reopenClosed",
   "pullRequest.copyNumber",
   "diff.toggle",

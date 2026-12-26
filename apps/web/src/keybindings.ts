@@ -26,6 +26,8 @@ import {
 } from "@t3tools/shared/keybindings";
 import { isElectron } from "./env";
 import { isEditableFocused } from "./lib/editableFocus";
+import { isRightPanelFocused } from "./lib/rightPanelFocus";
+import { isThreadSidebarOpen } from "./lib/threadSidebarOpen";
 import { projectScriptIdFromCommand } from "./projectScripts";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 
@@ -312,6 +314,18 @@ function matchShortcutCommand(
       typeof document !== "undefined"
     ) {
       resolved.editableFocus = isEditableFocused(event.target ?? document.activeElement);
+    }
+    if (
+      (extraContext?.rightPanelFocus ?? options?.context?.rightPanelFocus) === undefined &&
+      typeof document !== "undefined"
+    ) {
+      resolved.rightPanelFocus = isRightPanelFocused(event.target ?? document.activeElement);
+    }
+    if (
+      (extraContext?.threadSidebarOpen ?? options?.context?.threadSidebarOpen) === undefined &&
+      typeof document !== "undefined"
+    ) {
+      resolved.threadSidebarOpen = isThreadSidebarOpen(event.target ?? document.activeElement);
     }
     context = resolved;
     return resolved;
