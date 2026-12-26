@@ -234,6 +234,7 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
+    props.onClose();
   };
 
   const deleteSideChat = async () => {
