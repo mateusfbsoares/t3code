@@ -234,7 +234,6 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
-    props.onClose();
   };
 
   const deleteSideChat = async () => {
@@ -385,7 +384,14 @@ export default function SideThreadPane(props: {
                 variant="ghost"
                 size="xs"
                 aria-disabled={!canAddToChat || undefined}
-                onClick={addToChat}
+                onClick={
+                  canAddToChat
+                    ? () => {
+                        addToChat();
+                        props.onClose();
+                      }
+                    : undefined
+                }
               >
                 <T>Add to chat</T>
               </Button>
