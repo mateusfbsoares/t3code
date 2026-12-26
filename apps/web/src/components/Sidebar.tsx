@@ -222,6 +222,7 @@ import {
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
+import { changeNowThread, isNowThread } from "../nowThreadsStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -4369,6 +4370,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 branch: thread.branch ?? null,
                 isPinned,
                 isTabPinned: isThreadTabPinned(threadRef),
+                isNow: isNowThread(threadRef.threadId),
                 isSettled,
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
@@ -4453,6 +4455,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "mark-now":
+            changeNowThread("add", threadRef.threadId);
+            return;
+          case "unmark-now":
+            changeNowThread("remove", threadRef.threadId);
             return;
           case "pin-tab":
             pinThreadTab(threadRef);

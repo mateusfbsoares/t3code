@@ -10,8 +10,12 @@ import {
 import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
+import { nowBadge } from "../../nowThreads.logic";
+import { useDeskNowItems, useNowThreadsStore } from "../../nowThreadsStore";
+import { usePinnedThreadTabsStore } from "../../pinnedThreadTabsStore";
 import { SidebarUsage } from "../chat/RunUsageLine";
 import { Button } from "../ui/button";
+import { PinnedThreadTabs } from "./PinnedThreadTabs";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { textDirection } from "~/textDirection";
@@ -48,6 +52,13 @@ export function SidebarThreadHeader({
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
+  const pinnedCount = usePinnedThreadTabsStore((state) => state.tabs.length);
+  const nowCount = useNowThreadsStore(
+    (state) =>
+      state.entries.filter((entry) => nowBadge(entry.until, Date.now()).level !== "later").length,
+  );
+  const deskCount = useDeskNowItems((state) => state.items.length);
+  const hasTabs = pinnedCount + nowCount + deskCount > 0;
   return (
     <>
       {searchOpen ? (
@@ -82,7 +93,21 @@ export function SidebarThreadHeader({
           </div>
         </div>
       ) : null}
-      <SidebarUsage />
+      {/* Provider limits hug the left edge; "Now" and pinned tabs take the room beside them. */}
+      <div className="flex items-stretch gap-1.5">
+        <div className="min-w-0 shrink empty:hidden">
+          <SidebarUsage />
+        </div>
+        {/* Absolute so the tabs fill the rows' height without growing it. */}
+        <div
+          className={cn("relative min-w-24 flex-1", hasTabs && "mt-1.5 min-h-[34px]")}
+          data-sidebar-header-tabs
+        >
+          <div className="absolute inset-0 flex">
+            <PinnedThreadTabs onBackdrop={false} />
+          </div>
+        </div>
+      </div>
     </>
   );
 }
