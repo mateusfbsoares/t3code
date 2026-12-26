@@ -785,27 +785,48 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape on a working thread leaves it for a new thread without stopping it", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Escape}");
 
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
-    ),
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(dispatchedCommands().map((command) => command.type)).not.toContainEqual(
+    expect.stringMatching(/^(thread\.stop|run\.interrupt)$/),
   );
-  // The accepted interrupt's events never arrive, so the run stays active, as it does while
-  // the provider is still stopping.
-  await expect
-    .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
-    .toBeDisabled();
+});
+
+it("Escape on an idle thread leaves it for a new thread without a project", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("leave-idle", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const currentRow = () => document.querySelector('[data-sidebar-row][aria-current="page"]');
+  await vi.waitFor(() => expect(currentRow()).not.toBe(null));
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(openScratch).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(currentRow()).toBe(null));
+  expect(document.activeElement?.closest("[data-sidebar-row]") ?? null).toBe(null);
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
