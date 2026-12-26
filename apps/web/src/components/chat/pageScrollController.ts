@@ -191,11 +191,14 @@ export function createPageScrollController({
   getScrollPaddingBottomPx,
   onScrollStart,
   env = getPageScrollEnv(),
+  distanceFactor = 1,
 }: {
   getContainer: () => PageScrollContainer | null;
   getScrollPaddingBottomPx: () => number;
   onScrollStart?: (key: PageScrollKey) => void;
   env?: PageScrollEnv;
+  /** Share of a page that one press moves, also scaling the held speed. */
+  distanceFactor?: number;
 }) {
   const state = {
     activeKey: null as PageScrollKey | null,
@@ -211,7 +214,7 @@ export function createPageScrollController({
     getPageScrollDistancePx({
       containerHeightPx: container.getBoundingClientRect().height,
       scrollPaddingBottomPx: getScrollPaddingBottomPx(),
-    });
+    }) * distanceFactor;
 
   const cancelDiscreteAnimation = () => {
     state.animation?.abort();

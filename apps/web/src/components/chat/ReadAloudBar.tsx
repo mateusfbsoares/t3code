@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readAloudController } from "../../speech/readAloud";
 import {
@@ -16,6 +17,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerBanner } from "./ComposerBanner";
+import { ESCAPE_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { VoiceWaveform } from "./VoiceInputPill";
 
 /** Tucked above the composer while a reply is read: what it is doing, how loud, how fast. */
@@ -42,6 +44,32 @@ export function ReadAloudBar() {
     const pauseForMedia = () => readAloudController.pause();
     view.document.addEventListener("play", pauseForMedia, true);
     return () => view.document.removeEventListener("play", pauseForMedia, true);
+  }, [shown, view]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a key listener that stops reading on Escape.
+  useEffect(() => {
+    if (!shown) return;
+    const { body } = view.document;
+    // On the body, so menus and fields inside it take Escape first, and stopping the reading
+    // comes before stopping the agent.
+    const stopOnEscape = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        isTerminalFocused(view.document) ||
+        view.document.querySelector(`${ESCAPE_LAYER_SELECTOR},[data-thread-find-bar]`)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      readAloudController.stop();
+    };
+    body.addEventListener("keydown", stopOnEscape);
+    return () => body.removeEventListener("keydown", stopOnEscape);
   }, [shown, view]);
   if (!shown) return null;
   const paused = state.status === "paused";
