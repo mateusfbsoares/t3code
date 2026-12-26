@@ -1,12 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import {
-  ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type RunId,
-  type ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import {
   limitsReadGapMs,

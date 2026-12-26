@@ -1,4 +1,5 @@
-import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useGT } from "gt-react";
 import {
   ArrowDownIcon,
@@ -14,10 +15,15 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import type { ProviderRow } from "./runUsage.logic";
 
 export interface RunUsageGridRow {
   readonly driver: string;
   readonly name: string;
+  readonly instanceId?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly pool?: ProviderRow["pool"];
   /** The run used this provider, or the chat will. */
   readonly own: boolean;
   /** The global default provider for new chats and unlocked threads. */
@@ -58,7 +64,10 @@ export interface RunUsageActions {
   /** The provider this thread is locked to. */
   readonly locked: ProviderDriverKind | null;
   readonly onUnlock: () => void;
-  readonly onSwitch: (driver: ProviderDriverKind) => void;
+  readonly onSwitch: (
+    driver: ProviderDriverKind,
+    target?: { readonly pool?: ProviderRow["pool"] | undefined; readonly instanceId?: string | undefined },
+  ) => void;
 }
 
 /** One line per provider, in columns, with an arrow at the one the run used or the chat will use. */
@@ -89,21 +98,37 @@ export function RunUsageGrid({
       className={cn(
         "grid w-fit items-center text-xs tabular-nums",
         gridCols,
-        compact ? "gap-x-1.5" : "gap-x-3",
+        compact ? "gap-x-1" : "gap-x-3",
         actions ? "gap-y-0" : "gap-y-0.5",
       )}
     >
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const { driver, name, own } = row;
         const driverKind = ProviderDriverKind.make(driver);
+        const firstProviderRow =
+          rows[index - 1]?.driver !== driver ||
+          (driver === "acpRegistry" && rows[index - 1]?.instanceId !== row.instanceId);
+        const rowKey = row.pool
+          ? `${driver}:${row.pool}`
+          : driver === "acpRegistry" && row.instanceId
+            ? `${driver}:${row.instanceId}`
+            : driver;
+        const switchLabel =
+          row.pool === "gemini"
+            ? gt`Switch every unlocked thread to ${{ name }} (Gemini).`
+            : row.pool === "3p"
+              ? gt`Switch every unlocked thread to ${{ name }} (other models).`
+              : gt`Switch every unlocked thread to ${{ name }}.`;
         return (
           <span
-            key={driver}
+            key={rowKey}
+            data-quota-pool={row.pool}
             data-run-usage-provider={driver}
             data-own={own || undefined}
             data-default={row.isDefault || undefined}
             className={cn(
               "col-span-full grid grid-cols-subgrid items-center",
+              row.pool === "3p" && "opacity-70",
               own && "font-semibold",
             )}
             style={{ color: rowColor(driver) }}
@@ -120,7 +145,7 @@ export function RunUsageGrid({
                   <span className="sr-only">{ownLabel}</span>
                 </>
               ) : null}
-              {actions?.locked === driver ? (
+              {firstProviderRow && actions?.locked === driver ? (
                 <button
                   type="button"
                   aria-label={gt`Unlock ${{ name }} for this thread`}
@@ -136,15 +161,27 @@ export function RunUsageGrid({
                 type="button"
                 className={cn(
                   ROW_CELLS,
-                  "cursor-pointer rounded-md px-1.5 py-0.5 text-start outline-none transition-colors duration-100 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  compact ? "px-1" : "px-1.5",
+                  "cursor-pointer rounded-md py-0.5 text-start outline-none transition-colors duration-100 hover:bg-foreground/[0.06] active:bg-foreground/[0.1] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 )}
-                onClick={() => actions.onSwitch(driverKind)}
+                onClick={() =>
+                  actions.onSwitch(driverKind, {
+                    ...(row.pool ? { pool: row.pool } : {}),
+                    ...(row.instanceId ? { instanceId: row.instanceId } : {}),
+                  })
+                }
               >
-                <span className="sr-only">{gt`Switch every unlocked thread to ${{ name }}.`}</span>
+                <span className="sr-only">{switchLabel}</span>
                 <RowCells row={row} compact={compact} hasResets={hasResets} />
               </button>
             ) : (
-              <span className={ROW_CELLS}>
+              <span
+                className={cn(
+                  ROW_CELLS,
+                  actions && "py-0.5",
+                  actions && (compact ? "px-1" : "px-1.5"),
+                )}
+              >
                 <RowCells row={row} compact={compact} hasResets={hasResets} />
               </span>
             )}
@@ -168,18 +205,56 @@ function RowCells({
   readonly hasResets: boolean;
 }) {
   const gt = useGT();
-  const { driver, name, isDefault, effort, session, weekly, tokens, resets } = row;
+  const {
+    driver,
+    name,
+    acpRegistryAgentId,
+    acpRegistryIconUrl,
+    pool,
+    isDefault,
+    effort,
+    session,
+    weekly,
+    tokens,
+    resets,
+  } = row;
   const driverKind = ProviderDriverKind.make(driver);
-  const gap = compact ? "ml-1.5" : "ml-3";
+  const gap = compact ? undefined : "ml-3";
+  const shortName = name.replace(/^GitHub\s+/i, "");
   return (
     <>
-      <span className="col-start-1 inline-flex items-center gap-1.5 whitespace-nowrap">
-        <ProviderInstanceIcon
-          driverKind={driverKind}
-          displayName={PROVIDER_DISPLAY_NAMES[driverKind] ?? name}
-          iconClassName="size-3"
-        />
-        <span className="sr-only">{name}</span>
+      <span className="col-start-1 inline-flex items-center gap-1 whitespace-nowrap">
+        {pool === "3p" ? (
+          <>
+            <svg
+              aria-hidden
+              viewBox="0 0 12 12"
+              className="size-3 shrink-0 opacity-45"
+              fill="none"
+            >
+              <path
+                d="M6 0.5V7.5C6 8.6 6.9 9.5 8 9.5H11"
+                stroke="currentColor"
+                strokeWidth="1.25"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="sr-only">
+              {name} ({gt`Claude/GPT`})
+            </span>
+          </>
+        ) : (
+          <>
+            <ProviderInstanceIcon
+              driverKind={driverKind}
+              displayName={PROVIDER_DISPLAY_NAMES[driverKind] ?? name}
+              acpRegistryAgentId={acpRegistryAgentId}
+              acpRegistryIconUrl={acpRegistryIconUrl}
+              iconClassName="size-3"
+            />
+            <span className="sr-only">{name}</span>
+          </>
+        )}
         {isDefault ? (
           <>
             <StarIcon aria-hidden className="size-2.5 shrink-0 fill-current opacity-85" />
@@ -193,6 +268,8 @@ function RowCells({
           <span className="sr-only">{gt`Session`} </span>
           {session ? <Limit {...session} /> : UNKNOWN}
         </span>
+      ) : driver === "acpRegistry" ? (
+        <span className="col-start-2 -col-end-1 whitespace-nowrap opacity-80">{shortName}</span>
       ) : null}
       {weekly ? (
         <span className={cn("col-start-3 whitespace-nowrap", gap)}>

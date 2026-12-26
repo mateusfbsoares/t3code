@@ -1,16 +1,13 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ProviderOptionSelection,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_DISPLAY_NAMES, type ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   createModelSelection,
+  getProviderOptionCurrentLabel,
   getProviderOptionDescriptors,
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
@@ -32,6 +29,7 @@ import { useConnectedEnvironmentIds } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { readProviderLocks } from "./providerLocks";
+import { antigravityModelPool, type AntigravityPool } from "./runUsage.logic";
 import { activeThreads, sameSelection, switchTarget } from "./switchProvider.logic";
 
 const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
@@ -39,8 +37,15 @@ const UNDO_MS = 10_000;
 
 /** Preferred model slug when switching to a provider via the usage rows, if available. */
 const PREFERRED_MODEL_BY_DRIVER: Readonly<Record<string, string>> = {
-  claudeAgent: "claude-opus-5-5",
+  antigravity: "gemini-4-neon",
+  claudeAgent: "claude-sonnet-5-6",
   codex: "gpt-6.2-sol",
+};
+
+/** Preferred model slug for each Antigravity quota pool. */
+const PREFERRED_MODEL_BY_ANTIGRAVITY_POOL: Readonly<Record<AntigravityPool, string>> = {
+  gemini: "gemini-4-neon",
+  "3p": "claude-opus-5-5",
 };
 
 const readProviders = (environmentId: EnvironmentId) =>
@@ -65,23 +70,33 @@ function withMediumReasoning(
   return [...others, { id: reasoning.id, value: medium.id }];
 }
 
-/** The preferred model for the provider, else last used or default, with Medium reasoning. */
+/** The preferred model for the provider (or Antigravity pool), else last used or default, with Medium reasoning. */
 function modelFor(
   environmentId: EnvironmentId,
   providers: ReadonlyArray<ServerProvider>,
   target: ServerProvider,
+  pool?: AntigravityPool,
 ): ModelSelection | null {
   const { stickyModelSelectionByProvider, stickyOptionsByModelByProvider } =
     useComposerDraftStore.getState();
-  const preferred = PREFERRED_MODEL_BY_DRIVER[target.driver];
+  const preferred =
+    target.driver === "antigravity" && pool !== undefined
+      ? PREFERRED_MODEL_BY_ANTIGRAVITY_POOL[pool]
+      : PREFERRED_MODEL_BY_DRIVER[target.driver];
   const preferredAvailable =
     preferred !== undefined && target.models.some((candidate) => candidate.slug === preferred);
   const last = stickyModelSelectionByProvider[target.instanceId];
+  const poolFallback =
+    target.driver === "antigravity" && pool !== undefined
+      ? last?.model && antigravityModelPool(last.model) === pool
+        ? last.model
+        : target.models.find((candidate) => antigravityModelPool(candidate.slug) === pool)?.slug
+      : undefined;
   const model = resolveAppModelSelectionForInstance(
     target.instanceId,
     readEnvironmentSettings(environmentId),
     providers,
-    preferredAvailable ? preferred : last?.model,
+    preferredAvailable ? preferred : (poolFallback ?? last?.model),
   );
   if (!model) return null;
   const baseOptions =
@@ -139,7 +154,12 @@ export function useSwitchProvider(
     label: "server settings update",
     reportFailure: false,
   });
-  return (driver: ProviderDriverKind) => {
+  return (
+    driver: ProviderDriverKind,
+    target?: { readonly pool?: AntigravityPool | undefined; readonly instanceId?: string | undefined },
+  ) => {
+    const targetPool = target?.pool;
+    const targetInstanceId = target?.instanceId;
     const store = useComposerDraftStore.getState();
     const sticky = {
       stickyActiveProvider: store.stickyActiveProvider,
@@ -170,10 +190,14 @@ export function useSwitchProvider(
       const providers = readProviders(environmentId);
       const shown = picked ?? own;
       const current = providers.find((entry) => entry.instanceId === shown?.instanceId);
-      // A thread already on the provider keeps its account and only takes the model.
+      // A thread already on the same provider account keeps it and only takes the model.
       const provider =
-        current?.driver === driver && current.enabled ? current : switchTarget(providers, driver);
-      const selection = provider ? modelFor(environmentId, providers, provider) : null;
+        current?.driver === driver &&
+        current.enabled &&
+        (targetInstanceId === undefined || current.instanceId === targetInstanceId)
+          ? current
+          : switchTarget(providers, driver, targetInstanceId);
+      const selection = provider ? modelFor(environmentId, providers, provider, targetPool) : null;
       if (!selection) return "unavailable";
       if (shown && sameSelection(shown, selection)) return "none";
       store.setModelSelection(target, selection, { explicit: true, replaceOptions: true });
@@ -221,18 +245,35 @@ export function useSwitchProvider(
     if (openEnvironmentId !== undefined) targetEnvironments.add(openEnvironmentId);
     const previousDefaults = new Map<EnvironmentId, ModelSelection | null>();
     let targetModelName: string | null = null;
+    let targetProviderName: string | null = null;
     for (const envId of targetEnvironments) {
       const providers = readProviders(envId);
-      const provider = switchTarget(providers, driver);
-      const defaultSelection = provider ? modelFor(envId, providers, provider) : null;
+      const provider = switchTarget(providers, driver, targetInstanceId);
+      const defaultSelection = provider
+        ? modelFor(envId, providers, provider, targetPool)
+        : null;
+      if (provider && (envId === openEnvironmentId || targetProviderName === null)) {
+        targetProviderName = provider.displayName ?? null;
+      }
       if (
         provider &&
         defaultSelection &&
         (envId === openEnvironmentId || targetModelName === null)
       ) {
-        targetModelName =
+        const modelLabel =
           provider.models.find((candidate) => candidate.slug === defaultSelection.model)?.name ??
           defaultSelection.model;
+        const caps = getProviderModelCapabilities(
+          provider.models,
+          defaultSelection.model,
+          provider.driver,
+        );
+        const reasoning = getProviderOptionDescriptors({
+          caps,
+          selections: defaultSelection.options,
+        }).find((entry) => entry.type === "select" && isReasoningSelect(entry));
+        const level = getProviderOptionCurrentLabel(reasoning);
+        targetModelName = level ? `${modelLabel} (${level})` : modelLabel;
       }
       if (envId === openEnvironmentId) {
         store.setStickyModelSelection(defaultSelection);
@@ -256,7 +297,7 @@ export function useSwitchProvider(
     }
     const defaultChanged = previousDefaults.size > 0;
 
-    const providerName = PROVIDER_DISPLAY_NAMES[driver] ?? driver;
+    const providerName = targetProviderName ?? PROVIDER_DISPLAY_NAMES[driver] ?? driver;
     const name = targetModelName ?? providerName;
     const notes = [
       ...(locked > 0
@@ -283,6 +324,8 @@ export function useSwitchProvider(
         : []),
     ];
     const canUndo = changed.size > 0 || defaultChanged;
+    // The optional header patch picks this up; the regular toast is the fallback.
+    const noticeData = { hideCopyButton: true, placement: "chat-header" as const };
     const toastId = toastManager.add(
       stackedThreadToast({
         type: "success",
@@ -322,7 +365,7 @@ export function useSwitchProvider(
               },
             }
           : {}),
-        data: { hideCopyButton: true },
+        data: noticeData,
       }),
     );
   };

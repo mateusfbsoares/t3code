@@ -1,4 +1,6 @@
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
@@ -12,6 +14,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "pin-tab"
+  | "unpin-tab"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -116,6 +120,7 @@ export interface ThreadActionMenuState {
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly isPinned: boolean;
+  readonly isTabPinned?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -167,6 +172,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "pin-tab",
+    "unpin-tab",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -180,8 +187,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
 }
 
 /**
- * The server marks unread against the latest run's completion, but a stopped run and a scheduled
- * check that said nothing never read as unread, so neither can be marked unread.
+ * A stopped run and a scheduled check that said nothing have no result of their own to mark
+ * unread, so the menus leave the action out after one.
  */
 export function canMarkLatestRunUnread(
   run: { readonly status: string; readonly completedAt?: string | null } | null | undefined,
@@ -384,6 +391,19 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? {
+                id: "unpin-tab" as const,
+                label: resolve(msg("Unpin tab")),
+              }
+            : {
+                id: "pin-tab" as const,
+                label: resolve(msg("Pin as tab")),
+              },
+        ]
+      : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -574,6 +594,13 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? { id: "unpin-tab" as const, label: resolve(msg("Unpin tab")), icon: "pin-off" }
+            : { id: "pin-tab" as const, label: resolve(msg("Pin as tab")), icon: "pin" },
         ]
       : []),
     ...(state.supports.settlement

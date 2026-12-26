@@ -1,12 +1,7 @@
-import type {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ScopedThreadRef,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
@@ -23,8 +18,11 @@ import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entit
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { resolveActiveThreadRouteRef } from "../../threadRoutes";
+import { getModelEffortLabel } from "./modelEffortLabel";
 import { usableResets, useKnownResets, type KnownResets } from "./resetCredits";
 import {
+  antigravityModelPool,
+  antigravityPool,
   formatRunChange,
   formatRunPercent,
   limitKind,
@@ -83,20 +81,75 @@ function usePlanText(now: number) {
   return { cell, resetFigure };
 }
 
-/** The global default provider for new chats and unlocked threads. */
-function useDefaultDriver(
+/** The global default provider (and Antigravity pool) for new chats and unlocked threads. */
+function useDefaultTarget(
   environmentId: EnvironmentId,
   providers: ReadonlyArray<ServerProvider> | null | undefined,
-): ProviderDriverKind | null {
+): {
+  readonly driver: ProviderDriverKind;
+  readonly instanceId: ProviderInstanceId;
+  readonly pool?: ProviderRow["pool"];
+} | null {
   const defaultModelSelection = useEnvironmentSettings(
     environmentId,
     (settings) => settings.defaultModelSelection,
   );
   const stickyActiveProvider = useComposerDraftStore((store) => store.stickyActiveProvider);
+  const stickyModelSelectionByProvider = useComposerDraftStore(
+    (store) => store.stickyModelSelectionByProvider,
+  );
   const instanceId = defaultModelSelection?.instanceId ?? stickyActiveProvider;
   if (!instanceId) return null;
   const provider = providers?.find((entry) => entry.instanceId === instanceId);
-  return provider?.driver ?? null;
+  if (!provider) return null;
+  const model =
+    defaultModelSelection?.model ?? stickyModelSelectionByProvider[instanceId]?.model ?? "";
+  const pool =
+    provider.driver === "antigravity" ? (antigravityModelPool(model) ?? "gemini") : undefined;
+  return { driver: provider.driver, instanceId: provider.instanceId, ...(pool ? { pool } : {}) };
+}
+
+function isDefaultRow(
+  row: ProviderRow,
+  defaultTarget: ReturnType<typeof useDefaultTarget>,
+): boolean {
+  if (!defaultTarget || row.driver !== defaultTarget.driver) return false;
+  if (row.pool !== undefined) return defaultTarget.pool === row.pool;
+  if (row.driver === "acpRegistry" && row.instanceId !== undefined) {
+    return row.instanceId === defaultTarget.instanceId;
+  }
+  return true;
+}
+
+function acpRegistryBranding(
+  instanceId: string | undefined,
+  providers: ReadonlyArray<ServerProvider> | null | undefined,
+  providerInstances: Readonly<Record<string, { readonly config?: unknown }>> | undefined,
+): { readonly acpRegistryAgentId?: string; readonly acpRegistryIconUrl?: string } {
+  if (!instanceId) return {};
+  const provider = providers?.find((entry) => entry.instanceId === instanceId);
+  if (provider?.driver !== "acpRegistry") return {};
+  const explicit =
+    providerInstances && Object.hasOwn(providerInstances, instanceId)
+      ? providerInstances[instanceId]
+      : undefined;
+  const config =
+    explicit?.config !== null && typeof explicit?.config === "object"
+      ? (explicit.config as Readonly<Record<string, unknown>>)
+      : null;
+  if (config?.source === "local") return {};
+  const agentId =
+    typeof config?.agentId === "string" && config.agentId.trim()
+      ? config.agentId.trim()
+      : undefined;
+  const iconUrl =
+    typeof config?.registryIconUrl === "string" && config.registryIconUrl.trim()
+      ? config.registryIconUrl.trim()
+      : provider.iconUrl;
+  return {
+    ...(agentId ? { acpRegistryAgentId: agentId } : {}),
+    ...(iconUrl ? { acpRegistryIconUrl: iconUrl } : {}),
+  };
 }
 
 /** What each provider's plan has left before a new chat starts, marking the selected one. */
@@ -117,7 +170,11 @@ export function NewChatUsage({
 }) {
   const gt = useGT();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const defaultDriver = useDefaultDriver(environmentId, providers);
+  const providerInstances = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.providerInstances,
+  );
+  const defaultTarget = useDefaultTarget(environmentId, providers);
   const knownResets = useKnownResets(environmentId);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const text = usePlanText(now);
@@ -139,8 +196,11 @@ export function NewChatUsage({
       rows={rows.map((row) => ({
         driver: row.driver,
         name: row.name,
+        instanceId: row.instanceId,
+        ...acpRegistryBranding(row.instanceId, providers, providerInstances),
+        pool: row.pool,
         own: row.own,
-        isDefault: row.driver === defaultDriver,
+        isDefault: isDefaultRow(row, defaultTarget),
         effort: row.own ? effort : null,
         session: text.cell(row, "session", null),
         weekly: text.cell(row, "weekly", null),
@@ -170,7 +230,14 @@ function UsageRows({
   readonly ownLabel: string;
 }) {
   return (
-    <div data-run-usage="" className={cn("mt-1 w-fit max-w-full overflow-hidden", className)}>
+    <div
+      data-run-usage=""
+      className={cn(
+        "mt-1 w-fit max-w-full",
+        compact ? "overflow-x-auto" : "overflow-hidden",
+        className,
+      )}
+    >
       {interactive ? (
         <SwitchableGrid
           threadId={threadId}
@@ -294,7 +361,11 @@ function SidebarUsageRows({
 }) {
   const gt = useGT();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const defaultDriver = useDefaultDriver(environmentId, providers);
+  const providerInstances = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.providerInstances,
+  );
+  const defaultTarget = useDefaultTarget(environmentId, providers);
   const knownResets = useKnownResets(environmentId);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const text = usePlanText(now);
@@ -328,8 +399,11 @@ function SidebarUsageRows({
       rows={rows.map((row) => ({
         driver: row.driver,
         name: row.name,
+        instanceId: row.instanceId,
+        ...acpRegistryBranding(row.instanceId, providers, providerInstances),
+        pool: row.pool,
         own: row.own,
-        isDefault: row.driver === defaultDriver,
+        isDefault: isDefaultRow(row, defaultTarget),
         session: text.cell(row, "session", null),
         weekly: text.cell(row, "weekly", null),
         resets: text.resetFigure(resets, row.driver),
@@ -351,7 +425,11 @@ function RunUsage({
   const threadShell = useQuietThreadShell(threadRef);
   const composerDraft = useComposerDraftStore((store) => store.getComposerDraft(threadRef));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId));
-  const defaultDriver = useDefaultDriver(threadRef.environmentId, providers);
+  const providerInstances = useEnvironmentSettings(
+    threadRef.environmentId,
+    (settings) => settings.providerInstances,
+  );
+  const defaultTarget = useDefaultTarget(threadRef.environmentId, providers);
   const stored = useRunLimits();
   const knownResets = useKnownResets(threadRef.environmentId);
   const now = Date.parse(`${useNowMinute()}:00Z`);
@@ -384,6 +462,14 @@ function RunUsage({
       : (threadShell?.modelSelection.model ?? run.modelSelection.model);
   const selectedProvider = providers?.find(({ instanceId }) => instanceId === selectedInstanceId);
   const selectedDriver = selectedProvider?.driver ?? driver;
+  // The newest response's row is what the next message uses; an older one, what its own run used.
+  const ownSelection = newest
+    ? composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
+      ? composerDraft.modelSelectionByProvider[composerDraft.activeProvider]
+      : (threadShell?.modelSelection ?? run.modelSelection)
+    : run.modelSelection;
+  const ownProvider = newest ? selectedProvider : provider;
+  const ownEffort = getModelEffortLabel(ownSelection, ownProvider?.models, ownProvider?.driver);
   const own = { driver, name: provider?.displayName ?? driver };
   const rows: ReadonlyArray<ProviderRow> = newest
     ? liveProviderRows(
@@ -403,6 +489,7 @@ function RunUsage({
   const shared = readings?.shared === true;
   const changes = limits.map((limit) => ({
     kind: limitKind(limit),
+    pool: driver === "antigravity" ? antigravityPool(limit.id) : undefined,
     notable: limit.change !== null && limit.change >= NOTABLE_CHANGE,
     change:
       limit.change === null
@@ -418,17 +505,32 @@ function RunUsage({
           ),
   }));
 
+  const runPool =
+    antigravityModelPool(run.modelSelection.model) ??
+    changes.find((change) => change.pool !== undefined)?.pool ??
+    rows.find((row) => row.instanceId === run.providerInstanceId)?.pool;
   const gridRows = rows.map((row) => {
-    const isRunProvider = row.driver === driver;
+    const isRunProvider =
+      row.driver === driver &&
+      (row.pool === undefined ||
+        (row.instanceId === run.providerInstanceId && row.pool === runPool));
     const cell = (kind: "session" | "weekly") => {
-      const used = isRunProvider ? changes.find((entry) => entry.kind === kind) : undefined;
+      const used = isRunProvider
+        ? changes.find(
+            (entry) => entry.kind === kind && (row.pool === undefined || entry.pool === row.pool),
+          )
+        : undefined;
       return text.cell(row, kind, used?.notable ? used.change : null);
     };
     return {
       driver: row.driver,
       name: row.name,
+      instanceId: row.instanceId,
+      ...acpRegistryBranding(row.instanceId, providers, providerInstances),
+      pool: row.pool,
       own: row.own,
-      isDefault: newest && row.driver === defaultDriver,
+      isDefault: newest && isDefaultRow(row, defaultTarget),
+      effort: row.own ? ownEffort : null,
       session: cell("session"),
       weekly: cell("weekly"),
       tokens:

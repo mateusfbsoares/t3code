@@ -1,10 +1,7 @@
-import type {
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RunAttempt,
-  RunId,
-  ServerProvider,
-  UsageBucket,
-} from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn, OrchestrationV2RunAttempt } from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { UsageBucket } from "@t3tools/contracts/usage";
 import { planUsageWindows, windowLimitsModel } from "@t3tools/shared/usageLimits";
 
 /** One plan window as the provider reported it, trimmed to what a finished run needs. */
@@ -107,6 +104,31 @@ export function runTokens(
   return known ? total : null;
 }
 
+const ANTIGRAVITY_POOLS = ["gemini", "3p"] as const;
+export type AntigravityPool = (typeof ANTIGRAVITY_POOLS)[number];
+
+export function isCopilotProvider(provider: {
+  readonly driver: string;
+  readonly instanceId: string;
+  readonly displayName?: string | undefined;
+}): boolean {
+  if (provider.driver !== "acpRegistry") return false;
+  return (
+    provider.instanceId.toLowerCase().includes("copilot") ||
+    (provider.displayName ?? "").toLowerCase().includes("copilot")
+  );
+}
+
+export function antigravityPool(windowId: string): AntigravityPool | undefined {
+  return ANTIGRAVITY_POOLS.find((pool) => windowId.startsWith(pool + "-"));
+}
+
+export function antigravityModelPool(model: string): AntigravityPool | undefined {
+  if (model.startsWith("gemini-")) return "gemini";
+  if (/^(claude|gpt)-/.test(model)) return "3p";
+  return undefined;
+}
+
 /** The session and weekly windows `model` spends. */
 export function runLimitWindows(
   provider: Pick<ServerProvider, "driver" | "usageLimits">,
@@ -118,9 +140,9 @@ export function runLimitWindows(
       if (window.modelIds !== undefined && !window.modelIds.includes(model)) return false;
       if (!windowLimitsModel(window, model)) return false;
       // Antigravity meters Gemini and Claude/GPT models in separate pools.
-      const pool = provider.driver === "antigravity" && /^(gemini|3p)-/.exec(window.id)?.[1];
-      const family = /^(gemini|claude|gpt)-/.exec(model)?.[1];
-      return !pool || family === undefined || (pool === "gemini") === (family === "gemini");
+      const pool = provider.driver === "antigravity" ? antigravityPool(window.id) : undefined;
+      const modelPool = antigravityModelPool(model);
+      return pool === undefined || modelPool === undefined || pool === modelPool;
     })
     .map(({ id, kind, label, usedPercent, resetsAt }) => ({
       id,
@@ -153,18 +175,22 @@ function windowsLeft(windows: ReadonlyArray<RunLimitWindow>, now: number) {
 }
 
 export interface ProviderRow extends ProviderLeft {
+  readonly pool?: AntigravityPool;
+  /** The account whose live limits this row displays. */
+  readonly instanceId?: string;
   /** The run used this provider. */
   readonly own: boolean;
 }
 
 /**
- * What every listed provider has left now, always in the same order. The run's own provider shows
- * the windows its model spends; Antigravity otherwise shows its Gemini pool. A run on any other
- * provider adds its own row.
+ * What every listed provider has left now, always in the same order. Antigravity's pools
+ * each keep their own row when the model changes. A run on any other provider adds its own row.
  */
 export function liveProviderRows(
   providers: ReadonlyArray<
-    Pick<ServerProvider, "driver" | "instanceId" | "enabled" | "usageLimits">
+    Pick<ServerProvider, "driver" | "instanceId" | "enabled" | "usageLimits"> & {
+      readonly displayName?: string | undefined;
+    }
   >,
   own: {
     readonly driver: string;
@@ -182,29 +208,84 @@ export function liveProviderRows(
     provider: (typeof providers)[number] | undefined,
     model: string,
     isOwn: boolean,
-  ): ProviderRow => ({
-    driver,
-    name,
-    ...windowsLeft(provider ? runLimitWindows(provider, model) : [], now),
-    ...(provider?.usageLimits ? { checkedAt: provider.usageLimits.checkedAt } : {}),
-    own: isOwn,
-  });
+    pool?: AntigravityPool,
+  ): ProviderRow => {
+    const windows = provider ? runLimitWindows(provider, model) : [];
+    return {
+      driver,
+      name,
+      ...(pool === undefined ? {} : { pool }),
+      ...(provider ? { instanceId: provider.instanceId } : {}),
+      ...windowsLeft(
+        pool === undefined
+          ? windows
+          : windows.filter((window) => antigravityPool(window.id) === pool),
+        now,
+      ),
+      ...(provider?.usageLimits ? { checkedAt: provider.usageLimits.checkedAt } : {}),
+      own: isOwn,
+    };
+  };
   const listed = COMBINED_PROVIDERS.flatMap((entry): ReadonlyArray<ProviderRow> => {
-    if (own && entry.driver === own.driver) return [row(entry, ownProvider, own.model, true)];
-    const provider = providers.find(
-      ({ driver, enabled, usageLimits }) =>
-        driver === entry.driver && enabled && usageLimits?.windows.length,
-    );
-    const other = row(entry, provider, entry.driver === "antigravity" ? "gemini-" : "", false);
-    return other.session === undefined && other.weekly === undefined ? [] : [other];
+    const isOwn = entry.driver === own?.driver;
+    const provider = isOwn
+      ? ownProvider
+      : providers.find(
+          ({ driver, enabled, usageLimits }) =>
+            driver === entry.driver && enabled && usageLimits?.windows.length,
+        );
+    const hasLimits = (entry: ProviderRow) =>
+      entry.session !== undefined || entry.weekly !== undefined;
+    if (entry.driver === "antigravity") {
+      const pools = ANTIGRAVITY_POOLS.map((pool) => row(entry, provider, "", false, pool)).filter(
+        hasLimits,
+      );
+      if (pools.length > 0) {
+        const selectedPool = antigravityModelPool(own?.model ?? "") ?? pools[0]?.pool;
+        return pools.map((entry) => ({ ...entry, own: isOwn && entry.pool === selectedPool }));
+      }
+    }
+    const other = row(entry, provider, isOwn ? own.model : "", isOwn);
+    return isOwn || hasLimits(other) ? [other] : [];
   });
-  return own === null || listed.some((entry) => entry.own)
-    ? listed
-    : [...listed, row(own, ownProvider, own.model, true)];
+  const copilotProvider =
+    own &&
+    isCopilotProvider({
+      driver: own.driver,
+      instanceId: own.instanceId,
+      displayName: own.name,
+    })
+      ? ownProvider
+      : providers.find((entry) => entry.enabled && isCopilotProvider(entry));
+  const withCopilot =
+    copilotProvider !== undefined
+      ? [
+          ...listed,
+          row(
+            {
+              driver: copilotProvider.driver,
+              name: copilotProvider.displayName ?? "GitHub Copilot",
+            },
+            copilotProvider,
+            own && own.instanceId === copilotProvider.instanceId ? own.model : "",
+            own !== null && own.instanceId === copilotProvider.instanceId,
+          ),
+        ]
+      : listed;
+  return own === null ||
+    withCopilot.some((entry) =>
+      entry.driver === "acpRegistry"
+        ? entry.instanceId === own.instanceId
+        : entry.driver === own.driver,
+    )
+    ? withCopilot
+    : [...withCopilot, row(own, ownProvider, own.model, true)];
 }
 
 /** Limits older than this are read again while the app is on screen. */
 export const LIMITS_MAX_AGE_MS = 5 * 60_000;
+/** Retry interval for a listed provider whose limits are currently missing (e.g. offline/wake). */
+const MISSING_LIMITS_RETRY_MS = 60_000;
 /** Older than this, reading again has failed at least once, so the number may be wrong. */
 const LIMITS_STALE_MS = 2 * LIMITS_MAX_AGE_MS;
 
@@ -232,16 +313,19 @@ export function limitsDue<
   asked: ReadonlyMap<string, number>,
   now: number,
 ): ReadonlyArray<Provider> {
-  return providers.filter(
-    ({ driver, instanceId, enabled, usageLimits }) =>
-      enabled &&
-      COMBINED_PROVIDERS.some((entry) => entry.driver === driver) &&
-      usageLimits !== undefined &&
-      usageLimits.windows.length > 0 &&
+  return providers.filter(({ driver, instanceId, enabled, usageLimits }) => {
+    if (!enabled || !COMBINED_PROVIDERS.some((entry) => entry.driver === driver)) return false;
+    const hasWindows = usageLimits !== undefined && usageLimits.windows.length > 0;
+    if (!hasWindows) {
+      // Retry listed providers whose initial or post-wake read failed without spamming.
+      return now - (asked.get(instanceId) ?? 0) >= MISSING_LIMITS_RETRY_MS;
+    }
+    return (
       now - Date.parse(usageLimits.checkedAt) >= LIMITS_MAX_AGE_MS &&
       // A refused read keeps its old time; asking again at once would only be refused again.
-      now - (asked.get(instanceId) ?? 0) >= LIMITS_MAX_AGE_MS,
-  );
+      now - (asked.get(instanceId) ?? 0) >= LIMITS_MAX_AGE_MS
+    );
+  });
 }
 
 /** Runs stored by the first version have no kind. */

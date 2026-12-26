@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "t3code:provider-locks:v1";

@@ -1,4 +1,7 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import {
   use,
@@ -14,6 +17,7 @@ import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import { useRequestedDictationRecovery } from "./ComposerDictationRecovery";
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -47,6 +51,7 @@ export function AssistantCitationCommentEditor({
   citation,
   inputRef,
   speechTarget,
+  dictation,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -57,6 +62,7 @@ export function AssistantCitationCommentEditor({
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  dictation?: Parameters<typeof useTextFieldSpeech>[0]["handedOver"];
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -85,6 +91,7 @@ export function AssistantCitationCommentEditor({
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
+    handedOver: dictation,
     environmentId: environmentId ?? citation.environmentId,
     projectId,
     ownerKey:
@@ -103,6 +110,7 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
+  useRequestedDictationRecovery(speech);
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
   useEffect(() => {
@@ -260,6 +268,8 @@ export function AssistantCitationCommentEditor({
             <SharedTooltipTrigger
               disabled={commentTooLong}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
+              // Above, it would cover the comment: Save can open under the pointer that clicked Cite.
+              side="bottom"
               render={
                 <Button
                   size="xs"
@@ -289,6 +299,7 @@ export function AssistantCitationCommentEditor({
             {canSend ? (
               <SharedTooltipTrigger
                 label={gt`Save and send (${{ shortcut: sendShortcut }})`}
+                side="bottom"
                 render={
                   <Button
                     variant="outline"

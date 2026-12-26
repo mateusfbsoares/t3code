@@ -1,11 +1,9 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import type {
-  ModelSelection,
-  ProviderDriverKind,
-  ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 type SwitchableThread = Pick<
   EnvironmentThreadShell,
@@ -32,12 +30,17 @@ export function activeThreads<Thread extends SwitchableThread>(
   );
 }
 
-/** The account a switch uses: one that reports plan limits, like the rows, else any enabled one. */
+/** The account a switch uses: the requested instance when enabled, else one reporting limits, else any enabled one. */
 export function switchTarget(
   providers: ReadonlyArray<ServerProvider>,
   driver: ProviderDriverKind,
+  instanceId?: string,
 ): ServerProvider | undefined {
   const enabled = providers.filter((entry) => entry.driver === driver && entry.enabled);
+  if (instanceId !== undefined) {
+    const exact = enabled.find((entry) => entry.instanceId === instanceId);
+    if (exact) return exact;
+  }
   return enabled.find(({ usageLimits }) => usageLimits?.windows.length) ?? enabled[0];
 }
 

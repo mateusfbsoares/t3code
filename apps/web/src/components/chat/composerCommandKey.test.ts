@@ -43,6 +43,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         waitForComposition: () => undefined,
         requestSelectionRange: vi.fn(),
         requestCitationComment: vi.fn(),
+        openCitationComment: () => false,
         readSnapshot: () => ({
           value: prompt,
           cursor: prompt.length,
@@ -134,6 +135,20 @@ describe.each([false, true])("composer list keys (rich text: %s)", (richText) =>
       expect(submitComposer).not.toHaveBeenCalled();
     },
   );
+});
+
+it.each([
+  ["README.md", true],
+  ["README.md an", false],
+])("Escape for an @%s search without results is taken: %s", (query, taken) => {
+  const { input } = setup(`@${query}`, true);
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    resolveActiveComposerTrigger: () => ({
+      trigger: { kind: "path", query, rangeStart: 0, rangeEnd: query.length + 1 },
+    }),
+  });
+  expect(onKey("Escape", keyEvent("Escape", false))).toBe(taken);
 });
 
 describe("composer menu arrows", () => {

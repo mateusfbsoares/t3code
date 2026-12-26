@@ -1,5 +1,6 @@
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { UsageDay, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { UsageDay } from "@t3tools/contracts/usage";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -117,10 +118,16 @@ function ProviderLimitsWatcher({ environmentId }: { readonly environmentId: Envi
   }, [environmentId, providers]);
 
   const [asked] = useState(() => new Map<string, number>());
-  const readDueLimits = useEffectEvent(() => {
+  const readDueLimits = useEffectEvent((forceMissing = false) => {
     if (document.visibilityState !== "visible") return;
+    const list = providers ?? [];
+    if (forceMissing) {
+      for (const { instanceId, usageLimits } of list) {
+        if (!usageLimits?.windows.length) asked.delete(instanceId);
+      }
+    }
     const now = Date.now();
-    for (const { instanceId } of limitsDue(providers ?? [], asked, now)) {
+    for (const { instanceId } of limitsDue(list, asked, now)) {
       asked.set(instanceId, now);
       void runAtomCommand(
         appAtomRegistry,
@@ -132,12 +139,15 @@ function ProviderLimitsWatcher({ environmentId }: { readonly environmentId: Envi
   });
   useEffect(() => {
     const check = () => readDueLimits();
+    const onOnline = () => readDueLimits(true);
     check();
     const timer = setInterval(check, LIMITS_CHECK_MS);
     document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", onOnline);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", onOnline);
     };
   }, []);
   return null;

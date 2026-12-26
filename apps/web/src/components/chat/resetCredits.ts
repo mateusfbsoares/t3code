@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { COMBINED_PROVIDERS } from "./runUsage.logic";
 

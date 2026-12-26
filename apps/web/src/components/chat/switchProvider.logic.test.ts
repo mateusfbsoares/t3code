@@ -1,8 +1,11 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { type ModelSelection, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { activeThreads, sameSelection } from "./switchProvider.logic";
+import { activeThreads, sameSelection, switchTarget } from "./switchProvider.logic";
 
 const now = "2026-12-22T18:00:00.000Z";
 const thread = (id: string, fields: Partial<EnvironmentThreadShell> = {}) =>
@@ -47,5 +50,25 @@ describe("sameSelection", () => {
     expect(sameSelection(pick("opus", [effort, thinking]), pick("opus", [thinking, effort]))).toBe(
       true,
     );
+  });
+});
+
+describe("switchTarget", () => {
+  const provider = (instanceId: string, driver: string, enabled = true) =>
+    ({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver: ProviderDriverKind.make(driver),
+      enabled,
+    }) as ServerProvider;
+
+  it("prefers the requested instanceId when enabled", () => {
+    const list = [
+      provider("acpRegistry_other", "acpRegistry"),
+      provider("acpRegistry_github_copilot", "acpRegistry"),
+    ];
+    expect(
+      switchTarget(list, ProviderDriverKind.make("acpRegistry"), "acpRegistry_github_copilot")
+        ?.instanceId,
+    ).toBe("acpRegistry_github_copilot");
   });
 });

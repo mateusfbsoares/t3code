@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ServerProviderModel } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { expect, it } from "vite-plus/test";
 
 import { getComposerReasoningLabel } from "./composerProviderState";

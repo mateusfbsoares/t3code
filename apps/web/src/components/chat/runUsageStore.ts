@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { RunLimitReadings } from "./runUsage.logic";
 
 const STORAGE_KEY = "t3code:run-limit-readings:v1";

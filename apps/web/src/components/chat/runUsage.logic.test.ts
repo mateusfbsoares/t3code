@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { RunAttemptId, RunId, type ServerProvider } from "@t3tools/contracts";
+import { RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import {
   formatRunChange,
@@ -222,6 +223,7 @@ describe("liveProviderRows", () => {
       ["3p-5h", "session", 90],
       ["gemini-5h", "session", 5],
       ["gemini-weekly", "weekly", 1],
+      ["3p-weekly", "weekly", 50],
     ]),
     provider("githubCopilot", [["premium", "session", 80]]),
   ];
@@ -232,7 +234,8 @@ describe("liveProviderRows", () => {
       // Its session window has reset since its last reading.
       { driver: "codex", name: "Codex", session: 100, weekly: 88, own: false },
       { driver: "claudeAgent", name: "Claude", session: 1, weekly: 1, own: true },
-      { driver: "antigravity", name: "Antigravity", session: 95, weekly: 99, own: false },
+      { driver: "antigravity", pool: "gemini", session: 95, weekly: 99, own: false },
+      { driver: "antigravity", pool: "3p", session: 10, weekly: 50, own: false },
     ]);
   });
 
@@ -243,11 +246,52 @@ describe("liveProviderRows", () => {
     expect(codex).toHaveProperty("weeklyResetsAt", later);
   });
 
-  it("follows the pool the run's model spends and adds a provider that is not listed", () => {
-    const last = (driver: string, model: string) =>
-      liveProviderRows(providers, own(driver, model), now).at(-1);
-    expect(last("antigravity", "claude-opus-5-6")).toMatchObject({ session: 10, own: true });
-    expect(last("githubCopilot", "")).toMatchObject({ driver: "githubCopilot", own: true });
+  it("keeps both Antigravity readings stable while the selected pool changes", () => {
+    const pools = (driver: string, model: string) =>
+      liveProviderRows(providers, own(driver, model), now).filter(
+        (row) => row.driver === "antigravity",
+      );
+    expect(pools("codex", "gpt-6.2-sol")).toMatchObject([
+      { pool: "gemini", session: 95, weekly: 99, own: false },
+      { pool: "3p", session: 10, weekly: 50, own: false },
+    ]);
+    expect(pools("antigravity", "claude-opus-5-6")).toMatchObject([
+      { pool: "gemini", session: 95, weekly: 99, own: false },
+      { pool: "3p", session: 10, weekly: 50, own: true },
+    ]);
+    expect(pools("antigravity", "gemini-4-neon")).toMatchObject([
+      { pool: "gemini", session: 95, weekly: 99, own: true },
+      { pool: "3p", session: 10, weekly: 50, own: false },
+    ]);
+  });
+
+  it("adds the selected provider when it is outside the usual list", () => {
+    expect(liveProviderRows(providers, own("githubCopilot"), now).at(-1)).toMatchObject({
+      driver: "githubCopilot",
+      own: true,
+    });
+  });
+
+  it("lists an enabled GitHub Copilot ACP provider below Antigravity even without limits", () => {
+    const copilot = {
+      driver: "acpRegistry",
+      instanceId: "acpRegistry_github_copilot",
+      displayName: "GitHub Copilot",
+      enabled: true,
+    } as unknown as ServerProvider;
+    const rows = liveProviderRows([...providers, copilot], own("codex", "gpt-6.2-sol"), now);
+    expect(rows.at(-1)).toMatchObject({
+      driver: "acpRegistry",
+      name: "GitHub Copilot",
+      instanceId: "acpRegistry_github_copilot",
+      own: false,
+    });
+    const disabled = { ...copilot, enabled: false } as unknown as ServerProvider;
+    expect(
+      liveProviderRows([...providers, disabled], own("codex", "gpt-6.2-sol"), now).some(
+        (entry) => entry.instanceId === "acpRegistry_github_copilot",
+      ),
+    ).toBe(false);
   });
 
   it("asks again only for old readings, and not again right after a refusal", () => {
@@ -260,6 +304,21 @@ describe("liveProviderRows", () => {
       "codex",
       "antigravity",
     ]);
+  });
+
+  it("retries listed providers whose limits are missing after a short cooldown", () => {
+    const missing = {
+      driver: "antigravity",
+      instanceId: "antigravity",
+      enabled: true,
+      usageLimits: undefined,
+    } as unknown as ServerProvider;
+    const list = [missing];
+    expect(limitsDue(list, new Map(), now).map(({ driver }) => driver)).toEqual(["antigravity"]);
+    expect(limitsDue(list, new Map([["antigravity", now]]), now + 30_000)).toEqual([]);
+    expect(
+      limitsDue(list, new Map([["antigravity", now]]), now + 60_000).map(({ driver }) => driver),
+    ).toEqual(["antigravity"]);
   });
 
   it("marks a reading as stale once another read should have replaced it", () => {
