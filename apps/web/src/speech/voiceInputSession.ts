@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { setMediaPausedForDictation } from "./pauseMediaWhileDictating";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
@@ -513,6 +514,27 @@ function subscribeRegistry(listener: () => void): () => void {
   registryListeners.add(listener);
   return () => registryListeners.delete(listener);
 }
+
+// Players pause while any session prepares or records, and resume once the microphone stops.
+const mediaWatchedSessions = new Map<VoiceInputSession, () => void>();
+function syncMediaPause(): void {
+  for (const session of sessions.keys()) {
+    if (!mediaWatchedSessions.has(session))
+      mediaWatchedSessions.set(session, session.subscribe(syncMediaPause));
+  }
+  let recording = false;
+  for (const [session, unsubscribe] of mediaWatchedSessions) {
+    if (!sessions.has(session)) {
+      unsubscribe();
+      mediaWatchedSessions.delete(session);
+      continue;
+    }
+    const { phase } = session.state;
+    if (phase === "preparing" || phase === "recording") recording = true;
+  }
+  setMediaPausedForDictation(recording);
+}
+registryListeners.add(syncMediaPause);
 
 // A raw recording and its error belong to the draft until it finishes or is dismissed.
 function activeRecording() {
