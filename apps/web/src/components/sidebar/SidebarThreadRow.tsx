@@ -3,6 +3,7 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread, isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { ThreadGroupPath } from "../ThreadGroupPath";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { resolveCompletionVisitedAt } from "./SidebarDoneHoverPreview";
@@ -578,6 +579,7 @@ function SidebarThreadTooltip({
   return (
     <>
       <ThreadHoverCard
+        path={<ThreadGroupPath thread={thread} className="mb-0.5 text-xs leading-4" />}
         title={lines.title ?? thread.title}
         threadRef={scopeThreadRef(thread.environmentId, thread.id)}
         footer={

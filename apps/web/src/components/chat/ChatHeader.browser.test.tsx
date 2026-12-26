@@ -41,6 +41,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render } from "../../../test/render";
+import { assignSubgroupIn } from "../../lib/threadSubgroups";
 import { ChatHeader } from "./ChatHeader";
 
 function header(title: string) {
@@ -215,4 +216,25 @@ it("places the locate button to the left of snooze in the header actions", async
     button.getAttribute("aria-label"),
   );
   expect(labels.slice(0, 2)).toEqual(["Locate thread in sidebar", "Snooze thread"]);
+});
+
+it("shows the group and subgroup above the thread name, only for grouped threads", async () => {
+  const member = {
+    environmentId: EnvironmentId.make("environment"),
+    id: ThreadId.make("thread"),
+    group: { id: "group", name: "To settle" },
+    archivedAt: null,
+    settledOverride: null,
+  };
+  threadShell.mockReturnValue(member);
+  assignSubgroupIn([member as never], "group", "T3 patches");
+  await using screen = await render(header("Grouped thread"));
+  await expect.element(screen.getByText("To settle › T3 patches")).toBeVisible();
+
+  assignSubgroupIn([member as never], "group", null);
+  await expect.element(screen.getByText("To settle", { exact: true })).toBeVisible();
+
+  threadShell.mockReturnValue({ ...member, group: undefined });
+  await screen.rerender(header("Orphan thread"));
+  await expect.element(screen.getByText("To settle")).not.toBeInTheDocument();
 });

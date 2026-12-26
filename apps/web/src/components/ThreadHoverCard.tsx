@@ -41,11 +41,14 @@ export function ThreadHoverCardTrigger({
 }
 
 export function ThreadHoverCard({
+  path,
   title,
   children,
   threadRef,
   footer,
 }: {
+  /** Goes right above the title. */
+  path?: ReactNode;
   title: string;
   children?: ReactNode;
   threadRef?: ScopedThreadRef;
@@ -53,11 +56,14 @@ export function ThreadHoverCard({
 }) {
   return (
     <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
-      <div
-        className="min-w-0 text-xs leading-tight font-medium wrap-anywhere whitespace-normal text-foreground"
-        dir={textDirection(title)}
-      >
-        {title}
+      <div className="min-w-0">
+        {path}
+        <div
+          className="min-w-0 text-xs leading-tight font-medium wrap-anywhere whitespace-normal text-foreground"
+          dir={textDirection(title)}
+        >
+          {title}
+        </div>
       </div>
       {children ? (
         <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>

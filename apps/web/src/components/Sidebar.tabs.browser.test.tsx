@@ -4,7 +4,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../test/render";
@@ -617,5 +617,47 @@ it("locates the open working thread, expands its group and subgroup, and restore
     scroll.mockRestore();
     assignSubgroupIn([member], group.id, null);
     window.localStorage.removeItem(collapseKey);
+  }
+});
+
+it("shows the group of the hovered thread below the tabs and in its card, else of the open one", async () => {
+  setup();
+  const group = { id: "path-group", name: "Path group" };
+  const open = thread("Open member", { group });
+  const orphan = thread("Orphan");
+  assignSubgroupIn([open], group.id, "Path subgroup");
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(environmentId, open.id),
+  });
+  vi.mocked(useQuietThreadShells).mockReturnValue([open, orphan]);
+  try {
+    await using screen = await render(ui(304));
+    const line = screen.getByTestId("sidebar-thread-path");
+    const row = (id: string) =>
+      screen.container.querySelector<HTMLElement>(`[data-sidebar-row="local:${id}"]`)!;
+    await expect.element(line).toHaveTextContent("Path group \u203a Path subgroup");
+    const height = line.element().getBoundingClientRect().height;
+
+    await userEvent.hover(row("Orphan"));
+    await expect.element(line).toHaveTextContent("No group");
+    expect(line.element().getBoundingClientRect().height).toBe(height);
+
+    await userEvent.hover(row("Open member"));
+    await expect.element(line).toHaveTextContent("Path group \u203a Path subgroup");
+    await expect
+      .poll(() =>
+        [...document.querySelectorAll("[data-thread-group-path]")].filter(
+          (path) => !line.element().contains(path),
+        ).length,
+      )
+      .toBe(1);
+
+    await userEvent.hover(row("Orphan"));
+    await expect.element(line).toHaveTextContent("No group");
+    await userEvent.hover(screen.getByRole("tab", { name: "Inbox 2" }));
+    await expect.element(line).toHaveTextContent("Path group \u203a Path subgroup");
+  } finally {
+    assignSubgroupIn([open], group.id, null);
   }
 });

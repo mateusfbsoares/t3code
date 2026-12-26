@@ -42,6 +42,7 @@ import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects, useServerConfigEnvironmentIds, useThreadShell } from "../../state/entities";
+import { ThreadGroupPath } from "../ThreadGroupPath";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -126,6 +127,8 @@ export const ChatHeader = memo(function ChatHeader({
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
+  // Threads without a project show no project crumb at all.
+  const isNoProject = !!activeProject && scratchProjectDefaultLabel(activeProject, m) != null;
   const activeProjectName = activeProject
     ? (scratchProjectDefaultLabel(activeProject, m) ??
       resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
@@ -404,11 +407,14 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Room above the path, and the title's row pulled up under it. */}
+      <ThreadGroupPath thread={thread} className="-mb-1 pt-1.5 text-[13px] leading-4.5" />
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className="w-full overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {activeProject && !isNoProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
               {onNewThreadInProject === undefined ? (
@@ -619,6 +625,7 @@ export const ChatHeader = memo(function ChatHeader({
           <div data-selection-actions-slot className="ml-2 shrink-0 empty:hidden" />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      </div>
       <HeaderThreadNotices className="ml-auto" />
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>

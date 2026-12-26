@@ -312,6 +312,7 @@ import {
   runSubgroupAction,
   subgroupMenuState,
 } from "../lib/threadSubgroupActions";
+import { SidebarThreadPath } from "./sidebar/SidebarThreadPath";
 import { SidebarTabSchema, SidebarThreadTabs, type SidebarTab } from "./sidebar/SidebarThreadTabs";
 import { SidebarArchivedThreads } from "./sidebar/SidebarArchivedThreads";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
@@ -4839,6 +4840,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   setSearchFocused(false);
                   scrollSidebarToTop(sidebarContentRef.current);
                 }}
+              />
+            )}
+            {isSearchingThreads ? null : (
+              <SidebarThreadPath
+                listRef={sidebarContentRef}
+                openThreadKey={routeRowThreadKey}
+                threadOf={(key) =>
+                  allThreads.find((thread) => threadShellKey(thread) === key) ??
+                  archivedThreads.find((thread) => threadShellKey(thread) === key)
+                }
               />
             )}
           </SidebarGroup>
