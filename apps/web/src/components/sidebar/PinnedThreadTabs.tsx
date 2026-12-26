@@ -3,13 +3,34 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useParams, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { PinIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { InboxIcon, PinIcon, TriangleAlertIcon, XIcon, ZapIcon } from "lucide-react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
+import { readLocalApi } from "~/localApi";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import {
+  deskBadge,
+  nowBadge,
+  type NowEntry,
+  type NowLevel,
+  sortNowEntries,
+} from "../../nowThreads.logic";
+import {
+  changeNowThread,
+  type DeskNowItem,
+  useDeskNowItems,
+  useNowThreadsPolling,
+  useNowThreadsStore,
+} from "../../nowThreadsStore";
 import { unpinThreadTab, usePinnedThreadTabsStore } from "../../pinnedThreadTabsStore";
-import { useQuietThreadShell, useThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useThreadRefs, useThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
@@ -99,6 +120,191 @@ function PinnedThreadTabStatus({
         )}
       />
     </span>
+  );
+}
+
+const NOW_TAB_CLASS: Record<Exclude<NowLevel, "later">, string> = {
+  late: "bg-destructive font-semibold text-white hover:bg-destructive/90",
+  now: "bg-destructive/20 font-semibold text-destructive-foreground ring-1 ring-inset ring-destructive inset-shadow-[3px_0_0_var(--destructive)] hover:bg-destructive/30",
+  soon: "bg-destructive/8 font-medium text-destructive-foreground/85 ring-1 ring-inset ring-destructive/40 hover:bg-destructive/15",
+};
+
+/** The dot that marks a window closing right now. */
+function NowDot() {
+  return (
+    <span
+      aria-hidden
+      className="size-1.5 shrink-0 animate-status-pulse rounded-full bg-destructive motion-reduce:animate-none"
+    />
+  );
+}
+
+const CLOCK_STEP_MS = 15_000;
+const readClock = () => Math.floor(Date.now() / CLOCK_STEP_MS) * CLOCK_STEP_MS;
+
+function subscribeClock(onTick: () => void) {
+  const timer = setInterval(onTick, CLOCK_STEP_MS);
+  return () => clearInterval(timer);
+}
+
+/** Right-click on a "Now" tab: take the thread out. */
+async function showNowTabMenu(event: ReactMouseEvent, threadId: string, label: string) {
+  event.preventDefault();
+  event.stopPropagation();
+  const api = readLocalApi();
+  if (!api) return;
+  const clicked = await api.contextMenu.show([{ id: "unmark-now", label }], {
+    x: event.clientX,
+    y: event.clientY,
+  });
+  if (clicked === "unmark-now") changeNowThread("remove", threadId);
+}
+
+/** A settled or deleted thread has nothing left to hurry for. */
+function NowThreadWatcher({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const shell = useQuietThreadShell(threadRef);
+  const settledOrDeleted =
+    shell !== null && (shell.settledOverride === "settled" || shell.deletedAt != null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a thread from Now once it is settled or deleted
+  useEffect(() => {
+    if (settledOrDeleted) changeNowThread("done", threadRef.threadId);
+  }, [settledOrDeleted, threadRef.threadId]);
+  return null;
+}
+
+function NowThreadTabButton({
+  threadRef,
+  entry,
+  time,
+  active,
+  onActivate,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly entry: NowEntry;
+  readonly time: number;
+  readonly active: boolean;
+  readonly onActivate: () => void;
+}) {
+  const title = useThreadTitle(threadRef);
+  const gt = useGT();
+  const { level, label } = nowBadge(entry.until, time);
+  if (level === "later") return null;
+  const removeLabel = gt`Remove from Now`;
+  return (
+    <div
+      className="group/pinned-tab relative flex h-4 min-w-0 items-center [-webkit-app-region:no-drag]"
+      data-active={active ? "true" : undefined}
+      data-now-thread-tab={level}
+    >
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-current={active ? "page" : undefined}
+            aria-label={gt`Open Now thread: ${title}`}
+            className={cn(
+              "flex h-full w-full min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-left text-3xs leading-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+              NOW_TAB_CLASS[level],
+            )}
+            onClick={onActivate}
+            onContextMenu={(event) => void showNowTabMenu(event, entry.threadId, removeLabel)}
+          />
+        }
+        label={entry.reason ? `${title} · ${entry.reason}` : title}
+        side="bottom"
+      >
+        {level === "late" ? (
+          <TriangleAlertIcon aria-hidden className="size-2.5 shrink-0" />
+        ) : level === "now" ? (
+          <NowDot />
+        ) : (
+          <ZapIcon aria-hidden className="size-2.5 shrink-0" />
+        )}
+        <span className="min-w-0 truncate">{title}</span>
+        <PinnedThreadTabStatus threadRef={threadRef} />
+        <span className="ml-auto shrink-0 pl-1 font-semibold tabular-nums">{label}</span>
+      </SharedTooltipTrigger>
+    </div>
+  );
+}
+
+function NowThreadTabMenuItem({
+  threadRef,
+  entry,
+  time,
+  onActivate,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly entry: NowEntry;
+  readonly time: number;
+  readonly onActivate: () => void;
+}) {
+  const title = useThreadTitle(threadRef);
+  const gt = useGT();
+  const removeLabel = gt`Remove from Now`;
+  return (
+    <MenuItem
+      onClick={onActivate}
+      onContextMenu={(event) => void showNowTabMenu(event, entry.threadId, removeLabel)}
+    >
+      <ZapIcon className="size-3.5 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="shrink-0 text-destructive-foreground">
+        {nowBadge(entry.until, time).label}
+      </span>
+    </MenuItem>
+  );
+}
+
+function DeskNowTab({
+  item,
+  time,
+  inMenu = false,
+}: {
+  item: DeskNowItem;
+  time: number;
+  inMenu?: boolean;
+}) {
+  const gt = useGT();
+  const title = item.title;
+  const badge = deskBadge(item.due, time);
+  const level = badge.level === "later" ? "soon" : badge.level;
+  const due = badge.label;
+  const label = gt`Open urgent Desk item: ${{ title }}`;
+  const open = () => {
+    void readLocalApi()?.shell.openExternal(item.url).catch(console.error);
+  };
+  if (inMenu) {
+    return (
+      <MenuItem aria-label={label} onClick={open}>
+        <InboxIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="shrink-0 text-destructive-foreground">{due}</span>
+      </MenuItem>
+    );
+  }
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={label}
+          className={cn(
+            "flex h-4 min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-left text-3xs leading-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+            NOW_TAB_CLASS[level],
+          )}
+          data-desk-tab={level}
+          onClick={open}
+        />
+      }
+      label={label}
+      side="bottom"
+    >
+      {level === "now" ? <NowDot /> : null}
+      <InboxIcon aria-hidden className="size-2.5 shrink-0" />
+      <span className="min-w-0 truncate">{title}</span>
+      <span className="ml-auto shrink-0 pl-1 font-semibold tabular-nums">{due}</span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -233,16 +439,49 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
       ? scopeThreadRef(EnvironmentId.make(params.environmentId), ThreadId.make(params.threadId))
       : null;
   const currentKey = currentThreadRef ? scopedThreadKey(currentThreadRef) : null;
+  useNowThreadsPolling();
+  const nowEntries = useNowThreadsStore((state) => state.entries);
+  const deskItems = useDeskNowItems((state) => state.items);
+  const threadRefs = useThreadRefs(nowEntries.length > 0);
+  // The clock the countdowns follow.
+  const time = useSyncExternalStore(subscribeClock, readClock);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the return target once the user leaves the pinned tab they jumped to
   useEffect(() => {
     if (returnTargetRef.current && currentKey !== returnTargetRef.current.forKey) {
       returnTargetRef.current = null;
     }
   }, [currentKey]);
-  if (tabs.length === 0) return null;
-  const { cols, rows, visible } = layoutTabs(tabs.length, size.width, size.height);
-  const rest = tabs.slice(visible);
-  const menuLabel = visible === 0 ? gt`Pinned tabs` : gt`More pinned tabs`;
+  const nowTabs = sortNowEntries(nowEntries).flatMap((entry) => {
+    const threadRef = threadRefs.find((ref) => ref.threadId === entry.threadId);
+    return threadRef ? [{ key: scopedThreadKey(threadRef), threadRef, entry }] : [];
+  });
+  // A window three days or more away waits out of sight until it gets closer.
+  const shownNowTabs = nowTabs.filter(({ entry }) => nowBadge(entry.until, time).level !== "later");
+  // "Now" comes first, and a pinned thread that is also "Now" shows only there.
+  const threadTabs: ReadonlyArray<{
+    readonly key: string;
+    readonly threadRef: ScopedThreadRef;
+    readonly entry?: NowEntry;
+  }> = [...shownNowTabs, ...tabs.filter((tab) => !shownNowTabs.some((now) => now.key === tab.key))];
+  const allTabs = [
+    ...deskItems.map((item) => ({ key: `desk:${item.id}`, deskItem: item })),
+    ...threadTabs,
+  ];
+  // With nothing to show, the watchers below still run.
+  if (allTabs.length === 0 && nowTabs.length === 0) return null;
+  const { cols, rows, visible } = layoutTabs(allTabs.length, size.width, size.height);
+  const rest = allTabs.slice(visible);
+  const hiddenDeskLevels = rest.flatMap((tab) =>
+    "deskItem" in tab ? [deskBadge(tab.deskItem.due, time).level] : [],
+  );
+  const hasDeskOverflow = hiddenDeskLevels.length > 0;
+  const deskOverflowLevel =
+    (["late", "now"] as const).find((level) => hiddenDeskLevels.includes(level)) ?? "soon";
+  const menuLabel = hasDeskOverflow
+    ? gt`More Now and pinned tabs`
+    : visible === 0
+      ? gt`Pinned tabs`
+      : gt`More pinned tabs`;
   const isActive = (threadRef: ScopedThreadRef) =>
     params.environmentId === threadRef.environmentId && params.threadId === threadRef.threadId;
   const activateTab = (key: string, threadRef: ScopedThreadRef) => {
@@ -278,9 +517,11 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
                   aria-label={menuLabel}
                   className={cn(
                     "flex h-4 min-w-6 cursor-pointer items-center justify-center gap-0.5 rounded-sm text-3xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-                    onBackdropAt(visible)
-                      ? "bg-white/6 text-white/80 hover:bg-white/15 hover:text-white"
-                      : "bg-muted/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                    hasDeskOverflow
+                      ? NOW_TAB_CLASS[deskOverflowLevel]
+                      : onBackdropAt(visible)
+                        ? "bg-white/6 text-white/80 hover:bg-white/15 hover:text-white"
+                        : "bg-muted/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                   )}
                 />
               }
@@ -289,18 +530,34 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
           label={menuLabel}
           side="bottom"
         >
-          {visible === 0 ? <PinIcon className="size-2.5" /> : null}
+          {hasDeskOverflow ? (
+            <InboxIcon aria-hidden className="size-2.5" />
+          ) : visible === 0 ? (
+            <PinIcon className="size-2.5" />
+          ) : null}
           {visible === 0 ? rest.length : `+${rest.length}`}
         </SharedTooltipTrigger>
         <MenuPopup align="start" className="max-w-80">
-          {rest.map(({ key, threadRef }) => (
-            <PinnedThreadTabMenuItem
-              key={key}
-              threadRef={threadRef}
-              active={isActive(threadRef)}
-              onActivate={() => activateTab(key, threadRef)}
-            />
-          ))}
+          {rest.map((tab) =>
+            "deskItem" in tab ? (
+              <DeskNowTab key={tab.key} item={tab.deskItem} time={time} inMenu />
+            ) : tab.entry ? (
+              <NowThreadTabMenuItem
+                key={tab.key}
+                threadRef={tab.threadRef}
+                entry={tab.entry}
+                time={time}
+                onActivate={() => activateTab(tab.key, tab.threadRef)}
+              />
+            ) : (
+              <PinnedThreadTabMenuItem
+                key={tab.key}
+                threadRef={tab.threadRef}
+                active={isActive(tab.threadRef)}
+                onActivate={() => activateTab(tab.key, tab.threadRef)}
+              />
+            ),
+          )}
         </MenuPopup>
       </Menu>
     ) : null;
@@ -318,6 +575,9 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
       {tabs.map(({ key, threadRef }) => (
         <PinnedThreadTabWatcher key={key} threadRef={threadRef} />
       ))}
+      {nowTabs.map(({ key, threadRef }) => (
+        <NowThreadWatcher key={key} threadRef={threadRef} />
+      ))}
       {visible > 0 ? (
         <div
           className="grid min-w-0 flex-1 grid-flow-col gap-0.5"
@@ -326,15 +586,30 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
             gridTemplateRows: `repeat(${rows}, ${TAB_HEIGHT}px)`,
           }}
         >
-          {tabs.slice(0, visible).map(({ key, threadRef }, index) => (
-            <PinnedThreadTabButton
-              key={key}
-              threadRef={threadRef}
-              active={isActive(threadRef)}
-              onBackdrop={onBackdropAt(index)}
-              onActivate={() => activateTab(key, threadRef)}
-            />
-          ))}
+          {allTabs
+            .slice(0, visible)
+            .map((tab, index) =>
+              "deskItem" in tab ? (
+                <DeskNowTab key={tab.key} item={tab.deskItem} time={time} />
+              ) : tab.entry ? (
+                <NowThreadTabButton
+                  key={tab.key}
+                  threadRef={tab.threadRef}
+                  entry={tab.entry}
+                  time={time}
+                  active={isActive(tab.threadRef)}
+                  onActivate={() => activateTab(tab.key, tab.threadRef)}
+                />
+              ) : (
+                <PinnedThreadTabButton
+                  key={tab.key}
+                  threadRef={tab.threadRef}
+                  active={isActive(tab.threadRef)}
+                  onBackdrop={onBackdropAt(index)}
+                  onActivate={() => activateTab(tab.key, tab.threadRef)}
+                />
+              ),
+            )}
           {menu}
         </div>
       ) : (

@@ -38,6 +38,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
+import { changeNowThread, isNowThread } from "../nowThreadsStore";
 import {
   hasManualThreadTitle,
   unlockManualThreadTitle,
@@ -169,10 +170,13 @@ export function useThreadActionMenu(input: {
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isTabPinned: isThreadTabPinned(threadRef),
+        isNow: isNowThread(threadRef.threadId),
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed:
-          supports.snooze && thread.archivedAt == null && effectiveSnoozed(thread, { now: now.toISOString() }),
+          supports.snooze &&
+          thread.archivedAt == null &&
+          effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: thread.archivedAt == null && canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         hasManualTitle: hasManualThreadTitle(threadRef.environmentId, threadRef.threadId),
@@ -318,6 +322,12 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "mark-now":
+          changeNowThread("add", threadRef.threadId);
+          return;
+        case "unmark-now":
+          changeNowThread("remove", threadRef.threadId);
+          return;
         case "pin-tab":
           pinThreadTab(threadRef);
           return;
