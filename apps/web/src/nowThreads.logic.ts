@@ -25,6 +25,18 @@ export function nowBadge(
   return { level, label: span(minutes) };
 }
 
+/** A Desk item's right-hand text: calendar days to its "YYYY-MM-DD" date, or "now" without one. */
+export function dueLabel(due: string | undefined, nowMs: number): string {
+  if (due === undefined) return "now";
+  const today = new Date(nowMs);
+  const days = Math.round(
+    (Date.parse(due) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
+      86_400_000,
+  );
+  if (days === 0) return "today";
+  return days < 0 ? `${-days}d late` : `${days}d`;
+}
+
 export interface NowEntry {
   readonly threadId: string;
   readonly until: string | null;

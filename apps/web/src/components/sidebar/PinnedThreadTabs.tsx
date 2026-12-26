@@ -15,7 +15,13 @@ import {
 import { readLocalApi } from "~/localApi";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
-import { nowBadge, type NowEntry, type NowLevel, sortNowEntries } from "../../nowThreads.logic";
+import {
+  dueLabel,
+  nowBadge,
+  type NowEntry,
+  type NowLevel,
+  sortNowEntries,
+} from "../../nowThreads.logic";
 import {
   changeNowThread,
   type DeskNowItem,
@@ -215,8 +221,8 @@ function NowThreadTabButton({
           <ZapIcon aria-hidden className="size-2.5 shrink-0" />
         )}
         <span className="min-w-0 truncate">{title}</span>
+        <PinnedThreadTabStatus threadRef={threadRef} />
         <span className="ml-auto shrink-0 pl-1 font-semibold tabular-nums">{label}</span>
-        <PinnedThreadTabStatus threadRef={threadRef} className="ml-0" />
       </SharedTooltipTrigger>
     </div>
   );
@@ -250,10 +256,19 @@ function NowThreadTabMenuItem({
   );
 }
 
-function DeskNowTab({ item, inMenu = false }: { item: DeskNowItem; inMenu?: boolean }) {
+function DeskNowTab({
+  item,
+  time,
+  inMenu = false,
+}: {
+  item: DeskNowItem;
+  time: number;
+  inMenu?: boolean;
+}) {
   const gt = useGT();
   const title = item.title;
   const level = item.level ?? "now";
+  const due = dueLabel(item.due, time);
   const label = gt`Open urgent Desk item: ${{ title }}`;
   const open = () => {
     void readLocalApi()?.shell.openExternal(item.url).catch(console.error);
@@ -262,7 +277,8 @@ function DeskNowTab({ item, inMenu = false }: { item: DeskNowItem; inMenu?: bool
     return (
       <MenuItem aria-label={label} onClick={open}>
         <InboxIcon aria-hidden className="size-3.5 shrink-0 text-destructive" />
-        <span className="min-w-0 truncate">{title}</span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="shrink-0 text-destructive-foreground">{due}</span>
       </MenuItem>
     );
   }
@@ -286,6 +302,7 @@ function DeskNowTab({ item, inMenu = false }: { item: DeskNowItem; inMenu?: bool
       {level === "now" ? <NowDot /> : null}
       <InboxIcon aria-hidden className="size-2.5 shrink-0" />
       <span className="min-w-0 truncate">{title}</span>
+      <span className="ml-auto shrink-0 pl-1 font-semibold tabular-nums">{due}</span>
     </SharedTooltipTrigger>
   );
 }
@@ -522,7 +539,7 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
         <MenuPopup align="start" className="max-w-80">
           {rest.map((tab) =>
             "deskItem" in tab ? (
-              <DeskNowTab key={tab.key} item={tab.deskItem} inMenu />
+              <DeskNowTab key={tab.key} item={tab.deskItem} time={time} inMenu />
             ) : tab.entry ? (
               <NowThreadTabMenuItem
                 key={tab.key}
@@ -572,7 +589,7 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
             .slice(0, visible)
             .map((tab, index) =>
               "deskItem" in tab ? (
-                <DeskNowTab key={tab.key} item={tab.deskItem} />
+                <DeskNowTab key={tab.key} item={tab.deskItem} time={time} />
               ) : tab.entry ? (
                 <NowThreadTabButton
                   key={tab.key}

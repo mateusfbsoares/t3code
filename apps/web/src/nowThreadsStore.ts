@@ -12,6 +12,8 @@ export interface DeskNowItem {
   readonly id: string;
   readonly title: string;
   readonly url: string;
+  /** "YYYY-MM-DD". */
+  readonly due?: string;
   /** Missing means "now": urgent with no date. */
   readonly level?: "late" | "now" | "soon";
 }

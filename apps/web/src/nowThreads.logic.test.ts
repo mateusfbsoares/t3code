@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { nowBadge, sortNowEntries } from "./nowThreads.logic";
+import { dueLabel, nowBadge, sortNowEntries } from "./nowThreads.logic";
 
 const now = Date.parse("2026-12-26T20:00:00Z");
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
@@ -16,6 +16,16 @@ describe("nowBadge", () => {
     expect(nowBadge(at(-12), now)).toEqual({ level: "late", label: "12m late" });
     expect(nowBadge(at(-200), now)).toEqual({ level: "late", label: "3h late" });
     expect(nowBadge(null, now)).toEqual({ level: "now", label: "now" });
+  });
+});
+
+describe("dueLabel", () => {
+  it("counts calendar days to the date", () => {
+    const noon = new Date(2026, 11, 26, 12).getTime();
+    expect(dueLabel("2026-12-28", noon)).toBe("2d");
+    expect(dueLabel("2026-12-26", noon)).toBe("today");
+    expect(dueLabel("2026-12-25", noon)).toBe("1d late");
+    expect(dueLabel(undefined, noon)).toBe("now");
   });
 });
 
