@@ -1592,6 +1592,8 @@ function ComposerPromptEditorTiptapInner(
     ),
     "data-testid": "composer-editor",
     "data-composer-rich-text": richText ? "true" : "false",
+    // No spelling underlines while writing prompts.
+    spellcheck: "false",
     role: "textbox",
     "aria-multiline": "true",
     ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
