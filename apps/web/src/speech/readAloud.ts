@@ -11,6 +11,7 @@ import {
 import { readPreparedConnection } from "../state/session";
 import { canCapturePlayback, playbackLevels } from "./playbackLevels";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
+import { withLanguageVoice } from "./readAloudLanguageVoice";
 
 function systemPlayback(
   text: string,
@@ -86,7 +87,7 @@ function primeAudio() {
   void audio.play().catch(() => {});
 }
 
-export const readAloudController = createReadAloudController(
+const languageBlindController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
       return systemPlayback(text, settings.voice, settings.speed, settings.language);
@@ -165,6 +166,20 @@ export const readAloudController = createReadAloudController(
   prepareReadAloudMath,
   { primeAudio },
 );
+
+// Replies read with the voice for their language; the settings preview keeps the chosen voice.
+export const readAloudController: typeof languageBlindController = {
+  ...languageBlindController,
+  start: (id, markdown, settings, ...rest) =>
+    languageBlindController.start(
+      id,
+      markdown,
+      id === "read-aloud-preview" ? settings : withLanguageVoice(markdown, settings),
+      ...rest,
+    ),
+  toggle: (id, markdown, settings, host) =>
+    languageBlindController.toggle(id, markdown, withLanguageVoice(markdown, settings), host),
+};
 
 function seekable(audio: HTMLAudioElement, seconds: number) {
   for (let index = 0; index < audio.seekable.length; index++)
