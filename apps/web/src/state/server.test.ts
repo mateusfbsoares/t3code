@@ -191,7 +191,7 @@ describe("createShortcutKeybindingsAtom", () => {
     ).toBe("chat.askInSideChat");
   });
 
-  it("gives Ctrl+Shift+S to side chats only once Settle uses another key", () => {
+  it("gives Ctrl+Shift+S to global stash", () => {
     const withSettle = (key: string) =>
       resolveShortcutCommand(
         { key: "s", metaKey: false, ctrlKey: true, shiftKey: true, altKey: false },
@@ -205,8 +205,8 @@ describe("createShortcutKeybindingsAtom", () => {
         }).keybindings(),
         { platform: "Linux" },
       );
-    expect(withSettle("mod+shift+s")).toBe("thread.settle");
-    expect(withSettle("mod+shift+backspace")).toBe("chat.askInSideChat");
+    expect(withSettle("mod+shift+s")).toBe("composer.stashGlobal");
+    expect(withSettle("mod+shift+backspace")).toBe("composer.stashGlobal");
   });
 
   it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {

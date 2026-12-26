@@ -784,6 +784,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
   await expect.element(chip).not.toBeInTheDocument();
   await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() => expect(editor.element().textContent).toContain("Check"));
   expect(editor.element().textContent).not.toContain("[package.json](package.json)");
