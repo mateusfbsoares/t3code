@@ -45,6 +45,7 @@ interface SharedTooltipContent {
   readonly side?: "top" | "bottom" | "left" | "right";
   readonly align?: "start" | "center" | "end";
   readonly sideOffset?: number;
+  readonly delay?: number;
   readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly holdPositionOnExit?: boolean;
   readonly variant?: TooltipVariant;
@@ -195,7 +196,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
       const open = current.current?.open === true && !holdsSelection();
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || open || reopen) {
+      if (immediate || content.delay === 0 || open || reopen) {
         commit(next);
         return;
       }
@@ -204,7 +205,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const next = pending.current;
         pending.current = null;
         if (next) commit(next);
-      }, OPEN_DELAY_MS);
+      }, content.delay ?? OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
       hovered.current.set(anchor, { content, onHover });
@@ -573,6 +574,7 @@ export function SharedTooltipTrigger({
   side = "top",
   align,
   sideOffset,
+  delay,
   collisionAvoidance,
   holdPositionOnExit = false,
   variant,
@@ -586,6 +588,7 @@ export function SharedTooltipTrigger({
   side?: SharedTooltipContent["side"];
   align?: SharedTooltipContent["align"];
   sideOffset?: SharedTooltipContent["sideOffset"];
+  delay?: number;
   collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
@@ -603,6 +606,7 @@ export function SharedTooltipTrigger({
       holdPositionOnExit,
       selectable,
       ...(align ? { align } : {}),
+      ...(delay === undefined ? {} : { delay }),
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),
       ...(className ? { className } : {}),
@@ -612,7 +616,9 @@ export function SharedTooltipTrigger({
   if (tooltip) return withSharedTooltip(render, tooltip, children);
   return (
     <Tooltip disabled={inactive}>
-      <TooltipTrigger render={render}>{children}</TooltipTrigger>
+      <TooltipTrigger render={render} {...(delay === undefined ? {} : { delay })}>
+        {children}
+      </TooltipTrigger>
       <TooltipPopup
         side={side}
         collisionAvoidance={collisionAvoidance}
