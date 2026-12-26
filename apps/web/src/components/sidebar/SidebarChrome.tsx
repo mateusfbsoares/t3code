@@ -9,7 +9,6 @@ import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { PinnedThreadTabs } from "./PinnedThreadTabs";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -81,7 +80,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   return (
     <div
       className={cn(
-        // Brand + history on the left, thread actions on the right; pinned tabs fill the space between.
+        // Brand + history on the left, thread actions on the right.
         "relative grid shrink-0 grid-cols-[auto_minmax(0,1fr)] grid-rows-[var(--workspace-topbar-height)_auto] gap-x-2 pr-3 pb-1",
         isElectron && "drag-region",
       )}
@@ -123,12 +122,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           {actions}
         </div>
       ) : null}
-      {/* Absolute so the tabs fill both rows without growing them. */}
-      <div className="relative z-10 col-start-2 row-span-2 row-start-1 min-w-0">
-        <div className="absolute inset-x-0 top-[calc((var(--workspace-topbar-height)-2rem)/2)] bottom-0 flex">
-          <PinnedThreadTabs onBackdrop={onBackdrop} />
-        </div>
-      </div>
     </div>
   );
 });

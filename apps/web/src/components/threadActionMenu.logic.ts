@@ -16,6 +16,8 @@ export type ThreadActionMenuId =
   | "unpin"
   | "pin-tab"
   | "unpin-tab"
+  | "mark-now"
+  | "unmark-now"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -134,6 +136,7 @@ export interface ThreadActionMenuState {
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isTabPinned?: boolean;
+  readonly isNow?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -189,6 +192,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "popout",
     "pin-tab",
     "unpin-tab",
+    "mark-now",
+    "unmark-now",
     "use-generated-title",
     "new-thread-on-branch",
     "project-settings",
@@ -437,6 +442,13 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...(state.isNow !== undefined && (state.isNow || !state.isSettled)
+      ? [
+          state.isNow
+            ? { id: "unmark-now" as const, label: resolve(msg("Remove from Now")) }
+            : { id: "mark-now" as const, label: resolve(msg("Mark as Now")) },
+        ]
+      : []),
     ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
       ? [
           state.isTabPinned
@@ -649,6 +661,13 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.isNow !== undefined && (state.isNow || !state.isSettled)
+      ? [
+          state.isNow
+            ? { id: "unmark-now" as const, label: resolve(msg("Remove from Now")), icon: "zap-off" }
+            : { id: "mark-now" as const, label: resolve(msg("Mark as Now")), icon: "zap" },
         ]
       : []),
     ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)

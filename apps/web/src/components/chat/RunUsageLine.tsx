@@ -423,7 +423,7 @@ function SidebarUsageRows({
       environmentId={environmentId}
       interactive
       compact
-      className="mx-auto mt-1.5 px-0.5"
+      className="mt-1.5"
       ownLabel={gt`Selected provider`}
       rows={rows.map((row) => ({
         driver: row.driver,
