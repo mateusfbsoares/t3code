@@ -117,6 +117,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -219,7 +220,13 @@ import {
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
-import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
+import {
+  effectiveShortcutsForCommand,
+  formatShortcutLabel,
+  matchesAlternateSendModifiers,
+  shortcutLabelForCommand,
+  type ShortcutMatchContext,
+} from "../../keybindings";
 import {
   type TerminalContextDraft,
   type TerminalContextSelection,
@@ -3231,7 +3238,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
-    const alternateModifier = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const alternateShortcut =
+      effectiveShortcutsForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+          composerRequiresModifier: composerRequiresModifier(
+            settings.sendShortcut,
+            promptRef.current,
+          ),
+        },
+      })[0] ?? null;
+    const alternateModifier = matchesAlternateSendModifiers(event, alternateShortcut);
     submitComposer(
       event,
       resolveComposerDispatchMode({
@@ -5043,18 +5062,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
-  const alternateSendShortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    "composer.sendAlternate",
-    {
-      context: {
-        composerFocus: true,
-        draftThreadRoute: routeKind === "draft",
-        turnRunning: true,
-        composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, prompt),
-      },
-    },
+  const alternateSendRequiresModifier = composerRequiresModifier(settings.sendShortcut, prompt);
+  const alternateSendShortcut = useMemo(
+    () =>
+      effectiveShortcutsForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+          composerRequiresModifier: alternateSendRequiresModifier,
+        },
+      })[0] ?? null,
+    [keybindings, routeKind, alternateSendRequiresModifier],
   );
+  const alternateSendShortcutLabel = alternateSendShortcut
+    ? formatShortcutLabel(alternateSendShortcut, navigator.platform)
+    : null;
   const stopShortcutLabel = backgroundThread
     ? null
     : shortcutLabelForCommand(keybindings, "thread.stop", {
@@ -5565,6 +5588,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
+                    alternateShortcut={alternateSendShortcut}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     stopShortcutLabel={stopShortcutLabel}
                     voiceInputActive={voiceInputActive}
