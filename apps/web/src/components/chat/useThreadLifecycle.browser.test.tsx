@@ -39,6 +39,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { registerSettleAndAdvance } from "../../settleAndAdvance";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -106,6 +107,7 @@ function RestoreBranchHarness(props: {
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
+  readonly closeThreadTab?: () => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
 }) {
@@ -143,6 +145,7 @@ function RestoreBranchHarness(props: {
     beginLocalDispatch: () => undefined,
     resetLocalDispatch: props.resetLocalDispatch ?? (() => undefined),
     scrollToEnd: () => undefined,
+    closeThreadTab: props.closeThreadTab,
     persistThreadSettingsForNextTurn: async () => ({ _tag: "Success", value: undefined }) as never,
   });
   props.onShortcuts?.(lifecycle.shortcuts);
@@ -320,5 +323,78 @@ it.each([{ switchThread: false, resets: 1 }])(
       expect(setThreadError).toHaveBeenLastCalledWith(threadA.activeThreadId, "clear failed"),
     );
     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
+  },
+);
+
+it.each([
+  { name: "a used side chat", sideChat: true, used: true, ok: true, settles: 1, closes: 1 },
+  {
+    name: "an already settled side chat",
+    sideChat: true,
+    settled: true,
+    used: true,
+    ok: true,
+    settles: 0,
+    closes: 1,
+  },
+  {
+    name: "a side chat the server refuses",
+    sideChat: true,
+    used: true,
+    ok: false,
+    settles: 1,
+    closes: 0,
+  },
+  { name: "an unused side chat", sideChat: true, used: false, ok: true, settles: 0, closes: 1 },
+  { name: "a subagent", sideChat: false, used: true, ok: true, settles: 0, closes: 0 },
+])(
+  "settles $name from its right panel tab",
+  async ({ sideChat, settled, used, ok, settles, closes }) => {
+    setup();
+    const settleThread = vi.fn(async () =>
+      ok
+        ? { _tag: "Success", value: undefined }
+        : { _tag: "Failure", cause: Cause.fail(new Error("Busy")) },
+    );
+    state.threadActions = { settleThread };
+    const closeThreadTab = vi.fn();
+    const sidebarSettle = vi.fn();
+    const unregister = registerSettleAndAdvance(sidebarSettle);
+    const thread = threadInput("thread:side", "main");
+    let shortcuts: Shortcuts | undefined;
+    await using _screen = await render(
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        closeThreadTab={closeThreadTab}
+        shell={
+          {
+            id: thread.activeThreadId,
+            environmentId,
+            lineage: { sideChat },
+            latestUserMessageAt: used ? "2026-01-01T00:00:00.000Z" : null,
+            settledOverride: settled ? "settled" : null,
+          } as unknown as EnvironmentThreadShell
+        }
+        onShortcuts={(next) => {
+          shortcuts = next;
+        }}
+      />,
+    );
+
+    const handled = shortcuts!["thread.settle"]({
+      event: new KeyboardEvent("keydown"),
+      terminalFocusOwner: null,
+    } as never);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(handled === false).toBe(!sideChat);
+    expect(settleThread).toHaveBeenCalledTimes(settles);
+    expect(closeThreadTab).toHaveBeenCalledTimes(closes);
+    expect(sidebarSettle).not.toHaveBeenCalled();
+    unregister();
   },
 );
