@@ -6,7 +6,8 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { type FileRevealDetail, useRightPanelStore } from "~/rightPanelStore";
+import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { readThreadShell } from "~/state/entities";
 import {
   COMPOSER_CONTEXT_KINDS,
@@ -81,6 +82,27 @@ function preloadUserMessageReviewCommentCard(): void {
   preloadChunk(loadUserMessageReviewCommentCard);
 }
 
+/** Where a quote sits: its source lines, or its text (and PDF page) in the rendered file. */
+export function fileQuoteReveal(
+  record: Pick<
+    Extract<KnownComposerContextRecord, { kind: "review-comment" }>,
+    "rangeLabel" | "diff"
+  >,
+): { line: number | undefined; detail: FileRevealDetail | undefined } {
+  const lines = /^L(\d+)(?: to L(\d+))?/u.exec(record.rangeLabel);
+  if (lines) {
+    return {
+      line: Number(lines[1]),
+      detail: lines[2] ? { endLine: Number(lines[2]) } : undefined,
+    };
+  }
+  const page = /^Pages? (\d+)/u.exec(record.rangeLabel)?.[1];
+  return {
+    line: undefined,
+    detail: { text: record.diff, ...(page ? { page: Number(page) } : {}) },
+  };
+}
+
 function FileQuoteCard(props: {
   record: Extract<KnownComposerContextRecord, { kind: "review-comment" }>;
   label: string;
@@ -93,12 +115,21 @@ function FileQuoteCard(props: {
   const language = getFiletypeFromFileName(props.record.filePath);
   const { lines, code } = fileQuotePreview(props.record);
   const plain = lines.map((line) => <span key={line.number}>{line.text}</span>);
+  const { threadRef } = use(TimelineRowCtx);
+  const openFileLink = use(FileLinkOpenerContext);
 
   return (
     <Popover>
       <PopoverTrigger
-        aria-label={gt`${{ label: props.title }}. Show details`}
+        openOnHover={threadRef !== null}
+        aria-label={gt`Preview ${{ name: props.title }}`}
         data-markdown-copy={props.copyMarkdown}
+        onClick={(event) => {
+          if (!threadRef) return;
+          event.preventBaseUIHandler();
+          const { line, detail } = fileQuoteReveal(props.record);
+          openFileLink(threadRef, props.record.filePath, line, detail);
+        }}
         onPointerEnter={preloadUserMessageReviewCommentCard}
         onFocus={preloadUserMessageReviewCommentCard}
         render={
