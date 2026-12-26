@@ -133,11 +133,15 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "thread.steerQueuedMessage",
     when: "!terminalFocus && (!editableFocus || composerFocus) && (isMac || !composerFocus || composerEmpty)",
   },
+  { key: "mod+shift+r", command: "chat.readFromHere", when: "!terminalFocus" },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
   { key: "mod+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+  // Listed before thread.settle, which keeps mod+shift+s until it is moved to another key.
+  { key: "mod+shift+s", command: "chat.askInSideChat", when: "!terminalFocus" },
+  { key: "mod+alt+c", command: "chat.askInSideChat", when: "!terminalFocus" },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },
@@ -163,12 +167,35 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+]", command: "thread.next" },
   { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
   { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
-  { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
-  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+  {
+    key: "ctrl+tab",
+    command: "thread.next",
+    when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+  },
+  {
+    key: "ctrl+shift+tab",
+    command: "thread.previous",
+    when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+  },
+  { key: "mod+shift+h", command: "chat.focusMain", when: "!modelPickerOpen" },
+  { key: "mod+shift+l", command: "rightPanel.focus", when: "!modelPickerOpen" },
+  { key: "ctrl+tab", command: "rightPanel.nextTab", when: "isDesktop && rightPanelFocus" },
+  {
+    key: "ctrl+shift+tab",
+    command: "rightPanel.previousTab",
+    when: "isDesktop && rightPanelFocus",
+  },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
+  // Listed after thread.settle and chat.askInSideChat, so global stash wins Mod+Shift+S.
+  { key: "mod+shift+s", command: "composer.stashGlobal", when: "!terminalFocus" },
+  // Listed after modelPicker.toggle, so adding a thread note wins Mod+Shift+M.
+  { key: "mod+shift+m", command: "thread.addNote", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
   { key: "mod+z", command: "thread.undo", when: "!terminalFocus && !editableFocus" },
+  // Listed after preview.toggle and pullRequest.copyNumber, so these win Mod+Shift+J/K.
+  { key: "mod+shift+j", command: "thread.scrollDown", when: "!terminalFocus && !modelPickerOpen" },
+  { key: "mod+shift+k", command: "thread.scrollUp", when: "!terminalFocus && !modelPickerOpen" },
   ...THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,
     command,
@@ -432,6 +459,29 @@ export function compileResolvedKeybindingsConfig(
 
 export const DEFAULT_RESOLVED_KEYBINDINGS = compileResolvedKeybindingsConfig(DEFAULT_KEYBINDINGS);
 
+/**
+ * The official Ctrl+Tab thread rules, which the defaults above narrow. The official server sends
+ * them back with the saved keybindings whenever the app's defaults differ from its own, and they
+ * would outrank the right panel's Ctrl+Tab, so each copy is swapped for the narrowed default.
+ */
+const OFFICIAL_CTRL_TAB_THREAD_RULES = compileResolvedKeybindingsConfig([
+  { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
+  { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+]);
+
+function narrowOfficialCtrlTabRule(binding: ResolvedKeybindingRule): ResolvedKeybindingRule {
+  if (!OFFICIAL_CTRL_TAB_THREAD_RULES.some((rule) => sameResolvedKeybindingRule(rule, binding)))
+    return binding;
+  return (
+    DEFAULT_RESOLVED_KEYBINDINGS.find(
+      (rule) =>
+        rule.command === binding.command &&
+        rule.shortcut.key === binding.shortcut.key &&
+        rule.shortcut.shiftKey === binding.shortcut.shiftKey,
+    ) ?? binding
+  );
+}
+
 /** Compiled defaults digest gating overrides-only wire keybindings; mismatches fall back to full rules. */
 export const KEYBINDINGS_DEFAULTS_DIGEST = canonicalJsonDigest({
   maxCount: MAX_KEYBINDINGS_COUNT,
@@ -587,7 +637,7 @@ export function mergeWithDefaultKeybindings(
   const retainedDefaults = DEFAULT_RESOLVED_KEYBINDINGS.filter(
     (binding) => !overriddenCommands.has(binding.command),
   );
-  const merged = [...retainedDefaults, ...custom];
+  const merged = [...retainedDefaults, ...custom.map(narrowOfficialCtrlTabRule)];
 
   if (merged.length <= MAX_KEYBINDINGS_COUNT) {
     return merged;
