@@ -13,6 +13,7 @@ import type {
   WorkflowRunReference,
 } from "@t3tools/contracts/workflow";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { getModelEffortLabel, withEffort } from "../chat/modelEffortLabel";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   getMessages,
@@ -1333,7 +1334,13 @@ function WorkflowBeatRow({
   // A question waits on a person until its step ends, answered or not; the list of open
   // questions drops it a moment before the step reports done.
   const needsYou = (under && (asks || beat.kind === "ask")) || agentAsks !== null;
-  const model = modelSlug === null ? null : formatModelSlugName(modelSlug);
+  const model =
+    modelSlug === null
+      ? null
+      : withEffort(
+          formatModelSlugName(modelSlug),
+          getModelEffortLabel(modelSelection, provider?.models, provider?.driver),
+        );
   const verb = (() => {
     if (!under) return null;
     if (agentAsks !== null) return agentAsks;
@@ -1817,7 +1824,12 @@ function WorkflowAgentCard({
           ? gt`starting`
           : gt`working`;
   const sub = [
-    modelSlug === null ? null : formatModelSlugName(modelSlug),
+    modelSlug === null
+      ? null
+      : withEffort(
+          formatModelSlugName(modelSlug),
+          getModelEffortLabel(modelSelection, provider?.models, provider?.driver),
+        ),
     liveWord,
     length,
     beat.attempts > 1 ? nthTry(beat.attempts, m) : null,

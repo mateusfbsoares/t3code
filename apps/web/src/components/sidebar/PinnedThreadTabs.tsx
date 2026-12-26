@@ -1,0 +1,345 @@
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { useParams, useRouter } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { PinIcon, XIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { observeResize } from "~/lib/observeResize";
+import { cn } from "~/lib/utils";
+import { unpinThreadTab, usePinnedThreadTabsStore } from "../../pinnedThreadTabsStore";
+import { useQuietThreadShell, useThreadShell } from "../../state/entities";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { useUiStateStore } from "../../uiStateStore";
+import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { resolveSidebarThreadStatus, TopStatusIcon } from "./SidebarThreadRow";
+
+/** Minimum width per tab when there are several columns. */
+const MIN_TAB_WIDTH = 96;
+/** A single column may be narrower; below this the whole list becomes one button. */
+const MIN_SINGLE_TAB_WIDTH = 48;
+const GAP = 2;
+const TAB_HEIGHT = 16;
+/** The header backdrop fades out below these rows, where white text would be unreadable. */
+const BACKDROP_ROWS = 2;
+
+/** Stacks tabs top to bottom first, so each keeps as much width (and title) as possible. */
+export function layoutTabs(
+  count: number,
+  width: number,
+  height: number,
+): { readonly cols: number; readonly rows: number; readonly visible: number } {
+  const rows = Math.max(1, Math.floor((height + GAP) / (TAB_HEIGHT + GAP)));
+  const maxCols =
+    width < MIN_SINGLE_TAB_WIDTH
+      ? 0
+      : Math.max(1, Math.floor((width + GAP) / (MIN_TAB_WIDTH + GAP)));
+  const capacity = maxCols * rows;
+  if (count <= capacity) {
+    return { cols: Math.ceil(count / rows), rows: Math.min(rows, count), visible: count };
+  }
+  // The overflow menu takes the last cell.
+  return { cols: maxCols, rows, visible: Math.max(0, capacity - 1) };
+}
+
+function useThreadTitle(threadRef: ScopedThreadRef): string {
+  return useQuietThreadShell(threadRef)?.title ?? "";
+}
+
+/** Colors that differ from the sidebar rows: anything waiting on you is indigo, a wait is faint blue. */
+const NEEDS_YOU_CLASS = "text-indigo-600 dark:text-indigo-300";
+const TAB_STATUS_CLASS: Partial<Record<string, string>> = {
+  approval: NEEDS_YOU_CLASS,
+  input: NEEDS_YOU_CLASS,
+  action: NEEDS_YOU_CLASS,
+  waiting: "text-info-foreground/55",
+};
+
+/** The thread's status at the right edge of its tab. Nothing for a read, idle thread. */
+function PinnedThreadTabStatus({
+  threadRef,
+  className,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly className?: string;
+}) {
+  // The live shell: the quiet one holds recorded opens, so "Done" would outlive reading it.
+  const shell = useThreadShell(threadRef);
+  const gt = useGT();
+  const localLastVisitedAt = useUiStateStore(
+    (state) => state.threadLastVisitedAtById[scopedThreadKey(threadRef)],
+  );
+  if (shell === null) return null;
+  const { topStatus } = resolveSidebarThreadStatus(
+    shell,
+    resolveThreadLastVisitedAt(shell.lastVisitedAt, localLastVisitedAt),
+    null,
+    gt,
+  );
+  if (topStatus === null) return null;
+  return (
+    <span
+      role="img"
+      aria-label={topStatus.label}
+      className={cn(
+        "ml-auto flex shrink-0 pl-1",
+        TAB_STATUS_CLASS[topStatus.icon] ?? topStatus.className,
+        className,
+      )}
+      data-pinned-tab-status={topStatus.icon}
+    >
+      <TopStatusIcon
+        icon={topStatus.icon}
+        className={cn(
+          "size-2.5 translate-y-0",
+          topStatus.icon === "working" && "animate-spin motion-reduce:animate-none",
+        )}
+      />
+    </span>
+  );
+}
+
+/** Automatically unpins a tab when its thread is settled or deleted. */
+function PinnedThreadTabWatcher({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+  const shell = useQuietThreadShell(threadRef);
+  const settledOrDeleted =
+    shell !== null && (shell.settledOverride === "settled" || shell.deletedAt != null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unpins a tab automatically once its thread is settled or deleted
+  useEffect(() => {
+    if (settledOrDeleted) unpinThreadTab(threadRef);
+  }, [settledOrDeleted, threadRef]);
+  return null;
+}
+
+function PinnedThreadTabButton({
+  threadRef,
+  active,
+  onBackdrop,
+  onActivate,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly active: boolean;
+  readonly onBackdrop: boolean;
+  readonly onActivate: () => void;
+}) {
+  const title = useThreadTitle(threadRef);
+  const gt = useGT();
+  return (
+    <div
+      className={cn(
+        "group/pinned-tab relative flex min-w-0 items-center [-webkit-app-region:no-drag]",
+        "h-4",
+      )}
+      data-active={active ? "true" : undefined}
+      data-pinned-thread-tab
+    >
+      <SharedTooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-current={active ? "page" : undefined}
+            aria-label={gt`Open pinned tab: ${title}`}
+            className={cn(
+              "flex h-full w-full min-w-0 cursor-pointer items-center rounded-sm px-1.5 text-left text-3xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring group-hover/pinned-tab:pr-4",
+              onBackdrop
+                ? active
+                  ? "bg-white/22 font-medium text-white hover:bg-white/28"
+                  : "bg-white/6 text-white/80 hover:bg-white/15 hover:text-white"
+                : active
+                  ? "bg-accent font-medium text-accent-foreground"
+                  : "bg-muted/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+            )}
+            onAuxClick={(event) => {
+              if (event.button !== 1) return;
+              event.preventDefault();
+              unpinThreadTab(threadRef);
+            }}
+            onClick={onActivate}
+            onMouseDown={(event) => {
+              if (event.button === 1) event.preventDefault();
+            }}
+          />
+        }
+        label={title}
+        side="bottom"
+      >
+        <span className="min-w-0 truncate">{title}</span>
+        {/* The close button takes this place on hover. */}
+        <PinnedThreadTabStatus threadRef={threadRef} className="group-hover/pinned-tab:hidden" />
+      </SharedTooltipTrigger>
+      <button
+        type="button"
+        aria-label={gt`Unpin tab: ${title}`}
+        className={cn(
+          "absolute right-0.5 flex size-3 cursor-pointer items-center justify-center rounded-xs opacity-0 transition-opacity focus-visible:opacity-100 group-hover/pinned-tab:opacity-100",
+          onBackdrop
+            ? "text-white/75 hover:bg-white/25 hover:text-white"
+            : "text-muted-foreground hover:bg-accent hover:text-foreground",
+        )}
+        onClick={(event) => {
+          event.stopPropagation();
+          unpinThreadTab(threadRef);
+        }}
+      >
+        <XIcon className="size-2" />
+      </button>
+    </div>
+  );
+}
+
+function PinnedThreadTabMenuItem({
+  threadRef,
+  active,
+  onActivate,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly active: boolean;
+  readonly onActivate: () => void;
+}) {
+  const title = useThreadTitle(threadRef);
+  return (
+    <MenuItem
+      aria-current={active ? "page" : undefined}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        unpinThreadTab(threadRef);
+      }}
+      onClick={onActivate}
+    >
+      <PinIcon className="size-3.5 shrink-0 opacity-70" />
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <PinnedThreadTabStatus threadRef={threadRef} />
+    </MenuItem>
+  );
+}
+
+/** Pinned thread tabs shown next to Back/Forward in the main window header. */
+export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean }) {
+  const tabs = usePinnedThreadTabsStore((state) => state.tabs);
+  const params = useParams({ strict: false });
+  const router = useRouter();
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const gt = useGT();
+  const returnTargetRef = useRef<{
+    readonly forKey: string;
+    readonly threadRef: ScopedThreadRef;
+  } | null>(null);
+  const currentThreadRef =
+    params.environmentId && params.threadId
+      ? scopeThreadRef(EnvironmentId.make(params.environmentId), ThreadId.make(params.threadId))
+      : null;
+  const currentKey = currentThreadRef ? scopedThreadKey(currentThreadRef) : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the return target once the user leaves the pinned tab they jumped to
+  useEffect(() => {
+    if (returnTargetRef.current && currentKey !== returnTargetRef.current.forKey) {
+      returnTargetRef.current = null;
+    }
+  }, [currentKey]);
+  if (tabs.length === 0) return null;
+  const { cols, rows, visible } = layoutTabs(tabs.length, size.width, size.height);
+  const rest = tabs.slice(visible);
+  const menuLabel = visible === 0 ? gt`Pinned tabs` : gt`More pinned tabs`;
+  const isActive = (threadRef: ScopedThreadRef) =>
+    params.environmentId === threadRef.environmentId && params.threadId === threadRef.threadId;
+  const activateTab = (key: string, threadRef: ScopedThreadRef) => {
+    if (isActive(threadRef)) {
+      const returnTarget = returnTargetRef.current;
+      if (returnTarget?.forKey === key) {
+        returnTargetRef.current = null;
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(returnTarget.threadRef),
+        });
+      }
+      return;
+    }
+    returnTargetRef.current = currentThreadRef
+      ? { forKey: key, threadRef: currentThreadRef }
+      : null;
+    void router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
+    });
+  };
+  const onBackdropAt = (index: number) => onBackdrop && index % rows < BACKDROP_ROWS;
+  const menu =
+    rest.length > 0 ? (
+      <Menu>
+        <SharedTooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={menuLabel}
+                  className={cn(
+                    "flex h-4 min-w-6 cursor-pointer items-center justify-center gap-0.5 rounded-sm text-3xs leading-none transition-colors outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                    onBackdropAt(visible)
+                      ? "bg-white/6 text-white/80 hover:bg-white/15 hover:text-white"
+                      : "bg-muted/50 text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+                  )}
+                />
+              }
+            />
+          }
+          label={menuLabel}
+          side="bottom"
+        >
+          {visible === 0 ? <PinIcon className="size-2.5" /> : null}
+          {visible === 0 ? rest.length : `+${rest.length}`}
+        </SharedTooltipTrigger>
+        <MenuPopup align="start" className="max-w-80">
+          {rest.map(({ key, threadRef }) => (
+            <PinnedThreadTabMenuItem
+              key={key}
+              threadRef={threadRef}
+              active={isActive(threadRef)}
+              onActivate={() => activateTab(key, threadRef)}
+            />
+          ))}
+        </MenuPopup>
+      </Menu>
+    ) : null;
+  return (
+    <div
+      className="flex min-h-0 min-w-6 flex-1 basis-0 items-start gap-0.5 overflow-hidden"
+      data-pinned-thread-tabs
+      ref={(element) => {
+        if (!element) return;
+        return observeResize(element, ([entry]) => {
+          if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+        });
+      }}
+    >
+      {tabs.map(({ key, threadRef }) => (
+        <PinnedThreadTabWatcher key={key} threadRef={threadRef} />
+      ))}
+      {visible > 0 ? (
+        <div
+          className="grid min-w-0 flex-1 grid-flow-col gap-0.5"
+          style={{
+            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${rows}, ${TAB_HEIGHT}px)`,
+          }}
+        >
+          {tabs.slice(0, visible).map(({ key, threadRef }, index) => (
+            <PinnedThreadTabButton
+              key={key}
+              threadRef={threadRef}
+              active={isActive(threadRef)}
+              onBackdrop={onBackdropAt(index)}
+              onActivate={() => activateTab(key, threadRef)}
+            />
+          ))}
+          {menu}
+        </div>
+      ) : (
+        menu
+      )}
+    </div>
+  );
+}
