@@ -53,6 +53,7 @@ export function TimelineMinimap({
   items,
   stripMap,
   onSelect,
+  onStepBack,
 }: {
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
@@ -65,6 +66,8 @@ export function TimelineMinimap({
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
   onSelect: (item: TimelineMinimapItem) => void;
+  /** Pins the latest prompt to the top, or the one before a prompt already pinned there. */
+  onStepBack: () => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -120,10 +123,7 @@ export function TimelineMinimap({
   const nextItem =
     resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
   // A focused button that becomes disabled loses focus without a blur event.
-  if (
-    (focus?.control === "previous" && previousItem === null) ||
-    (focus?.control === "next" && nextItem === null)
-  ) {
+  if (focus?.control === "next" && nextItem === null) {
     setFocus(null);
   }
   useImperativeHandle(ref, () => ({
@@ -213,12 +213,10 @@ export function TimelineMinimap({
         >
           <TimelineMinimapNavigationButton
             direction="previous"
-            disabled={previousItem === null}
+            disabled={false}
             controlProps={trackControl("previous")}
             interactive={navigationInteractive}
-            onClick={() => {
-              if (previousItem) onSelect(previousItem);
-            }}
+            onClick={onStepBack}
           />
           <button
             aria-label={gt`Jump to message: ${{ text: activeItem?.userText ?? gt`User message` }}`}
@@ -327,7 +325,7 @@ export function TimelineMinimap({
             <TimelineMinimapNavigationIcon
               key={direction}
               direction={direction}
-              disabled={(direction === "previous" ? previousItem : nextItem) === null}
+              disabled={direction === "next" && nextItem === null}
               hovered={hoveredControl === direction}
               focused={focus?.control === direction}
               focusVisible={focus?.control === direction && focus.visible}
@@ -422,7 +420,8 @@ function TimelineMinimapNavigationButton({
 }) {
   const gt = useGT();
   const previous = direction === "previous";
-  const label = previous ? gt`Previous turn` : gt`Next turn`;
+  // The up arrow pins the latest prompt; see `onStepBack`.
+  const label = previous ? gt`Last turn` : gt`Next turn`;
 
   return (
     <Tooltip>
