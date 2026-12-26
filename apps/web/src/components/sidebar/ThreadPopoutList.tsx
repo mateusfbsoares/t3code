@@ -10,6 +10,7 @@ import { revealThreadPopout, useThreadPopoutStore } from "../../threadPopoutStor
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useThreadSummaryTitle } from "./threadSummaryStore";
 
 /** The narrowest a title may get before its window moves to the menu. */
 const MIN_TITLE_WIDTH = 88;
@@ -22,7 +23,8 @@ function visibleCount(count: number, width: number): number {
 }
 
 function useThreadTitle(threadRef: ScopedThreadRef): string {
-  return useQuietThreadShell(threadRef)?.title ?? "";
+  const title = useQuietThreadShell(threadRef)?.title ?? "";
+  return useThreadSummaryTitle(threadRef.environmentId, threadRef.threadId) ?? title;
 }
 
 function ThreadPopoutButton({

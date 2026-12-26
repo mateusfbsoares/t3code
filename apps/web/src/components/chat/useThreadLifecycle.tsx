@@ -56,6 +56,7 @@ import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
+import { unlockManualThreadTitle } from "../sidebar/threadSummaryStore";
 import { newMessageId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { getClientSettings } from "../../hooks/useSettings";
@@ -860,6 +861,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      unlockManualThreadTitle(activeThreadRef.environmentId, activeThreadRef.threadId);
       if (activeThreadShell.titleRegeneration != null) return;
       void regenerateThreadTitle({
         environmentId: activeThreadRef.environmentId,
