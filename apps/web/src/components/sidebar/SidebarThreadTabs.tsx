@@ -433,7 +433,11 @@ export function PreviewThread({
             timestampFormat={timestampFormat}
             onSnooze={onSnooze}
             onUnsnooze={onUnsnooze}
-            onOpenChange={onSnoozePickerOpenChange}
+            onOpenChange={(open) => {
+              // The picker opens where the thread preview would sit.
+              if (open) closeSidebarThreadHoverPreview();
+              onSnoozePickerOpenChange?.(open);
+            }}
             side="right"
             align="start"
             sideOffset={10}
@@ -462,7 +466,10 @@ export function PreviewThread({
             providerEntryByInstanceId={providerEntryByInstanceId}
             testId="sidebar-tab-preview-model"
             className="ml-auto text-2xs text-muted-foreground/80"
-            onOpenChange={onModelPickerOpenChange}
+            onOpenChange={(open) => {
+              if (open) closeSidebarThreadHoverPreview();
+              onModelPickerOpenChange?.(open);
+            }}
           >
             <SidebarProviderStack
               thread={thread}

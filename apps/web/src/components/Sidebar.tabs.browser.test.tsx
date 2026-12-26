@@ -646,10 +646,11 @@ it("shows the group of the hovered thread below the tabs and in its card, else o
     await userEvent.hover(row("Open member"));
     await expect.element(line).toHaveTextContent("Path group \u203a Path subgroup");
     await expect
-      .poll(() =>
-        [...document.querySelectorAll("[data-thread-group-path]")].filter(
-          (path) => !line.element().contains(path),
-        ).length,
+      .poll(
+        () =>
+          [...document.querySelectorAll("[data-thread-group-path]")].filter(
+            (path) => !line.element().contains(path),
+          ).length,
       )
       .toBe(1);
 
@@ -660,4 +661,16 @@ it("shows the group of the hovered thread below the tabs and in its card, else o
   } finally {
     assignSubgroupIn([open], group.id, null);
   }
+});
+
+it("closes the thread preview while a preview row's snooze picker is open", async () => {
+  setup();
+  await page.viewport(1753, 957);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  await using screen = await render(ui(304));
+  await screen.getByRole("tab", { name: "Snoozed 1" }).hover();
+  const preview = page.getByTestId("sidebar-tab-preview");
+  await preview.getByRole("button", { name: "Change snooze duration" }).hover();
+  await expect.element(page.getByTestId("snooze-hover-picker")).toBeVisible();
+  await expect.element(page.getByTestId("sidebar-thread-hover-preview")).not.toBeInTheDocument();
 });
