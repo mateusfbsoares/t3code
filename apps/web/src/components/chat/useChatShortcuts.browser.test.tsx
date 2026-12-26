@@ -1,10 +1,5 @@
-import {
-  EnvironmentId,
-  MessageId,
-  ThreadId,
-  type KeybindingCommand,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { EditorView } from "@tiptap/pm/view";
@@ -26,6 +21,7 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { KeyboardChatLine } from "./KeyboardChatLine";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -444,6 +440,51 @@ it("runs right panel commands from inside a side chat pane, but not thread comma
   expect(ran).toEqual(["toggle", "close", "toggle"]);
 });
 
+it("marks the chat that a key press goes to", async () => {
+  const copied: string[] = [];
+  const marked = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-keyboard-chat][data-active="true"]')].map(
+      (line) => line.dataset.keyboardChat,
+    );
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} copied={copied} />
+      <KeyboardChatLine />
+      <KeyboardChatLine sideThreadId="true" />
+      <SideChat toggles={[]} stops={[]} copied={copied} />
+      <button data-sidebar-row="thread:other">Other thread</button>
+    </>,
+    options,
+  );
+  expect(marked()).toEqual(["main"]);
+
+  for (const target of ["Side chat composer", "Main composer", "Side chat timeline"]) {
+    await userEvent.click(screen.getByLabelText(target));
+    await userEvent.keyboard("{Control>}{Shift>}C{/Shift}{/Control}");
+    await expect.poll(marked).toEqual(copied.slice(-1));
+  }
+  expect(copied).toEqual(["side", "main", "side"]);
+
+  // Pressing a thread row focuses it before the click opens the thread, so the line waits.
+  const row = screen.getByRole("button", { name: "Other thread" });
+  const pressed: ReturnType<typeof marked>[] = [];
+  row.element().addEventListener("pointerup", () => void pressed.push(marked()));
+  await userEvent.click(row, { delay: 50 });
+  await expect.element(row).toHaveFocus();
+  expect(pressed).toEqual([["side"]]);
+  // A key pressed on the row goes to the main chat.
+  await userEvent.keyboard("{Shift}");
+  await expect.poll(marked).toEqual(["main"]);
+  // So does everything else when the click opened nothing.
+  await userEvent.click(screen.getByLabelText("Side chat composer"));
+  await userEvent.click(row);
+  await expect.poll(marked).toEqual(["main"]);
+
+  await userEvent.click(screen.getByLabelText("Side chat composer"));
+  (document.activeElement as HTMLElement).blur();
+  await expect.poll(marked).toEqual(["main"]);
+});
+
 it("runs thread.copyReference for the side chat when focus is inside the side chat pane", async () => {
   const copied: string[] = [];
   await using screen = await render(
@@ -657,7 +698,32 @@ it("runs a custom Cmd+E binding in the composer when Find is closed", async () =
   expect(finds).toEqual(["main"]);
 });
 
+it("runs a custom Cmd+E binding while conversation text is selected", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const scriptsRan: string[] = [];
+  const scriptKeybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+e", command: "script.dev.run" },
+  ]);
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} scriptKeybindings={scriptKeybindings} scriptsRan={scriptsRan} />
+      <div data-thread-find-key="env-1:thread-1">
+        <p>clamp</p>
+      </div>
+    </>,
+    options,
+  );
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run"]);
+
+  await userEvent.dblClick(screen.getByText("clamp"));
+  expect(document.getSelection()?.toString()).toBe("clamp");
+  await userEvent.keyboard("{Meta>}e{/Meta}");
+  expect(scriptsRan).toEqual(["script.dev.run", "script.dev.run"]);
+});
+
 it("steps an open find before the branch picker even after focus leaves the input", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using screen = await render(

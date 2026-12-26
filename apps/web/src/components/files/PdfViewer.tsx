@@ -33,6 +33,7 @@ import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
+  foldPdfPageText,
   pdfFindIncludes,
   pdfFindMatchRuns,
   pdfPageOffsets,
@@ -69,6 +70,13 @@ async function pdfLinkPage(pdf: PDFDocumentProxy, dest: unknown): Promise<number
   if (Number.isInteger(ref)) return ref as number;
   if (typeof ref !== "object" || ref === null) return null;
   return pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+}
+
+/** A page a file reference points at, shown once per request. */
+export interface PdfPageReveal {
+  readonly page: number;
+  readonly requestId: number;
+  readonly onShown: () => void;
 }
 
 export type PdfViewState = {
@@ -216,7 +224,7 @@ function PdfPage(props: {
         aria-label={gt`Page ${{ number: String(index + 1) }}`}
         className="block h-full w-full"
       />
-      <div ref={text} data-pdf-text-layer />
+      <div ref={text} data-pdf-text-layer data-pdf-page={index + 1} />
       {links.length ? (
         <div className="pointer-events-none absolute inset-0">
           {links.map((link) => {
@@ -271,11 +279,14 @@ export default function PdfViewer(props: {
   src: string;
   title: string;
   isLocalFile?: boolean | undefined;
+  /** Raised when the connection came back: a document that had not loaded by then loads again. */
+  reconnects?: number;
   positionKey?: string;
   initialView?: PdfViewState;
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
@@ -304,6 +315,15 @@ export default function PdfViewer(props: {
     setDownloadTooLarge(null);
     setPdf(null);
   }
+  const [reconnects, setReconnects] = useState(props.reconnects);
+  if (reconnects !== props.reconnects) {
+    setReconnects(props.reconnects);
+    if (pdf === null && downloadTooLarge === null && incorrectPassword === null) {
+      setSrc(props.src);
+      setError(null);
+      setRevision(revision + 1);
+    }
+  }
   const [ratios, setRatios] = useState<readonly number[]>([]);
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
@@ -317,7 +337,10 @@ export default function PdfViewer(props: {
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLInputElement>(null);
-  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
+  const findText = useRef<{
+    pdf: PDFDocumentProxy;
+    pages: { extractedLength: number; folded: string }[];
+  } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -491,6 +514,16 @@ export default function PdfViewer(props: {
   useLayoutEffect(() => {
     if (pdf) restoreView();
   }, [pdf]);
+  const showRevealedPage = useEffectEvent(() => {
+    if (!pdf || !props.reveal) return;
+    jumpToPage(Math.min(pdf.numPages, Math.max(1, props.reveal.page)) - 1);
+    props.reveal.onShown();
+  });
+  const revealRequestId = props.reveal?.requestId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll to a linked page after the loaded document's layout and saved position have committed.
+  useLayoutEffect(() => {
+    if (pdf && revealRequestId !== undefined) showRevealedPage();
+  }, [pdf, revealRequestId]);
   const showPage = (index: number) => {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   };
@@ -648,9 +681,13 @@ export default function PdfViewer(props: {
           const pageSize = page.getViewport({ scale: 1 });
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
-          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
-          if (cancelled) return;
-          size += text.length;
+          let text = pages[index];
+          if (!text) {
+            const extracted = pdfPageText((await page.getTextContent()).items);
+            if (cancelled) return;
+            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
+          }
+          size += text.extractedLength;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
@@ -658,7 +695,7 @@ export default function PdfViewer(props: {
               ),
             );
           pages[index] = text;
-          if (!pdfFindIncludes(text, query)) continue;
+          if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.

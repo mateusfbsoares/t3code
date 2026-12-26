@@ -1,8 +1,6 @@
-import type {
-  OrchestrationThreadSearchMatch,
-  OrchestrationV2SearchThreadResult,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationThreadSearchMatch } from "@t3tools/contracts/threadSearch";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   findMessagePhrase,
@@ -71,7 +69,7 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
 /** The find of the window that shows the thread. */
 function findStoreFor(threadKey: string): typeof useThreadFindStore {
   const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  const view = threadRef ? threadPopoutWindow(rightPanelHostRef(threadRef)) : undefined;
   return view ? threadFindStoreOf(view) : useThreadFindStore;
 }
 

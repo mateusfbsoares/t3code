@@ -1,3 +1,5 @@
+import { SHIFT_SELECTION_EVENT, type ShiftSelectionPhase } from "./shiftSelection";
+
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
@@ -62,7 +64,33 @@ export function resolveSelectionToolbarPosition(
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
+/** The boxes that clip `element`'s content, from itself up to but excluding `until`. */
+export function selectionClipRects(element: Element | null, until: Element | null = null) {
+  const clips: SelectionRect[] = [];
+  for (let current = element; current && current !== until; current = current.parentElement) {
+    const style = getComputedStyle(current);
+    const clipX = style.overflowX !== "visible";
+    const clipY = style.overflowY !== "visible";
+    if (!clipX && !clipY) continue;
+    const bounds = current.getBoundingClientRect();
+    const left = bounds.left + current.clientLeft;
+    const top = bounds.top + current.clientTop;
+    clips.push({
+      left: clipX ? left : -Infinity,
+      right: clipX ? left + current.clientWidth : Infinity,
+      top: clipY ? top : -Infinity,
+      bottom: clipY ? top + current.clientHeight : Infinity,
+    });
+  }
+  return clips;
+}
+
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
+  const { left, top, right, bottom } = intersectSelectionRects(rect, clips);
+  return right > left && bottom > top;
+}
+
+export function intersectSelectionRects(rect: SelectionRect, clips: readonly SelectionRect[]) {
   let { left, top, right, bottom } = rect;
   for (const clip of clips) {
     left = Math.max(left, clip.left);
@@ -70,7 +98,7 @@ export function isSelectionRectVisible(rect: SelectionRect, clips: readonly Sele
     right = Math.min(right, clip.right);
     bottom = Math.min(bottom, clip.bottom);
   }
-  return right > left && bottom > top;
+  return { left, top, right, bottom };
 }
 
 /**
@@ -103,6 +131,8 @@ export function observeSelectionActions({
   let gestureActive = false;
   let dismissed = false;
   let restorable = false;
+  let restoreOnFocus = false;
+  let release: SelectionPoint | null = null;
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
@@ -119,7 +149,7 @@ export function observeSelectionActions({
     cancelPending();
     pointerDown = gestureActive = false;
     dismissed = true;
-    restorable = false;
+    restorable = restoreOnFocus = false;
   };
   const dismiss = () => {
     cancel();
@@ -131,6 +161,7 @@ export function observeSelectionActions({
   };
   const schedule = (delay: number, point: SelectionPoint | null = null) => {
     restorable = true;
+    release = point;
     cancelPending();
     timer = view.setTimeout(() => {
       timer = null;
@@ -151,7 +182,7 @@ export function observeSelectionActions({
     const inside = element.contains(event.target as Node);
     gestureActive = false;
     dismissed = true;
-    restorable = false;
+    restorable = restoreOnFocus = false;
     if (inside) onDismiss("interaction");
     else if (getActionElement?.()) onDismiss("cancel");
   };
@@ -199,8 +230,20 @@ export function observeSelectionActions({
     if (isActionTarget(event.target)) cancel();
     else if (!pointerDown && getActionElement?.()) dismiss();
   };
+  const onBlur = () => {
+    // Focus inside the action element cancels the observer while its actions stay shown.
+    const restore = (!dismissed && restorable) || Boolean(getActionElement?.());
+    dismiss();
+    restoreOnFocus = restore;
+  };
+  const onFocus = () => {
+    if (!restoreOnFocus) return;
+    restoreOnFocus = dismissed = false;
+    schedule(0, release);
+  };
   const onScroll = () => {
     cancelPending();
+    release = null;
     // Autoscroll during a drag must not cancel that gesture's eventual release.
     if (!pointerDown) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
@@ -209,7 +252,21 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
 
+  // Holding Shift stands in for the held mouse button, and its release for the button's.
+  const onShiftSelection = (event: Event) => {
+    const { detail } = event as CustomEvent<ShiftSelectionPhase>;
+    cancel();
+    if (detail.phase === "start") {
+      pointerDown = true;
+      onDismiss("interaction");
+    } else if (detail.release) {
+      dismissed = false;
+      schedule(0, detail.release);
+    }
+  };
+
   document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener(SHIFT_SELECTION_EVENT, onShiftSelection);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
@@ -219,7 +276,8 @@ export function observeSelectionActions({
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
-  view.addEventListener("blur", dismiss);
+  view.addEventListener("blur", onBlur);
+  view.addEventListener("focus", onFocus);
   view.addEventListener("resize", dismiss);
 
   return {
@@ -238,6 +296,7 @@ export function observeSelectionActions({
     dispose() {
       cancel();
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener(SHIFT_SELECTION_EVENT, onShiftSelection);
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
@@ -247,7 +306,8 @@ export function observeSelectionActions({
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
-      view.removeEventListener("blur", dismiss);
+      view.removeEventListener("blur", onBlur);
+      view.removeEventListener("focus", onFocus);
       view.removeEventListener("resize", dismiss);
     },
   };
