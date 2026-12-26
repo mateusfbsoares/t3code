@@ -2599,6 +2599,7 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
+    startStepScroll,
     scrollToEnd,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
@@ -3421,6 +3422,9 @@ export default function ChatView(props: ChatViewProps) {
         !event.isComposing &&
         event.keyCode !== 229 &&
         turnNavigationRef.current?.step("next") === true,
+      // A held key repeats keydown; the first press already glides until the key is let go.
+      "thread.scrollDown": ({ event }) => event.repeat || startStepScroll("down", view),
+      "thread.scrollUp": ({ event }) => event.repeat || startStepScroll("up", view),
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;

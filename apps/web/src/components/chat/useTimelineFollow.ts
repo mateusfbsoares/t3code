@@ -46,6 +46,9 @@ import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thre
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
 
+/** One Thread: Scroll Down/Up press moves this share of a page. */
+const STEP_SCROLL_PAGE_FRACTION = 0.2;
+
 interface TimelineAnchor {
   readonly threadKey: string | null;
   readonly messageId: MessageId | null;
@@ -433,6 +436,40 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     return true;
   };
   const onComposerPageScrollKeyDownStable = useStableCallback(onComposerPageScrollKeyDown);
+  // Thread: Scroll Down/Up move a fraction of a page per press and glide while held.
+  const stepScrollControllerRef = useRef<ReturnType<typeof createPageScrollController> | null>(
+    null,
+  );
+  const releaseStepScrollRef = useRef<(() => void) | null>(null);
+  const startStepScroll = (direction: "up" | "down", view: Window) => {
+    const controller = stepScrollControllerRef.current;
+    if (!controller) return false;
+    cancelBoundaryScroll();
+    releaseStepScrollRef.current?.();
+    controller.handleKeyDown(direction === "up" ? "PageUp" : "PageDown");
+    // The command only hears keydown, so letting go of the key or a modifier ends the glide.
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (
+        event.code === "KeyJ" ||
+        event.code === "KeyK" ||
+        event.key === "Control" ||
+        event.key === "Shift" ||
+        event.key === "Meta"
+      )
+        release();
+    };
+    const release = () => {
+      controller.releaseActiveKey();
+      view.removeEventListener("keyup", onKeyUp, true);
+      view.removeEventListener("blur", release);
+      if (releaseStepScrollRef.current === release) releaseStepScrollRef.current = null;
+    };
+    view.addEventListener("keyup", onKeyUp, true);
+    view.addEventListener("blur", release);
+    releaseStepScrollRef.current = release;
+    return true;
+  };
+  const startStepScrollStable = useStableCallback(startStepScroll);
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
@@ -466,9 +503,20 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
+    const stepController = createPageScrollController({
+      getContainer: () => viewport.scrollNode,
+      getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
+      onScrollStart: handlePageScrollStart,
+      distanceFactor: STEP_SCROLL_PAGE_FRACTION,
+    });
+    stepScrollControllerRef.current = stepController;
     return () => {
       unsubscribe();
       controller.dispose();
+      releaseStepScrollRef.current?.();
+      stepController.dispose();
+      if (stepScrollControllerRef.current === stepController)
+        stepScrollControllerRef.current = null;
       cancelBoundaryScroll();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
       if (viewportRef.current === viewport) viewportRef.current = null;
@@ -639,6 +687,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
+    startStepScroll: startStepScrollStable,
     scrollToEnd: scrollToEndStable,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,

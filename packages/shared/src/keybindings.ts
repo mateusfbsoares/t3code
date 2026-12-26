@@ -169,6 +169,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
   { key: "mod+z", command: "thread.undo", when: "!terminalFocus && !editableFocus" },
+  // Listed after preview.toggle and pullRequest.copyNumber, so these win Mod+Shift+J/K.
+  { key: "mod+shift+j", command: "thread.scrollDown", when: "!terminalFocus && !modelPickerOpen" },
+  { key: "mod+shift+k", command: "thread.scrollUp", when: "!terminalFocus && !modelPickerOpen" },
   ...THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
     key: `mod+${index + 1}`,
     command,
