@@ -40,7 +40,7 @@ function layout(
       item.kind === "marker" &&
       (item.marker === "pinned-header" || item.marker === "pinned-divider");
     const height =
-      item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
+      item.kind === "group" || item.kind === "subgroup" || (item.kind === "thread" && item.group !== undefined)
         ? 36 * scale
         : item.kind === "thread"
           ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
@@ -609,5 +609,57 @@ describe("carried group rows", () => {
   it("lets a group whose members already run past the fold follow the pointer", () => {
     expect(apply(40, 0).y).toBe(40);
     expect(apply(-40, 0).y).toBe(-40);
+  });
+});
+
+describe("subgroup sorting strategy", () => {
+  it("keeps subgroup headings and member rows non-overlapping while dragging into a subgroup", () => {
+    const items: SidebarListItem[] = [
+      { kind: "marker", marker: "pinned-header" },
+      { kind: "marker", marker: "pinned-divider" },
+      { kind: "group", key: "group:active:g1", section: "active", group: "g1" },
+      {
+        kind: "subgroup",
+        key: "subgroup:active:g1:HQ",
+        section: "active",
+        group: "g1",
+        subgroup: "HQ",
+        collapsed: true,
+      },
+      { kind: "thread", key: "t-hq", section: "active", group: "g1", subgroup: "HQ", hidden: true },
+      {
+        kind: "subgroup",
+        key: "subgroup:active:g1:Br",
+        section: "active",
+        group: "g1",
+        subgroup: "Br",
+      },
+      { kind: "thread", key: "t-br", section: "active", group: "g1", subgroup: "Br" },
+      { kind: "thread", key: "t-orphan", section: "active" },
+      { kind: "marker", marker: "settled-header" },
+    ];
+    const dragLayout = layout(items, "t-orphan", "subgroup:active:g1:Br");
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: [],
+      settledExpanded: false,
+    });
+    const positions = items.flatMap((item, index) => {
+      if (item.kind === "marker" || (item.kind === "thread" && item.hidden)) return [];
+      const rect = dragLayout.rects[index]!;
+      const transform = strategy({ ...dragLayout, index });
+      return [{ id: sidebarListItemId(item), top: rect.top + (transform?.y ?? 0), height: rect.height }];
+    });
+    const byId = new Map(positions.map((p) => [p.id, p]));
+    // HQ subgroup heading stays below group heading, Br stays below HQ, and t-br shifts below t-orphan's slot.
+    expect(byId.get("subgroup:active:g1:HQ")!.top).toBeGreaterThanOrEqual(
+      byId.get("group:active:g1")!.top + byId.get("group:active:g1")!.height,
+    );
+    expect(byId.get("subgroup:active:g1:Br")!.top).toBeGreaterThanOrEqual(
+      byId.get("subgroup:active:g1:HQ")!.top + byId.get("subgroup:active:g1:HQ")!.height,
+    );
+    expect(byId.get("t-br")!.top).toBeGreaterThan(
+      byId.get("subgroup:active:g1:Br")!.top + byId.get("subgroup:active:g1:Br")!.height,
+    );
   });
 });

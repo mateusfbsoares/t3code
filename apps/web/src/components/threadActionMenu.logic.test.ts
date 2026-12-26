@@ -135,3 +135,17 @@ describe("buildSidebarThreadMenuItems", () => {
     ]);
   });
 });
+
+describe("sidebar row subgroup menu", () => {
+  it("offers the group's subgroups under Organize", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      grouped: true,
+      subgroups: { names: ["Rules"], assigned: false },
+      confirmsDelete: true,
+    });
+    const organize = items.find((item) => item.id === "organize");
+    const subgroups = organize?.children?.find((item) => item.id === "subgroups");
+    expect(subgroups?.children?.map((item) => item.id)).toEqual(["subgroup:Rules", "subgroup-new"]);
+  });
+});
