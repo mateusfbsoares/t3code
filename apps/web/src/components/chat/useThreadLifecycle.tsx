@@ -245,6 +245,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const activeThreadSnoozed =
     activeThreadShell !== null &&
     serverConfigLoaded &&
+    activeThreadShell.archivedAt == null &&
     effectiveSnoozed(activeThreadShell, { now: snoozeClock });
   const activeThreadWokeAt =
     activeThreadShell !== null && serverConfigLoaded
