@@ -11,11 +11,19 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
+  settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ChevronDownIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, ChevronDownIcon, ClockIcon } from "lucide-react";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  QUEUED_TURN_START_GRACE_MS,
+} from "@t3tools/client-runtime/state/thread-settled";
+import { useNowAfterDeadlines } from "../../hooks/useDeadline";
 import {
   memo,
   useEffect,
@@ -31,7 +39,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useServerConfigEnvironmentIds, useThreadShell } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -39,7 +47,11 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -121,6 +133,28 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !useEnvironmentScopeDenied(
+    activeThreadEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const thread = useThreadShell(isServerThread ? activeThreadRef : null);
+  const hasServerConfig = useServerConfigEnvironmentIds().has(activeThreadEnvironmentId);
+  const now = new Date(
+    useNowAfterDeadlines([
+      Date.parse(thread?.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS,
+      Date.parse(thread?.snoozedUntil ?? ""),
+    ]),
+  ).toISOString();
+  const isActiveThread = thread !== null && thread.archivedAt == null;
+  const showSnooze =
+    isActiveThread &&
+    canTriageThread &&
+    hasServerConfig &&
+    canSnooze(thread, { now }) &&
+    !effectiveSnoozed(thread, { now });
+  const showArchive = isActiveThread && canOperateThread && threadRuntimeCanArchive(thread.runtime);
+  const showSettle =
+    isActiveThread && canTriageThread && hasServerConfig && thread.settledOverride !== "settled";
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const originThreadRef =
     originThreadEnvironmentId !== undefined && originThreadId !== undefined
@@ -166,6 +200,8 @@ export const ChatHeader = memo(function ChatHeader({
           return (
             total +
             (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
+            (item.querySelector("[data-header-triage-actions]")?.getBoundingClientRect().width ??
+              0) +
             (label && getComputedStyle(label).maxWidth === "none"
               ? label.scrollWidth - label.clientWidth
               : 0) -
@@ -192,6 +228,9 @@ export const ChatHeader = memo(function ChatHeader({
     originTitle,
     interfaceFont,
     isRenamingTitle,
+    showSnooze,
+    showArchive,
+    showSettle,
   ]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
@@ -238,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
-  const { openMenu, closeMenu } = useThreadActionMenu({
+  const { openMenu, closeMenu, readMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -251,6 +290,29 @@ export const ChatHeader = memo(function ChatHeader({
     projectCwd: null,
     canShareWithGuest: canShareOriginWithGuest,
   });
+  const runQuickAction = async (
+    id: "snooze" | "archive" | "settle",
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    const menu = readMenu();
+    const action = menu?.items.find((item) => item.id === id);
+    if (!menu || !action || action.disabled) return;
+    if (id !== "snooze") {
+      await menu.run(id);
+      return;
+    }
+    const api = readLocalApi();
+    if (!api || !action.children?.length) return;
+    const items = action.children;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const source = contextMenuSourceOf(event);
+    const clicked = await settlePromise(() =>
+      api.contextMenu.show(items, { x: rect.left, y: rect.bottom + 4 }, source),
+    );
+    if (clicked._tag === "Success" && clicked.value !== null) {
+      await menu.run(clicked.value);
+    }
+  };
   const handleOriginContextMenu = (event: ReactMouseEvent) => {
     // The header's own handler opens the current thread's menu.
     event.stopPropagation();
@@ -467,6 +529,42 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
+          {renamingTitle === null && (showSnooze || showArchive || showSettle) ? (
+            <div data-header-triage-actions className="flex shrink-0 items-center pl-1">
+              {(
+                [
+                  { id: "snooze", show: showSnooze, label: gt`Snooze thread`, Icon: ClockIcon },
+                  {
+                    id: "archive",
+                    show: showArchive,
+                    label: gt`Archive thread`,
+                    Icon: ArchiveIcon,
+                  },
+                  { id: "settle", show: showSettle, label: gt`Settle thread`, Icon: CheckIcon },
+                ] as const
+              ).map(({ id, show, label, Icon }) =>
+                show ? (
+                  <SharedTooltipTrigger
+                    key={id}
+                    delay={0}
+                    side="bottom"
+                    label={label}
+                    render={
+                      <button
+                        type="button"
+                        aria-label={label}
+                        aria-haspopup={id === "snooze" ? "menu" : undefined}
+                        className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        onClick={(event) => void runQuickAction(id, event)}
+                      />
+                    }
+                  >
+                    <Icon aria-hidden className="size-3.5" />
+                  </SharedTooltipTrigger>
+                ) : null,
+              )}
+            </div>
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}
