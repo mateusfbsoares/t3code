@@ -13,6 +13,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import { useNowThreadsStore } from "~/nowThreadsStore";
 import { pinThreadTab, usePinnedThreadTabsStore } from "~/pinnedThreadTabsStore";
 import { render } from "../../../test/render";
 import { PinnedThreadTabs } from "./PinnedThreadTabs";
@@ -21,6 +22,8 @@ const shells = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("../../state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/entities")>()),
   useThreadShell: (ref: { threadId: string } | null) => shells.get(ref?.threadId ?? "") ?? null,
+  useThreadRefs: () =>
+    ["thread-0", "thread-1"].map((threadId) => ({ environmentId: "environment", threadId })),
 }));
 
 function pinTabs(count: number) {
@@ -145,4 +148,28 @@ it("shows each thread's status at the right edge of its tab and nothing when idl
   await expect.element(page.getByRole("img", { name: "Working" })).toBeVisible();
   expect(page.getByRole("img").elements()).toHaveLength(2);
   shells.clear();
+});
+
+it("shows Now threads first with their countdown, once each", async () => {
+  pinTabs(2);
+  vi.spyOn(window, "fetch").mockRejectedValue(new Error("no service in tests"));
+  useNowThreadsStore.setState({
+    entries: [{ threadId: "thread-1", until: null, reason: "", addedAt: "2026-12-26T00:00:00Z" }],
+  });
+  await using _tabs = await render(
+    <div style={{ display: "flex", width: 240, height: 72, overflow: "hidden" }}>
+      <PinnedThreadTabs onBackdrop={false} />
+    </div>,
+  );
+  const now = page.getByRole("button", { name: /^Open Now thread/ });
+  await expect.element(now).toBeVisible();
+  await expect.element(now).toHaveTextContent("now");
+  expect(page.getByRole("button", { name: /^Open pinned tab/ }).elements()).toHaveLength(1);
+  expect(now.element().getBoundingClientRect().top).toBeLessThan(
+    page
+      .getByRole("button", { name: /^Open pinned tab/ })
+      .element()
+      .getBoundingClientRect().top,
+  );
+  useNowThreadsStore.setState({ entries: [] });
 });
