@@ -231,3 +231,46 @@ it("previews the action the held modifier selects after paste resets shortcut st
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
   expect(send()).toHaveAccessibleName("Steer message");
 });
+
+it("matches the configured alternate shortcut modifiers before previewing Queue", async () => {
+  const props = setup();
+  const isMac = navigator.platform.toLowerCase().includes("mac");
+  const modProp = isMac ? "metaKey" : "ctrlKey";
+  const modKey = isMac ? "Meta" : "Control";
+  const alternateShortcut = {
+    key: "enter",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+    modKey: true,
+  };
+  await using screen = await render(
+    <ComposerPrimaryActions {...props} alternateShortcut={alternateShortcut} hasSendableContent />,
+  );
+  const send = () => screen.getByRole("button", { name: /(Steer|Queue) message/ }).element();
+
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: modKey, [modProp]: true }));
+  });
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Shift", [modProp]: true, shiftKey: true }),
+    );
+  });
+  expect(send()).toHaveAccessibleName("Queue message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: modKey, shiftKey: true }));
+  });
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
+  });
+  expect(send()).toHaveAccessibleName("Steer message");
+});

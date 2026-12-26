@@ -1,4 +1,4 @@
-import { EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ForwardCompatibleArray, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
@@ -23,10 +23,19 @@ export const MAX_STASH_ENTRIES = 100;
 // Share localStorage's ~5MB quota with drafts; record oversized attachments in droppedImageNames.
 export const MAX_STASH_ENTRY_ATTACHMENT_CHARS = 2_700_000;
 
+const StashScopeSchema = Schema.Literals(["thread", "global"]);
+export type PromptStashScope = typeof StashScopeSchema.Type;
+
 const StashEntrySchema = Schema.Struct({
   id: Schema.String,
   createdAt: Schema.String,
   prompt: Schema.String,
+  scope: Schema.optionalKey(StashScopeSchema),
+  threadKey: Schema.optionalKey(Schema.String),
+  sourceEnvironmentId: Schema.optionalKey(EnvironmentId),
+  sourceThreadId: Schema.optionalKey(ThreadId),
+  sourceThreadTitle: Schema.optionalKey(Schema.String),
+  comment: Schema.optionalKey(Schema.String),
   secretEnvironmentId: Schema.optionalKey(EnvironmentId),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerFileAttachment)),
@@ -36,6 +45,14 @@ const StashEntrySchema = Schema.Struct({
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
+
+export function isGlobalStashEntry(entry: PromptStashEntry): boolean {
+  return entry.scope !== "thread";
+}
+
+export function isThreadStashEntry(entry: PromptStashEntry, threadKey: string): boolean {
+  return entry.scope === "thread" && entry.threadKey === threadKey;
+}
 
 const PersistedPromptStashState = Schema.Struct({
   entries: Schema.Array(StashEntrySchema),
@@ -250,6 +267,8 @@ interface PromptStashStoreState {
   };
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
+  /** Updates or clears the comment attached to a stashed entry. */
+  updateEntryComment: (entryId: string, comment: string) => { updated: boolean; durable: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
   finalizeEntryImages: (
     entryId: string,
@@ -293,6 +312,21 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     endOwnEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
+  },
+  updateEntryComment: (entryId, comment) => {
+    const entries = latestEntries(get().entries);
+    const index = entries.findIndex((candidate) => candidate.id === entryId);
+    const existing = index === -1 ? undefined : entries[index];
+    if (!existing) return { updated: false, durable: true };
+    const trimmed = comment.trim();
+    const { comment: _previous, ...rest } = existing;
+    const nextEntry: PromptStashEntry = trimmed.length > 0 ? { ...rest, comment: trimmed } : rest;
+    const nextEntries = [...entries];
+    nextEntries[index] = nextEntry;
+    const { written, durable } = persistEntries(nextEntries);
+    if (!written) return { updated: false, durable: false };
+    set(() => ({ entries: nextEntries }));
+    return { updated: true, durable };
   },
   finalizeEntryImages: (entryId, images) => {
     const entries = latestEntries(get().entries);
