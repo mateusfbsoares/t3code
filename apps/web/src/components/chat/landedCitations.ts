@@ -1,4 +1,4 @@
-import type { AssistantCitation } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { AssistantCitationTarget } from "./AssistantCitationSource";
 
 const STORAGE_KEY = "t3code:landed-citations:v1";

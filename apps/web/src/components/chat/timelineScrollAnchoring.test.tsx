@@ -1,4 +1,4 @@
-import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { observeTimelineRun } from "./timelineScrollAnchoring";
 
@@ -60,7 +60,7 @@ it("keeps reading positions and open folds across a reload", async () => {
         scrollOffset: 900,
         atEnd: false,
         disclosures: {
-          runs: new Set([RunId.make("run")]),
+          runs: { expandedRunIds: new Set([RunId.make("run")]), autoExpandedRunId: null },
           workGroups: new Set(),
           attempts: new Set(),
           workGroupState: {
@@ -92,7 +92,7 @@ it("keeps reading positions and open folds across a reload", async () => {
       fromStorage: true,
       quote: { citation, rowId: "row-4", offsetWithinRow: 37 },
       disclosures: {
-        runs: new Set(["run"]),
+        runs: { expandedRunIds: new Set(["run"]), autoExpandedRunId: null },
         workGroupState: {
           scrollPositions: new Map([["group", { entryId: "entry", offset: 5 }]]),
           expandedEntries: new Set(["entry"]),

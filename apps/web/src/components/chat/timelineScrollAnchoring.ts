@@ -1,4 +1,9 @@
-import type { AssistantCitation, MessageId, RunId } from "@t3tools/contracts";
+import type { RunFolds } from "@t3tools/client-runtime/work-log/run-folds";
+import {
+  AssistantCitation as AssistantCitationSchema,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
+import type { MessageId, RunId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
@@ -32,10 +37,6 @@ export function observeTimelineRun(
   }
   return { observation, anchorMessageId: input.messageId };
 }
-import {
-  AssistantCitation as AssistantCitationSchema,
-  type RunAttemptId,
-} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const isAssistantCitation = Schema.is(AssistantCitationSchema);
@@ -117,7 +118,7 @@ export interface RememberedTimelinePosition {
   /** Read back after a reload or restart, when the row may not be loaded yet. */
   readonly fromStorage?: boolean;
   readonly disclosures?: {
-    readonly runs: ReadonlySet<RunId>;
+    readonly runs: RunFolds;
     readonly workGroups: ReadonlySet<string>;
     readonly attempts: ReadonlySet<RunAttemptId>;
     readonly workGroupState: {
@@ -149,7 +150,8 @@ function encodePosition(position: RememberedTimelinePosition): Record<string, un
   if (!disclosures) return rest;
   return {
     ...rest,
-    runs: [...disclosures.runs],
+    runs: [...disclosures.runs.expandedRunIds],
+    autoExpandedRun: disclosures.runs.autoExpandedRunId,
     workGroups: [...disclosures.workGroups],
     attempts: [...disclosures.attempts],
     workGroupScroll: [...disclosures.workGroupState.scrollPositions],
@@ -179,7 +181,11 @@ function decodePosition(stored: Record<string, unknown>): RememberedTimelinePosi
     ...(isAssistantCitation(quote?.citation) ? { quote } : {}),
     fromStorage: true,
     disclosures: {
-      runs: new Set(list<RunId>(stored.runs)),
+      runs: {
+        expandedRunIds: new Set(list<RunId>(stored.runs)),
+        autoExpandedRunId:
+          typeof stored.autoExpandedRun === "string" ? (stored.autoExpandedRun as RunId) : null,
+      },
       workGroups: new Set(list<string>(stored.workGroups)),
       attempts: new Set(list<RunAttemptId>(stored.attempts)),
       workGroupState: {
