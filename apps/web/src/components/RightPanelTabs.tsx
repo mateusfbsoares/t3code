@@ -76,6 +76,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
+import { useThreadSummaryTitle } from "./sidebar/threadSummaryStore";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
 import {
@@ -1119,7 +1120,14 @@ function RightPanelTab(
         )
       : NO_THREAD_SHELL;
   const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
-  const title = sideChatTitle ?? props.title;
+  const isSubagentTab = useAtomValue(sideChatShellAtom, selectIsSubagentTab);
+  const summarySideChatTitle = useThreadSummaryTitle(
+    props.environmentId ?? ("" as EnvironmentId),
+    surface.kind === "thread" && !isSubagentTab && props.environmentId !== null
+      ? surface.threadId
+      : null,
+  );
+  const title = summarySideChatTitle ?? sideChatTitle ?? props.title;
   const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
