@@ -13,7 +13,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
-import { useNowThreadsStore } from "~/nowThreadsStore";
+import { useDeskNowItems, useNowThreadsStore } from "~/nowThreadsStore";
 import { pinThreadTab, usePinnedThreadTabsStore } from "~/pinnedThreadTabsStore";
 import { render } from "../../../test/render";
 import { PinnedThreadTabs } from "./PinnedThreadTabs";
@@ -156,6 +156,9 @@ it("shows Now threads first with their countdown, once each", async () => {
   useNowThreadsStore.setState({
     entries: [{ threadId: "thread-1", until: null, reason: "", addedAt: "2026-12-26T00:00:00Z" }],
   });
+  useDeskNowItems.setState({
+    items: [{ id: "alert", title: "Review alert", url: "http://127.0.0.1:8792/inbox" }],
+  });
   await using _tabs = await render(
     <div style={{ display: "flex", width: 240, height: 72, overflow: "hidden" }}>
       <PinnedThreadTabs onBackdrop={false} />
@@ -163,6 +166,11 @@ it("shows Now threads first with their countdown, once each", async () => {
   );
   const now = page.getByRole("button", { name: /^Open Now thread/ });
   await expect.element(now).toBeVisible();
+  const desk = page.getByRole("button", { name: "Open urgent Desk item: Review alert" });
+  await expect.element(desk).toBeVisible();
+  expect(desk.element().getBoundingClientRect().top).toBeLessThan(
+    now.element().getBoundingClientRect().top,
+  );
   await expect.element(now).toHaveTextContent("now");
   expect(page.getByRole("button", { name: /^Open pinned tab/ }).elements()).toHaveLength(1);
   expect(now.element().getBoundingClientRect().top).toBeLessThan(
@@ -172,4 +180,5 @@ it("shows Now threads first with their countdown, once each", async () => {
       .getBoundingClientRect().top,
   );
   useNowThreadsStore.setState({ entries: [] });
+  useDeskNowItems.setState({ items: [] });
 });

@@ -58,8 +58,8 @@ it("shows the real conversation and composer below details in a sidebar hover", 
 
   const title = details.getByText(hovered.title, { exact: true }).element();
   const history = details.getByRole("list", { name: "Previous titles" });
-  await expect.element(history).toHaveTextContent("Earlier hover title");
-  await expect.element(history).toHaveTextContent("Original hover title");
+  expect([...history.element().querySelectorAll("bdi")].map((item) => item.textContent))
+    .toEqual(["Earlier hover title", "Original hover title"]);
   await expect.element(details.getByText("Previous titles", { exact: true })).not.toBeInTheDocument();
   expect(history.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
     title.getBoundingClientRect().right,

@@ -6,6 +6,35 @@ import type { NowEntry } from "./nowThreads.logic";
 /** The local Now Threads service. It owns the list, so agents and this app see the same one. */
 export const NOW_THREADS_URL = "http://127.0.0.1:47618/now";
 const POLL_MS = 3_000;
+const DESK_POLL_MS = 15_000;
+
+export interface DeskNowItem {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+}
+
+export const useDeskNowItems = create<{ readonly items: ReadonlyArray<DeskNowItem> }>(() => ({
+  items: [],
+}));
+
+async function refreshDeskNowItems(): Promise<void> {
+  let items: ReadonlyArray<DeskNowItem> = [];
+  try {
+    const response = await fetch(`${NOW_THREADS_URL}/desk`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (response.ok) items = (await response.json()).items;
+  } catch {
+    // Desk is an optional local source.
+  }
+  if (
+    Array.isArray(items) &&
+    JSON.stringify(items) !== JSON.stringify(useDeskNowItems.getState().items)
+  ) {
+    useDeskNowItems.setState({ items });
+  }
+}
 
 export const useNowThreadsStore = create<{ readonly entries: ReadonlyArray<NowEntry> }>(() => ({
   entries: [],
@@ -53,6 +82,13 @@ export function useNowThreadsPolling(): void {
   useEffect(() => {
     void request();
     const timer = setInterval(() => void request(), POLL_MS);
-    return () => clearInterval(timer);
+    const deskTimer = window.desktopBridge
+      ? setInterval(() => void refreshDeskNowItems(), DESK_POLL_MS)
+      : undefined;
+    if (deskTimer !== undefined) void refreshDeskNowItems();
+    return () => {
+      clearInterval(timer);
+      clearInterval(deskTimer);
+    };
   }, []);
 }

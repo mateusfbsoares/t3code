@@ -10,7 +10,7 @@ import {
 import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
-import { useNowThreadsStore } from "../../nowThreadsStore";
+import { useDeskNowItems, useNowThreadsStore } from "../../nowThreadsStore";
 import { usePinnedThreadTabsStore } from "../../pinnedThreadTabsStore";
 import { SidebarUsage } from "../chat/RunUsageLine";
 import { Button } from "../ui/button";
@@ -53,7 +53,8 @@ export function SidebarThreadHeader({
   const gt = useGT();
   const pinnedCount = usePinnedThreadTabsStore((state) => state.tabs.length);
   const nowCount = useNowThreadsStore((state) => state.entries.length);
-  const hasTabs = pinnedCount + nowCount > 0;
+  const deskCount = useDeskNowItems((state) => state.items.length);
+  const hasTabs = pinnedCount + nowCount + deskCount > 0;
   return (
     <>
       {searchOpen ? (
