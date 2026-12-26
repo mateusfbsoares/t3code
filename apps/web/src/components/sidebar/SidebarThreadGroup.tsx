@@ -68,7 +68,14 @@ import {
   TopStatusIcon,
   resolveSideChatsStatusPresentation,
   resolveThreadStatusPresentation,
+  type SidebarProviderEntry,
 } from "./SidebarThreadRow";
+import {
+  SidebarDoneHoverPreview,
+  resolveCompletionVisitedAt,
+  unacknowledgedDoneThreads,
+} from "./SidebarDoneHoverPreview";
+import { useMarkThreadVisited } from "../../hooks/useThreadActions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -326,6 +333,10 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   tint: ProjectIconColor | undefined;
+  projectNameOf?: ((thread: Thread) => string | null) | undefined;
+  environmentLabelOf?: ((thread: Thread) => string | null) | undefined;
+  providerEntriesOf?: ((thread: Thread) => ReadonlyMap<string, SidebarProviderEntry>) | undefined;
+  onOpenThread?: ((thread: Thread) => void) | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -390,9 +401,19 @@ export function SidebarThreadGroup(props: {
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
+  const markThreadVisited = useMarkThreadVisited();
   const headingStatus = localLastVisitedAtById
     ? resolveHeadingStatus(visibleMembers, localLastVisitedAtById)
     : null;
+  const doneThreads = localLastVisitedAtById
+    ? unacknowledgedDoneThreads(visibleMembers, localLastVisitedAtById)
+    : [];
+  const acknowledgeDoneThread = (thread: Thread) => {
+    markThreadVisited(
+      scopeThreadRef(thread.environmentId, thread.id),
+      resolveCompletionVisitedAt(thread),
+    );
+  };
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : collapsed
@@ -517,13 +538,32 @@ export function SidebarThreadGroup(props: {
           </span>
         ) : null}
         {status ? (
-          <span className="flex shrink-0 items-center">
-            <TopStatusIcon
-              icon={status.icon}
-              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-            />
-            <span className="sr-only">{status.label}</span>
-          </span>
+          status.icon === "done" && doneThreads.length > 0 ? (
+            <SidebarDoneHoverPreview
+              groupName={group.name}
+              threads={doneThreads}
+              projectNameOf={props.projectNameOf}
+              environmentLabelOf={props.environmentLabelOf}
+              providerEntriesOf={props.providerEntriesOf}
+              onOpenThread={props.onOpenThread}
+              onAcknowledgeThread={acknowledgeDoneThread}
+              onAcknowledgeAll={() => {
+                for (const thread of doneThreads) acknowledgeDoneThread(thread);
+              }}
+              triggerClassName="-m-0.5 rounded-sm p-0.5 hover:bg-success/15"
+            >
+              <TopStatusIcon icon={status.icon} className={status.className} />
+              <span className="sr-only">{status.label}</span>
+            </SidebarDoneHoverPreview>
+          ) : (
+            <span className="flex shrink-0 items-center">
+              <TopStatusIcon
+                icon={status.icon}
+                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+              />
+              <span className="sr-only">{status.label}</span>
+            </span>
+          )
         ) : null}
         <span
           className={cn(

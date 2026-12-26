@@ -78,7 +78,14 @@ import {
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   TopStatusIcon,
   resolveThreadStatusPresentation,
+  type SidebarProviderEntry,
 } from "./SidebarThreadRow";
+import {
+  SidebarDoneHoverPreview,
+  resolveCompletionVisitedAt,
+  unacknowledgedDoneThreads,
+} from "./SidebarDoneHoverPreview";
+import { useMarkThreadVisited } from "../../hooks/useThreadActions";
 
 function useCreateEmptyGroup() {
   const gt = useGT();
@@ -159,6 +166,12 @@ export function SidebarSubgroupHeading(props: {
   draggable: boolean;
   canEdit: boolean;
   tint: ProjectIconColor | undefined;
+  projectNameOf?: ((thread: EnvironmentThreadShell) => string | null) | undefined;
+  environmentLabelOf?: ((thread: EnvironmentThreadShell) => string | null) | undefined;
+  providerEntriesOf?:
+    | ((thread: EnvironmentThreadShell) => ReadonlyMap<string, SidebarProviderEntry>)
+    | undefined;
+  onOpenThread?: ((thread: EnvironmentThreadShell) => void) | undefined;
 }) {
   const gt = useGT();
   const { sortableId, groupId, name, collapsed, active, members } = props;
@@ -171,9 +184,19 @@ export function SidebarSubgroupHeading(props: {
   const localLastVisitedAtById = useUiStateStore((state) =>
     collapsed ? state.threadLastVisitedAtById : null,
   );
+  const markThreadVisited = useMarkThreadVisited();
   const headingStatus = localLastVisitedAtById
     ? resolveHeadingStatus(visibleMembers, localLastVisitedAtById)
     : null;
+  const doneThreads = localLastVisitedAtById
+    ? unacknowledgedDoneThreads(visibleMembers, localLastVisitedAtById)
+    : [];
+  const acknowledgeDoneThread = (thread: EnvironmentThreadShell) => {
+    markThreadVisited(
+      scopeThreadRef(thread.environmentId, thread.id),
+      resolveCompletionVisitedAt(thread),
+    );
+  };
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
@@ -288,13 +311,32 @@ export function SidebarSubgroupHeading(props: {
           {name}
         </span>
         {status ? (
-          <span className="flex shrink-0 items-center">
-            <TopStatusIcon
-              icon={status.icon}
-              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-            />
-            <span className="sr-only">{status.label}</span>
-          </span>
+          status.icon === "done" && doneThreads.length > 0 ? (
+            <SidebarDoneHoverPreview
+              groupName={name}
+              threads={doneThreads}
+              projectNameOf={props.projectNameOf}
+              environmentLabelOf={props.environmentLabelOf}
+              providerEntriesOf={props.providerEntriesOf}
+              onOpenThread={props.onOpenThread}
+              onAcknowledgeThread={acknowledgeDoneThread}
+              onAcknowledgeAll={() => {
+                for (const thread of doneThreads) acknowledgeDoneThread(thread);
+              }}
+              triggerClassName="-m-0.5 rounded-sm p-0.5 hover:bg-success/15"
+            >
+              <TopStatusIcon icon={status.icon} className={status.className} />
+              <span className="sr-only">{status.label}</span>
+            </SidebarDoneHoverPreview>
+          ) : (
+            <span className="flex shrink-0 items-center">
+              <TopStatusIcon
+                icon={status.icon}
+                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+              />
+              <span className="sr-only">{status.label}</span>
+            </span>
+          )
         ) : null}
         <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-any-hover/thread-subgroup:opacity-0">
           {visibleMembers.length}

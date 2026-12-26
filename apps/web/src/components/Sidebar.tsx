@@ -5039,6 +5039,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 });
                             }}
                             hasWorkingThreads={workingGroups?.has(outline.group.id)}
+                            projectNameOf={(thread) =>
+                              projectDisplayNameByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
+                            }
+                            environmentLabelOf={(thread) =>
+                              environmentLabelById.get(thread.environmentId) ?? null
+                            }
+                            providerEntriesOf={(thread) =>
+                              providerEntriesByEnvironment.get(thread.environmentId) ??
+                              EMPTY_PROVIDER_ENTRIES
+                            }
+                            onOpenThread={(thread) =>
+                              void navigateToThread(scopeThreadRef(thread.environmentId, thread.id))
+                            }
                           />,
                         );
                         continue;
@@ -5078,6 +5093,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             canEdit={sub.members.length === 0 || canOperateThreads(sub.members)}
                             tint={
                               groupTintEnabled ? groupIconColor(sub.outline.group.icon) : undefined
+                            }
+                            projectNameOf={(thread) =>
+                              projectDisplayNameByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
+                            }
+                            environmentLabelOf={(thread) =>
+                              environmentLabelById.get(thread.environmentId) ?? null
+                            }
+                            providerEntriesOf={(thread) =>
+                              providerEntriesByEnvironment.get(thread.environmentId) ??
+                              EMPTY_PROVIDER_ENTRIES
+                            }
+                            onOpenThread={(thread) =>
+                              void navigateToThread(scopeThreadRef(thread.environmentId, thread.id))
                             }
                           />,
                         );
