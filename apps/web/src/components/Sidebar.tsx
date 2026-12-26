@@ -1,3 +1,4 @@
+import { SidebarThreadHoverPreviewPortal } from "./sidebar/SidebarThreadHoverPreview";
 import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -5584,6 +5585,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
       <SidebarChromeFooter isElectron={isElectron} />
+      <SidebarThreadHoverPreviewPortal />
     </SidebarFolderDrop>
   );
 }
