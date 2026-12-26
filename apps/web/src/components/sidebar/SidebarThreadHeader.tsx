@@ -10,6 +10,7 @@ import {
 import { useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
+import { SidebarUsage } from "../chat/RunUsageLine";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -138,6 +139,7 @@ export function SidebarThreadHeader({
           </div>
         </div>
       ) : null}
+      <SidebarUsage />
     </>
   );
 }
