@@ -55,7 +55,7 @@ export function ThreadHoverCard({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+    <div data-thread-hover-card className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div className="min-w-0">
         {path}
         <div
@@ -66,7 +66,9 @@ export function ThreadHoverCard({
         </div>
       </div>
       {children ? (
-        <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
+        <div data-thread-hover-metadata className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
+          {children}
+        </div>
       ) : null}
       {threadRef ? <ThreadTitleHistory threadRef={threadRef} currentTitle={title} /> : null}
       {footer}
