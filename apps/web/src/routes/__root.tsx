@@ -37,6 +37,7 @@ import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPrompt
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
 import { DesktopAppActivationCoordinator } from "../components/desktop/DesktopAppActivationCoordinator";
 import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
+import { LimitFailoverCoordinator } from "../components/LimitFailoverCoordinator";
 import { RunUsageCoordinator } from "../components/RunUsageCoordinator";
 import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
@@ -211,6 +212,7 @@ function RootRouteBranch() {
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
       <RunUsageCoordinator />
+      <LimitFailoverCoordinator />
       <RelayClientInstallDialog />
       <ConnectOnboardingDialogHost />
       <SshPasswordPromptDialog />

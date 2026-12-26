@@ -145,6 +145,26 @@ it("shows model-switch feedback and its Undo action in the header", async () => 
   expect(screen.container.querySelector("[data-slot=header-thread-notices]")).toBeNull();
 });
 
+it("opens the thread when a header notice from a toast is clicked", async () => {
+  await page.viewport(1200, 400);
+  using _notices = { [Symbol.dispose]: () => headerThreadNotices.closeAll() };
+  await using screen = await render(
+    <ToastProvider>
+      <Header />
+    </ToastProvider>,
+  );
+  const open = vi.fn();
+  toastManager.add({
+    type: "success",
+    title: "Continued on another model",
+    description: "Stopped at the usage limit.",
+    data: { placement: "chat-header", open },
+  });
+  await page.getByText("Continued on another model", { exact: true }).click();
+  expect(open).toHaveBeenCalledOnce();
+  expect(screen.container.querySelector("[data-slot=header-thread-notices]")).toBeNull();
+});
+
 it("falls back to a toast when the chat header is absent", async () => {
   await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
   const toastId = toastManager.add({

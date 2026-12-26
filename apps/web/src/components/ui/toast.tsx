@@ -51,6 +51,8 @@ export type ThreadToastData = {
   hideCopyButton?: boolean;
   copyText?: string;
   placement?: "chat-header";
+  /** Makes the whole header notice clickable. */
+  open?: () => void;
   additionalActions?: ReadonlyArray<{
     id: string;
     props: ComponentPropsWithoutRef<"button">;
@@ -133,6 +135,7 @@ const toastManager: BaseToastManager = {
       tone: "success",
       icon: <CircleCheckIcon aria-hidden className="size-3.5" />,
       ...(options.actionProps ? { actionProps: options.actionProps } : {}),
+      ...(options.data.open ? { open: options.data.open } : {}),
       onRemove: () => {
         if (timer !== undefined) clearTimeout(timer);
         headerToastIds.delete(toastId);
