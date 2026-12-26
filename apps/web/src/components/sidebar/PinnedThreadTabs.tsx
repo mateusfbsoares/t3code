@@ -16,7 +16,7 @@ import { readLocalApi } from "~/localApi";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import {
-  dueLabel,
+  deskBadge,
   nowBadge,
   type NowEntry,
   type NowLevel,
@@ -267,8 +267,9 @@ function DeskNowTab({
 }) {
   const gt = useGT();
   const title = item.title;
-  const level = item.level ?? "now";
-  const due = dueLabel(item.due, time);
+  const badge = deskBadge(item.due, time);
+  const level = badge.level === "later" ? "soon" : badge.level;
+  const due = badge.label;
   const label = gt`Open urgent Desk item: ${{ title }}`;
   const open = () => {
     void readLocalApi()?.shell.openExternal(item.url).catch(console.error);
@@ -471,7 +472,7 @@ export function PinnedThreadTabs({ onBackdrop }: { readonly onBackdrop: boolean 
   const { cols, rows, visible } = layoutTabs(allTabs.length, size.width, size.height);
   const rest = allTabs.slice(visible);
   const hiddenDeskLevels = rest.flatMap((tab) =>
-    "deskItem" in tab ? [tab.deskItem.level ?? "now"] : [],
+    "deskItem" in tab ? [deskBadge(tab.deskItem.due, time).level] : [],
   );
   const hasDeskOverflow = hiddenDeskLevels.length > 0;
   const deskOverflowLevel =

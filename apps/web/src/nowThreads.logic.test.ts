@@ -1,31 +1,38 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { dueLabel, nowBadge, sortNowEntries } from "./nowThreads.logic";
+import { deskBadge, nowBadge, sortNowEntries } from "./nowThreads.logic";
 
 const now = Date.parse("2026-12-26T20:00:00Z");
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
 
 describe("nowBadge", () => {
   it("escalates as the window closes", () => {
-    expect(nowBadge(at(3 * 1440), now)).toEqual({ level: "later", label: "3d" });
-    expect(nowBadge(at(3 * 1440 - 1), now)).toEqual({ level: "soon", label: "2d" });
-    expect(nowBadge(at(180), now)).toEqual({ level: "soon", label: "3h" });
-    expect(nowBadge(at(31), now)).toEqual({ level: "soon", label: "31m" });
-    expect(nowBadge(at(30), now)).toEqual({ level: "now", label: "30m" });
-    expect(nowBadge(at(0), now)).toEqual({ level: "now", label: "now" });
-    expect(nowBadge(at(-12), now)).toEqual({ level: "late", label: "12m late" });
-    expect(nowBadge(at(-200), now)).toEqual({ level: "late", label: "3h late" });
+    const badge = (minutes: number) => {
+      const { level, label } = nowBadge(at(minutes), now);
+      return `${level} ${label}`;
+    };
+    expect(badge(3 * 1440)).toBe("later 3d");
+    expect(badge(2 * 1440)).toBe("soon 2d");
+    expect(badge(2 * 1440 - 1)).toBe("soon 1d 23h");
+    expect(badge(1440)).toBe("soon 1d");
+    expect(badge(1439)).toBe("soon 23h");
+    expect(badge(60)).toBe("soon 1h");
+    expect(badge(59)).toBe("now now");
+    expect(badge(0)).toBe("now now");
+    expect(badge(-12)).toBe("late 12m late");
+    expect(badge(-1500)).toBe("late 1d 1h late");
     expect(nowBadge(null, now)).toEqual({ level: "now", label: "now" });
   });
 });
 
-describe("dueLabel", () => {
-  it("counts calendar days to the date", () => {
-    const noon = new Date(2026, 11, 26, 12).getTime();
-    expect(dueLabel("2026-12-28", noon)).toBe("2d");
-    expect(dueLabel("2026-12-26", noon)).toBe("today");
-    expect(dueLabel("2026-12-25", noon)).toBe("1d late");
-    expect(dueLabel(undefined, noon)).toBe("now");
+describe("deskBadge", () => {
+  it("counts down to the end of the date", () => {
+    const evening = new Date(2026, 11, 26, 20).getTime();
+    expect(deskBadge("2026-12-28", evening)).toEqual({ level: "soon", label: "2d" });
+    expect(deskBadge("2026-12-27", evening)).toEqual({ level: "soon", label: "1d 4h" });
+    expect(deskBadge("2026-12-26", evening)).toEqual({ level: "soon", label: "4h" });
+    expect(deskBadge("2026-12-25", evening)).toEqual({ level: "late", label: "20h late" });
+    expect(deskBadge(undefined, evening)).toEqual({ level: "now", label: "now" });
   });
 });
 

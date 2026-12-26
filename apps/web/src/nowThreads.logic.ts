@@ -4,13 +4,16 @@
  */
 export type NowLevel = "late" | "now" | "soon" | "later";
 
-const NOW_MINUTES = 30;
-const LATER_MINUTES = 3 * 24 * 60;
+const HOUR = 60;
+const DAY = 24 * HOUR;
+const LATER_MINUTES = 3 * DAY;
 
 function span(minutes: number): string {
-  if (minutes <= 60) return `${minutes}m`;
-  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
-  return `${Math.floor(minutes / (24 * 60))}d`;
+  if (minutes < HOUR) return `${minutes}m`;
+  if (minutes < DAY) return `${Math.floor(minutes / HOUR)}h`;
+  if (minutes >= 2 * DAY) return `${Math.floor(minutes / DAY)}d`;
+  const hours = Math.floor((minutes - DAY) / HOUR);
+  return hours === 0 ? "1d" : `1d ${hours}h`;
 }
 
 export function nowBadge(
@@ -20,21 +23,18 @@ export function nowBadge(
   if (until === null) return { level: "now", label: "now" };
   const minutes = Math.ceil((Date.parse(until) - nowMs) / 60_000);
   if (minutes < 0) return { level: "late", label: `${span(-minutes)} late` };
-  if (minutes === 0) return { level: "now", label: "now" };
-  const level = minutes <= NOW_MINUTES ? "now" : minutes < LATER_MINUTES ? "soon" : "later";
-  return { level, label: span(minutes) };
+  if (minutes < HOUR) return { level: "now", label: "now" };
+  return { level: minutes < LATER_MINUTES ? "soon" : "later", label: span(minutes) };
 }
 
-/** A Desk item's right-hand text: calendar days to its "YYYY-MM-DD" date, or "now" without one. */
-export function dueLabel(due: string | undefined, nowMs: number): string {
-  if (due === undefined) return "now";
-  const today = new Date(nowMs);
-  const days = Math.round(
-    (Date.parse(due) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
-      86_400_000,
-  );
-  if (days === 0) return "today";
-  return days < 0 ? `${-days}d late` : `${days}d`;
+/** A Desk date ("YYYY-MM-DD") closes when that day ends here. Without one the item is "now". */
+export function deskBadge(
+  due: string | undefined,
+  nowMs: number,
+): { readonly level: NowLevel; readonly label: string } {
+  if (due === undefined) return nowBadge(null, nowMs);
+  const [year, month, day] = due.split("-").map(Number);
+  return nowBadge(new Date(year!, month! - 1, day! + 1).toISOString(), nowMs);
 }
 
 export interface NowEntry {

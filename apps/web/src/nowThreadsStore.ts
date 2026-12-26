@@ -14,8 +14,6 @@ export interface DeskNowItem {
   readonly url: string;
   /** "YYYY-MM-DD". */
   readonly due?: string;
-  /** Missing means "now": urgent with no date. */
-  readonly level?: "late" | "now" | "soon";
 }
 
 export const useDeskNowItems = create<{ readonly items: ReadonlyArray<DeskNowItem> }>(() => ({
