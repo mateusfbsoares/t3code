@@ -20,6 +20,7 @@ import {
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../state/entities";
+import { startReloadKeys } from "../lib/reloadKeys";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -104,6 +105,7 @@ function startPopoutWindow(view: Window): () => void {
   };
   const stops = [
     startWorkspaceFocusIn(view.document),
+    startReloadKeys(view),
     registerCommands(commands, { view }),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
     registerCommands(
