@@ -798,6 +798,18 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-keep-dictations",
+    title: msg("Keep unfinished dictations"),
+    to: "/settings/voice",
+    searchTerms: [msg("recover lost voice recording crash quit restart privacy")],
+  },
+  {
+    id: "voice-continue-dictations",
+    title: msg("Continue unfinished dictations automatically"),
+    to: "/settings/voice",
+    searchTerms: [msg("resume recover voice recording microphone crash quit restart")],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

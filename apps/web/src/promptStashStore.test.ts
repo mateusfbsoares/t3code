@@ -468,4 +468,36 @@ describe("prompt stash context records", () => {
     const taken = usePromptStashStore.getState().takeEntry("entry-records");
     expect(taken.entry?.records).toEqual(records);
   });
+
+  it("separates thread-specific and global stashes and persists entry comments", () => {
+    usePromptStashStore.getState().stashEntry({
+      id: "private-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      prompt: "thread private prompt",
+      scope: "thread",
+      threadKey: "env:thread-a",
+      sourceThreadTitle: "Original thread",
+      attachments: [],
+      droppedImageNames: [],
+    });
+    usePromptStashStore.getState().stashEntry({
+      id: "global-1",
+      createdAt: "2026-01-01T00:00:01.000Z",
+      prompt: "global prompt",
+      scope: "global",
+      attachments: [],
+      droppedImageNames: [],
+    });
+
+    const updated = usePromptStashStore.getState().updateEntryComment("private-1", "  revisit later  ");
+    expect(updated.updated).toBe(true);
+    expect(
+      usePromptStashStore.getState().entries.find((entry) => entry.id === "private-1")?.comment,
+    ).toBe("revisit later");
+
+    usePromptStashStore.getState().updateEntryComment("private-1", "   ");
+    expect(
+      usePromptStashStore.getState().entries.find((entry) => entry.id === "private-1")?.comment,
+    ).toBeUndefined();
+  });
 });
