@@ -3498,15 +3498,24 @@ export default function ChatView(props: ChatViewProps) {
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
+  // A side chat in the panel starts a sibling: another side chat of its own main thread.
+  const sideChatMainThreadId =
+    embedded && activeThread?.lineage.sideChat === true
+      ? activeThread.lineage.parentThreadId
+      : null;
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
-    !embedded &&
+    (embedded ? sideChatMainThreadId !== null : activeThread?.lineage.sideChat !== true) &&
     canOperateThread &&
-    activeThread?.lineage.sideChat !== true &&
     !isSubagentThread &&
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
-    threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
+    threadRef:
+      sideChatsOffered && isServerThread
+        ? sideChatMainThreadId === null
+          ? activeThreadRef
+          : scopeThreadRef(environmentId, sideChatMainThreadId)
+        : null,
     readSettings: () => ({
       runtimeMode,
       modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
@@ -3525,7 +3534,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
   const sideChatDisabledReason =
-    activeThread?.lineage.sideChat === true
+    activeThread?.lineage.sideChat === true && sideChatMainThreadId === null
       ? gt`Side chats cannot start side chats.`
       : isSubagentThread
         ? gt`Subagent threads cannot start side chats.`
