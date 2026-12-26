@@ -144,7 +144,7 @@ In the desktop app, enable **Settings → Labs → Thread pop-out windows**. The
 - When you follow a link to another thread from a pop-out, its own window comes forward if it has one. Otherwise, the thread opens in the main window. A quote takes you to the quoted text in the window that shows it.
 - New threads, Settings, and the command palette open in the main window. The pop-out stays open.
 - A browser tab that the desktop app hosts stays in the main window. Its tab in the pop-out offers **Return to main window to view browser**. Side chats and other threads opened as right-panel tabs show again when the thread returns.
-- Pop-outs close with the main window.
+- Pop-outs close with the main window. The ones that were open come back, at the size they had or maximized, the next time the app opens.
 
 ## Side chats
 
@@ -155,4 +155,5 @@ Ask a quick side question about a thread without polluting its history. A side c
 - Side chats stay in their original project. To continue in another project, choose **Fork from this response** under a reply, then move the new thread. On web and desktop, **Context from** links back to the thread that supplied the side chat's context.
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
+- **Settle**: With focus in a side chat (web/desktop), press the `thread.settle` key. Its tab closes and it moves under **Settled** in the **Side chats** list. Sending a message there, or choosing **Un-settle** in it, brings it back.
 - **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.
