@@ -578,23 +578,21 @@ function AutomationMessageRow({
       </div>
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
-        <div className={cn("flex w-full max-w-[80%] justify-end pe-1", ACTIONS_REVEAL_CLASS_NAME)}>
+        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums">
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
               <Link
                 to="/settings/scheduled-tasks"
                 search={{ environmentId: ctx.activeThreadEnvironmentId, taskId: scheduledTaskId }}
-                className="rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                className={cn(
+                  "rounded-sm text-xs text-muted-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+                  ACTIONS_REVEAL_CLASS_NAME,
+                )}
               >
                 <T>Open automation</T>
               </Link>
             ) : null}
-            <TimelineRowTimestamp
-              createdAt={row.message.createdAt}
-              timestampFormat={ctx.timestampFormat}
-              alwaysVisible
-            />
-            <div className="flex items-center gap-0.5">
+            <div className={cn("flex items-center gap-0.5", ACTIONS_REVEAL_CLASS_NAME)}>
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
@@ -608,6 +606,11 @@ function AutomationMessageRow({
                 />
               )}
             </div>
+            <TimelineRowTimestamp
+              createdAt={row.message.createdAt}
+              timestampFormat={ctx.timestampFormat}
+              alwaysVisible
+            />
           </div>
         </div>
       ) : null}
@@ -1134,19 +1137,13 @@ function UserTimelineRow({
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
-        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
-      >
-        {formatDayAwareTimestamp(
-          row.message.createdAt,
-          ctx.timestampFormat,
-          undefined,
-          undefined,
-          m,
+      <div
+        className={cn(
+          "flex items-center gap-0.5",
+          floatActions && "flex-wrap justify-end",
+          ACTIONS_REVEAL_CLASS_NAME,
         )}
-      </SharedTooltipTrigger>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+      >
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1172,6 +1169,18 @@ function UserTimelineRow({
           />
         )}
       </div>
+      <SharedTooltipTrigger
+        render={<p className="text-muted-foreground text-xs tabular-nums" />}
+        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+      >
+        {formatDayAwareTimestamp(
+          row.message.createdAt,
+          ctx.timestampFormat,
+          undefined,
+          undefined,
+          m,
+        )}
+      </SharedTooltipTrigger>
     </div>
   );
   const footerActions =
@@ -1181,7 +1190,6 @@ function UserTimelineRow({
           "flex justify-end",
           note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
           floatActions && "@min-[37rem]:hidden",
-          ACTIONS_REVEAL_CLASS_NAME,
         )}
       >
         {messageActions}
@@ -1416,10 +1424,7 @@ function UserTimelineRow({
         ) : null}
         {floatActions ? (
           <div
-            className={cn(
-              "absolute end-full top-1/2 me-2 hidden w-max max-w-[calc(20cqw-0.5rem)] -translate-y-1/2 @min-[37rem]:flex",
-              ACTIONS_REVEAL_CLASS_NAME,
-            )}
+            className="absolute end-full top-1/2 me-2 hidden w-max max-w-[calc(20cqw-0.5rem)] -translate-y-1/2 @min-[37rem]:flex"
           >
             {messageActions}
           </div>
@@ -1439,7 +1444,7 @@ function UserTimelineRow({
 
 // An open tooltip sets aria-describedby on its trigger; hovering its portaled popup ends group-hover.
 const ACTIONS_REVEAL_CLASS_NAME =
-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100";
+  "opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100 has-[[aria-describedby]]:opacity-100";
 
 function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
