@@ -6,19 +6,18 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ProviderLockButton } from "./ProviderLockButton";
+import { useProviderLock } from "./providerLocks";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
-import {
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { cn } from "~/lib/utils";
 import { resolveComposerTraitsInput } from "./composerProviderState";
@@ -151,6 +150,7 @@ export function ComposerControlsBar(props: {
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
+  const providerLock = useProviderLock(routeThreadRef.threadId);
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
     provider: selectedProvider,
@@ -210,7 +210,7 @@ export function ComposerControlsBar(props: {
           ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
           : selectedModelForPickerWithCustomFallback
       }
-      lockedProvider={lockedProvider}
+      lockedProvider={providerLock ?? lockedProvider}
       lockedContinuationGroupKey={lockedContinuationGroupKey}
       instanceEntries={providerInstanceEntries}
       keybindings={keybindings}
@@ -268,6 +268,14 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      {multipleModelSelections === null && !providerCatalogPending ? (
+        <ProviderLockButton
+          threadId={routeThreadRef.threadId}
+          locked={providerLock}
+          selected={selectedProvider}
+          size={controlSize}
+        />
+      ) : null}
       {composerModelPicker}
 
       <>

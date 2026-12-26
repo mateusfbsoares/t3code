@@ -1,4 +1,4 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -40,6 +40,10 @@ export type ChatShortcutCommands = Partial<Record<KeybindingCommand, ChatShortcu
 
 /** Window-level commands the main chat still runs while focus is in its side chat pane. */
 const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "chat.focusMain",
+  "rightPanel.focus",
+  "rightPanel.nextTab",
+  "rightPanel.previousTab",
   "rightPanel.toggle",
   "rightPanel.close",
   "rightPanel.toggleMaximized",
@@ -49,13 +53,17 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "chat.find",
   "thread.copyReference",
   "thread.toggleRead",
+  "thread.settle",
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
   "thread.previousTurn",
   "thread.nextTurn",
+  "thread.scrollDown",
+  "thread.scrollUp",
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -107,6 +115,11 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
     : null;
 }
 
+/** The side chat pane that receives keys now, or null when they go to the main chat. */
+export function focusedSideChatPane(doc: Document): Element | null {
+  return sideChatOwnerFor(doc.activeElement);
+}
+
 function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
@@ -141,6 +154,8 @@ interface ChatShortcutsInput {
   readonly commands: ChatShortcutCommands;
   /** Handles commands not in `commands`, such as project scripts. */
   readonly fallback: (command: KeybindingCommand) => ChatShortcutHandler | undefined;
+  /** Takes an Escape that would stop the thread when there is nothing to stop. */
+  readonly leaveOnEscape?: (event: KeyboardEvent) => boolean;
 }
 
 /**
@@ -197,6 +212,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       findStepRef.current?.(step);
     } else {
       if (!input.threadFindKey) return false;
+      // Unfiltered, so commands handled by other listeners also keep the key.
+      const boundCommand = resolveChatShortcutCommand(
+        event,
+        input.keybindings,
+        input.scriptKeybindings,
+        { context },
+      );
+      if (boundCommand !== null) return false;
       const query = selectedThreadFindQuery(doc, input.threadFindKey);
       if (!query) return false;
       setThreadFindSelection(input.threadFindKey, query);
@@ -235,14 +258,17 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
-      const claimsCiteSelection =
-        (event.view?.document ?? document).querySelector(
-          '[data-assistant-cite-action="enabled"]',
-        ) !== null &&
-        resolveShortcutCommand(event, keybindings, { context: shortcutContext }) ===
-          "chat.citeSelection";
+      const eventDocument = event.view?.document ?? document;
+      const selectionCommand = resolveShortcutCommand(event, keybindings, {
+        context: shortcutContext,
+      });
+      const claimsSelectionAction =
+        (selectionCommand === "chat.citeSelection" &&
+          eventDocument.querySelector('[data-assistant-cite-action="enabled"]') !== null) ||
+        (selectionCommand === "chat.askInSideChat" &&
+          eventDocument.querySelector('[data-assistant-side-chat-action="enabled"]') !== null);
       if (
-        !claimsCiteSelection &&
+        !claimsSelectionAction &&
         !shortcutContext.terminalFocus &&
         !shortcutContext.previewFocus &&
         !shortcutContext.modelPickerOpen &&
@@ -269,8 +295,14 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
       command === "rightPanel.toggleMaximized" ||
-      command === "terminal.toggle";
-    if (isBlockedByOpenLayer && doc.querySelector(OPEN_LAYER) !== null) return;
+      command === "terminal.toggle" ||
+      command === "diff.toggle" ||
+      command === "threadPanel.toggle";
+    if (isBlockedByOpenLayer) {
+      const selector =
+        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
+      if (doc.querySelector(selector)) return;
+    }
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
@@ -311,7 +343,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!pendingStops.current.delete(event) || owner.querySelector(ESCAPE_LAYER_SELECTOR)) return;
     const run = input.commands["thread.stop"];
     const terminalFocusOwner = getTerminalFocusOwner(owner);
-    if (!run || run({ event, terminalFocusOwner }) === false) return;
+    if (!run || run({ event, terminalFocusOwner }) === false) {
+      if (!input.leaveOnEscape?.(event)) return;
+    }
     popupOwners.delete(owner);
     event.preventDefault();
     event.stopPropagation();

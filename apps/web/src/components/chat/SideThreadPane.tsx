@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
@@ -12,15 +13,20 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  isOrchestrationV2WorkActive,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowUpRightIcon,
+  PencilIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useClosedViewStore } from "../../closedViewStore";
@@ -65,6 +71,8 @@ import {
   toSubagentElapsedInput,
 } from "./threadSubagentsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarThreadTitleLockButton } from "../sidebar/SidebarThreadTitleLockButton";
+import { lockManualThreadTitle, useThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 
 export function SubagentPaneHeader(props: {
   readonly title: string;
@@ -100,6 +108,7 @@ export function SubagentPaneHeader(props: {
       >
         {props.title}
       </h2>
+      <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
       {props.trailing}
       {props.onOpenInMainView ? (
         <SharedTooltipTrigger
@@ -124,6 +133,19 @@ export function SubagentPaneHeader(props: {
       ) : null}
     </div>
   );
+}
+
+/**
+ * Leaves focus in the pane when its chat goes away under the user. Focus dropped to the page would
+ * move to the main composer, along with the rest of the sentence.
+ */
+function keepFocusInPane(chat: HTMLDivElement) {
+  const pane = chat.closest<HTMLElement>("[data-side-chat-pane]");
+  return () => {
+    if (!chat.contains(chat.ownerDocument.activeElement)) return;
+    // After the commit, when the pane can take focus. A closed pane is detached and takes none.
+    queueMicrotask(() => pane?.focus({ preventScroll: true }));
+  };
 }
 
 /**
@@ -193,13 +215,20 @@ export default function SideThreadPane(props: {
       : parentRef;
   const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
-  const kind = sideThreadKindOf(threadMeta) ?? "subagent";
+  const liveKind = sideThreadKindOf(threadMeta);
+  // A deleted thread takes its data with it, so the tab remembers what it showed.
+  const [shownKind, setShownKind] = useState(liveKind);
+  if (liveKind !== null && liveKind !== shownKind) setShownKind(liveKind);
+  const kind = liveKind ?? shownKind ?? "subagent";
   const isSideChat = kind === "side-chat";
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
   );
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
     reportFailure: false,
@@ -250,7 +279,7 @@ export default function SideThreadPane(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not delete the side chat`,
-        ...(error instanceof Error ? { description: error.message } : {}),
+        description: thrownErrorMessage(error, m),
       });
     }
   };
@@ -331,7 +360,7 @@ export default function SideThreadPane(props: {
   const showSubagentElapsed =
     subagentTiming !== null && deriveSubagentElapsedMs(subagentTiming, 0) !== null;
 
-  const title =
+  const rawTitle =
     thread === null
       ? isSideChat
         ? gt`Side chat`
@@ -339,18 +368,118 @@ export default function SideThreadPane(props: {
       : isSideChat
         ? thread.title
         : formatSubagentDisplayTitle(thread.title);
+  const summaryTitle = useThreadSummaryTitle(parentRef.environmentId, isSideChat ? threadId : null);
+  const title = isSideChat ? (summaryTitle ?? rawTitle) : rawTitle;
+  const parentShell = useQuietThreadShell(ownerParentRef);
+  const parentSummaryTitle = useThreadSummaryTitle(
+    ownerParentRef.environmentId,
+    ownerParentRef.threadId,
+  );
+  const parentTitle =
+    ownerParentRef.threadId !== threadId
+      ? (parentSummaryTitle ?? parentShell?.title ?? null)
+      : null;
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const startRename = () => {
+    if (!canOperate || shell === null) return;
+    setRenameDraft(title);
+    setRenaming(true);
+  };
+  const commitRename = () => {
+    setRenaming(false);
+    const trimmed = renameDraft.trim();
+    if (!canOperate || trimmed.length === 0 || trimmed === title.trim()) return;
+    void updateThreadMetadata({
+      environmentId: parentRef.environmentId,
+      input: { threadId, title: trimmed },
+    }).then((result) => {
+      if (result._tag === "Success") {
+        lockManualThreadTitle(parentRef.environmentId, threadId);
+      } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Failed to rename side chat`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+        });
+      }
+    });
+  };
 
   return (
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      className="flex h-full min-h-0 flex-col"
+      // A click on the title or a gap focuses this pane, so keys go to this chat.
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col outline-none"
     >
       {isSideChat ? (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
-            {title}
-          </h2>
+          {!poppedOut && parentTitle ? (
+            <>
+              <span
+                className="max-w-[34%] shrink-0 truncate text-3xs text-muted-foreground"
+                title={parentTitle}
+                dir={textDirection(parentTitle)}
+              >
+                {parentTitle}
+              </span>
+              <span aria-hidden className="shrink-0 text-3xs text-muted-foreground/50">
+                /
+              </span>
+            </>
+          ) : null}
+          {renaming ? (
+            <input
+              type="text"
+              autoFocus
+              aria-label={gt`Side chat title`}
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenaming(false);
+                }
+              }}
+              className="min-w-0 flex-1 rounded-sm border border-ring bg-background px-1.5 py-0.5 text-xs font-medium text-foreground outline-none"
+            />
+          ) : (
+            <div className="group/title flex min-w-0 flex-1 items-center gap-1">
+              <h2
+                onDoubleClick={startRename}
+                title={canOperate ? gt`Double-click to rename side chat` : title}
+                className="min-w-0 truncate text-xs font-medium text-foreground"
+                dir={textDirection(title)}
+              >
+                {title}
+              </h2>
+              {canOperate && shell !== null ? (
+                <button
+                  type="button"
+                  aria-label={gt`Rename title`}
+                  onClick={startRename}
+                  className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/title:opacity-100"
+                >
+                  <PencilIcon className="size-2.5" />
+                </button>
+              ) : null}
+            </div>
+          )}
+          <SidebarThreadTitleLockButton
+            environmentId={parentRef.environmentId}
+            threadId={threadId}
+            threadTitle={rawTitle}
+            displayTitle={title}
+            disabled={!canOperate || shell === null}
+          />
+          <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
           <SharedTooltipTrigger
             render={
               <Button
@@ -418,7 +547,11 @@ export default function SideThreadPane(props: {
                   {showSubagentElapsed && subagentTiming !== null ? (
                     <>
                       <span aria-hidden>·</span>
-                      <AgentElapsed agent={subagentTiming} compact />
+                      <AgentElapsed
+                        environmentId={parentRef.environmentId}
+                        agent={subagentTiming}
+                        compact
+                      />
                     </>
                   ) : null}
                 </span>
@@ -476,12 +609,15 @@ export default function SideThreadPane(props: {
       ) : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
-            <ChatView
-              environmentId={parentRef.environmentId}
-              threadId={threadId}
-              routeKind="server"
-              embedded={props.parentPanel}
-            />
+            <div ref={keepFocusInPane} className="contents">
+              <ChatView
+                environmentId={parentRef.environmentId}
+                threadId={threadId}
+                routeKind="server"
+                embedded={props.parentPanel}
+                onCloseTab={props.onClose}
+              />
+            </div>
           </ComposerHandleContext>
         </BackgroundThreadContext>
       )}

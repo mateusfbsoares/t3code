@@ -1,13 +1,10 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import {
-  CommandId,
-  type ModelSelection,
-  type RuntimeMode,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
@@ -27,10 +24,12 @@ import {
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { optionalRecording } from "../../lib/uiContextBoundary";
+import { publishUiContext, uiContextTracker } from "../../lib/uiContextTracker";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { startPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -44,6 +43,7 @@ export type SideChatMessage = Pick<
 > & {
   readonly titleSeed: string;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
+  readonly uiContext?: string | null;
 };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
@@ -87,6 +87,7 @@ export function useSideChat(input: {
   const start = async (
     threadRef: ScopedThreadRef,
     content: SideChatStart,
+    openPanel: ReturnType<typeof startPanelOpen>,
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { message, draft } = content;
@@ -127,7 +128,7 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, commandId, turnKey);
-      useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+      openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
       return true;
     }
     // Stored before sending so a reload while the fork is in flight still resends it.
@@ -160,7 +161,7 @@ export function useSideChat(input: {
     }
     // A reused fork-only side chat not yet loaded at the retry may turn out to have its own run.
     if (reused !== null && sideChatHasStarted(sideChat)) {
-      return start(threadRef, content, false);
+      return start(threadRef, content, openPanel, false);
     }
     // A recovered fork may belong to another client even if it still has no messages.
     const discard = () => {
@@ -183,9 +184,20 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, draftAttachments: _draftAttachments, ...turnMessage } = message;
+      const { titleSeed, draftAttachments: _draftAttachments, uiContext, ...turnMessage } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
+      const contextForSideChat =
+        uiContext ??
+        optionalRecording("formatting", () => uiContextTracker.peekFormattedContext()) ??
+        null;
+      optionalRecording("formatting", () =>
+        publishUiContext({
+          threadId: targetThreadId,
+          prompt: turnMessage.text,
+          context: contextForSideChat,
+        }),
+      );
 
       unconfirmedForks.write(threadRef, { targetThreadId, commandId: turnId, messageId }, turnKey);
       const turn = await startThreadTurn({
@@ -211,19 +223,20 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, turnId, turnKey);
+      optionalRecording("reset", () => uiContextTracker.reset());
     } else {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
-    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
+    openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
     return true;
   };
   const begin = async (content: SideChatStart) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, content).finally(() => {
+    return start(threadRef, content, startPanelOpen()).finally(() => {
       pendingRef.current = false;
     });
   };

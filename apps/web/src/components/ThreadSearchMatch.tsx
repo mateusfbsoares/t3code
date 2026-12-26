@@ -6,12 +6,17 @@ import {
   type SearchMatchHint,
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
-import { textDirection } from "~/textDirection";
+import { cn } from "~/lib/utils";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 
 /** `text` with each range in semibold foreground. */
-function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
+function HighlightedSearchText(props: {
+  text: string;
+  ranges: ReadonlyArray<SearchRange>;
+  direction: ReturnType<typeof textDirection>;
+}) {
   return (
-    <bdi dir={textDirection(props.text)}>
+    <bdi className="min-w-0 truncate" dir={props.direction}>
       {splitSearchText(props.text, props.ranges).map((part) =>
         part.highlighted ? (
           <mark className="bg-transparent font-semibold text-foreground" key={part.start}>
@@ -30,32 +35,68 @@ export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
   const gt = useGT();
   const messages = useMessages();
   return (
-    <span className="truncate text-xs text-muted-foreground/85">
-      <span className="text-muted-foreground/70">
+    <span className="flex min-w-0 gap-1 text-xs text-muted-foreground/85">
+      <span className="shrink-0 text-muted-foreground/70">
         {gt`${{ label: searchMatchHintLabel(props.hint.field, messages) }}:`}
-      </span>{" "}
-      <HighlightedSearchText text={props.hint.text} ranges={props.hint.ranges} />
+      </span>
+      <HighlightedSearchText
+        text={props.hint.text}
+        ranges={props.hint.ranges}
+        direction={textDirection(props.hint.text)}
+      />
     </span>
   );
 }
 
 export function ThreadSearchMatchExcerpt(props: {
   match: {
-    readonly source: "user" | "assistant";
+    readonly source: "user" | "assistant" | "title" | "description";
     readonly snippet: string;
     readonly query: string;
+    readonly prompt?: string | undefined;
   };
 }) {
-  const isUser = props.match.source === "user";
-  return (
-    <span className="truncate text-xs text-muted-foreground/85">
-      <span className={isUser ? "text-info-foreground" : "text-success-foreground"}>
-        {isUser ? <T>You:</T> : <T>Agent:</T>}
-      </span>{" "}
+  const source = props.match.source;
+  const label = {
+    user: <T>You:</T>,
+    assistant: <T>Agent:</T>,
+    title: <T>Previous title:</T>,
+    description: <T>Description:</T>,
+  };
+  const answerLine = (
+    <span className="flex min-w-0 gap-1 text-xs text-muted-foreground/85">
+      <span
+        className={cn(
+          "shrink-0",
+          source === "user" && "text-info-foreground",
+          source === "assistant" && "text-muted-foreground/70",
+        )}
+      >
+        {label[source]}
+      </span>
       <HighlightedSearchText
         text={props.match.snippet}
         ranges={findSearchTokenRanges(props.match.snippet, props.match.query)}
+        direction={markdownProseDirection(props.match.snippet)}
       />
     </span>
   );
+  if (source === "assistant" && props.match.prompt) {
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className="flex min-w-0 gap-1 text-xs text-muted-foreground/85">
+          <span className="shrink-0 text-info-foreground">
+            <T>You:</T>
+          </span>
+          <HighlightedSearchText
+            text={props.match.prompt}
+            ranges={findSearchTokenRanges(props.match.prompt, props.match.query)}
+            direction={markdownProseDirection(props.match.prompt)}
+          />
+        </span>
+        {answerLine}
+      </span>
+    );
+  }
+  return answerLine;
 }
