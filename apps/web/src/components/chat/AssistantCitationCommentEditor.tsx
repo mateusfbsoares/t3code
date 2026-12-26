@@ -49,6 +49,7 @@ export type AssistantCitationSpeechTarget = {
 
 export function AssistantCitationCommentEditor({
   citation,
+  initialDraft,
   inputRef,
   speechTarget,
   dictation,
@@ -60,6 +61,7 @@ export function AssistantCitationCommentEditor({
   editorRef,
 }: {
   citation: AssistantCitation;
+  initialDraft?: string | undefined;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
   dictation?: Parameters<typeof useTextFieldSpeech>[0]["handedOver"];
@@ -72,7 +74,7 @@ export function AssistantCitationCommentEditor({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const [comment, setComment] = useState(initialDraft ?? citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
