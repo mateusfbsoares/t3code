@@ -269,6 +269,7 @@ import {
 } from "./sidebar/routeReveal";
 import {
   clearSidebarThreadHighlight,
+  consumeLocateWhenOpened,
   consumeSidebarOpenedByLocate,
   locateSidebarThread,
   LOCATE_SIDEBAR_THREAD_EVENT,
@@ -2274,6 +2275,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     window.addEventListener(LOCATE_SIDEBAR_THREAD_EVENT, requestLocate);
     return () => window.removeEventListener(LOCATE_SIDEBAR_THREAD_EVENT, requestLocate);
   }, [requestLocate]);
+  useEffect(() => {
+    if (consumeLocateWhenOpened(routeRevealKey)) requestLocate();
+  }, [requestLocate, routeRevealKey]);
 
   // Wait for scope, tab and expansion changes to commit before measuring the row.
   useLayoutEffect(() => {

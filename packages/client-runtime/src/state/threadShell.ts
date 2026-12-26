@@ -69,6 +69,50 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
+const PROMOTED_SIDE_CHATS_KEY = "t3code:promoted-side-chats:v1";
+
+const readPromotedSideChats = (): ReadonlySet<string> => {
+  try {
+    const stored: unknown = JSON.parse(
+      globalThis.localStorage?.getItem(PROMOTED_SIDE_CHATS_KEY) ?? "[]",
+    );
+    return new Set(Array.isArray(stored) ? (stored as Array<string>) : []);
+  } catch {
+    return new Set();
+  }
+};
+
+/**
+ * Side chats moved into their own thread on this device. The server still has each one as a side
+ * chat, so only the lists built here treat it as a thread of its own.
+ */
+export const promotedSideChatsAtom = Atom.writable(
+  (get) => {
+    const target = globalThis as {
+      addEventListener?: (type: string, listener: (event: { key: string | null }) => void) => void;
+      removeEventListener?: (
+        type: string,
+        listener: (event: { key: string | null }) => void,
+      ) => void;
+    };
+    // Another window of the app promoted one.
+    const onStorage = (event: { key: string | null }) => {
+      if (event.key === PROMOTED_SIDE_CHATS_KEY) get.setSelf(readPromotedSideChats());
+    };
+    target.addEventListener?.("storage", onStorage);
+    get.addFinalizer(() => target.removeEventListener?.("storage", onStorage));
+    return readPromotedSideChats();
+  },
+  (context, ids: ReadonlySet<string>) => {
+    try {
+      globalThis.localStorage?.setItem(PROMOTED_SIDE_CHATS_KEY, JSON.stringify([...ids]));
+    } catch {
+      // Kept for this session only.
+    }
+    context.setSelf(ids);
+  },
+).pipe(Atom.keepAlive, Atom.withLabel("promoted-side-chats"));
+
 /**
  * Whether a thread shows under its parent rather than in thread lists: a
  * subagent, a side chat, or a task a linked environment delegated here whose parent the
@@ -604,11 +648,29 @@ export function createEnvironmentThreadShellAtoms(input: {
     return phased;
   };
 
+  const promotedCopies = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
+  const asOwnThread = (thread: OrchestrationV2ThreadShell) => {
+    let copy = promotedCopies.get(thread);
+    if (!copy) {
+      const { sideChat: _sideChat, ...lineage } = thread.lineage;
+      promotedCopies.set(thread, (copy = { ...thread, lineage }));
+    }
+    return copy;
+  };
+
   // One copy for each thread, so rows keep their identity between snapshots.
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
       let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
+      const promoted = get(promotedSideChatsAtom);
+      if (promoted.size > 0 && threads.some((thread) => promoted.has(thread.id))) {
+        threads = threads.map((thread) =>
+          thread.lineage.sideChat === true && promoted.has(thread.id)
+            ? asOwnThread(thread)
+            : thread,
+        );
+      }
       if (
         !get(input.threadGroupsEnabledAtom(environmentId)) &&
         threads.some((thread) => thread.group)

@@ -3,6 +3,19 @@ export const RESTORE_SIDEBAR_VISIBILITY_EVENT = "t3code:restore-sidebar-visibili
 
 let sidebarOpenedByLocate = false;
 
+let locateWhenOpened: string | null = null;
+
+/** Locates the thread with this key in the sidebar as soon as it is the open one. */
+export function locateSidebarThreadWhenOpened(key: string): void {
+  locateWhenOpened = key;
+}
+
+export function consumeLocateWhenOpened(key: string | null): boolean {
+  if (key === null || key !== locateWhenOpened) return false;
+  locateWhenOpened = null;
+  return true;
+}
+
 export function markSidebarOpenedByLocate(opened: boolean): void {
   sidebarOpenedByLocate = opened;
 }

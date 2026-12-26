@@ -43,6 +43,8 @@ import {
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { promoteSideChat } from "../../state/promotedSideChats";
+import { locateSidebarThreadWhenOpened } from "../sidebar/locateThread";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -245,6 +247,18 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
+  };
+
+  const moveToOwnThread = () => {
+    if (!canAddToChat) return;
+    promoteSideChat(threadRef);
+    // Without a main view to move to, the tab just closes.
+    if (props.onOpenInMainView) {
+      locateSidebarThreadWhenOpened(scopedThreadKey(threadRef));
+      props.onOpenInMainView();
+    } else {
+      useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+    }
   };
 
   const deleteSideChat = async () => {
@@ -497,6 +511,24 @@ export default function SideThreadPane(props: {
                 : gt`Available after the first message.`
             }
             side="bottom"
+          />
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Move to its own thread`}
+                aria-disabled={!canAddToChat || undefined}
+                onClick={moveToOwnThread}
+              >
+                <ArrowUpRightIcon />
+              </Button>
+            }
+            label={
+              canAddToChat ? gt`Move to its own thread` : gt`Available after the first message.`
+            }
+            side="bottom"
+            delay={0}
           />
           <Button
             variant="ghost"

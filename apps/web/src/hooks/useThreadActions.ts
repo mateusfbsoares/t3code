@@ -1,3 +1,4 @@
+import { promotedSideChatTitles } from "../state/promotedSideChats";
 import {
   gitCommandErrorDetail,
   markedTextEnglish,
@@ -364,6 +365,26 @@ function threadOperationFailure(target: ScopedThreadRef, m: M) {
       );
 }
 
+/** The server still takes promoted side chats with their parent, so ask before it does. */
+async function confirmPromotedSideChats(target: ScopedThreadRef, action: "delete" | "archive") {
+  const titles = promotedSideChatTitles(target);
+  const api = readLocalApi();
+  if (titles.length === 0) return true;
+  if (!api) return false;
+  const confirmed = await settlePromise(() =>
+    api.dialogs.confirm(
+      [
+        action === "delete"
+          ? "This also permanently deletes threads you moved out of this one:"
+          : "This also archives threads you moved out of this one, unless they are working:",
+        ...titles.map((title) => `- ${title}`),
+      ].join("\n"),
+      { variant: action === "delete" ? "destructive" : "default" },
+    ),
+  );
+  return confirmed._tag === "Success" && confirmed.value;
+}
+
 export function useThreadActions() {
   const m = useMessages();
   const archiveThreadMutation = useOrchestrationCommand(threadEnvironment.archive, {
@@ -528,6 +549,10 @@ export function useThreadActions() {
       );
     }
 
+    if (!(await confirmPromotedSideChats(threadRef, "archive"))) {
+      return AsyncResult.failure(Cause.interrupt());
+    }
+
     const currentRouteThreadRef = getCurrentRouteThreadRef();
     const shouldNavigateToDraft =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
@@ -583,6 +608,10 @@ export function useThreadActions() {
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
+    // Asked even with delete confirmation off: the promoted threads cannot be brought back.
+    if (!(await confirmPromotedSideChats(target, "delete"))) {
+      return AsyncResult.failure(Cause.interrupt());
+    }
     const liveResolved = resolveThreadTarget(target);
     const archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
     const resolved =
