@@ -1,6 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
@@ -19,12 +20,14 @@ import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
+  resolveSideChatsStatusPresentation,
   resolveThreadStatusPresentation,
   SidebarProviderSingleIcon,
   SidebarProviderStack,
   ThreadStateTime,
   TopStatusIcon,
   useSidebarThreadModel,
+  WorkingSideChatList,
   type SidebarProviderEntry,
 } from "./SidebarThreadRow";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
@@ -60,6 +63,7 @@ export function SidebarThreadTabs({
   onSelect,
   onOpenThread,
   onUnarchiveThread,
+  onOpenSideChat,
   onSnoozeThread,
   onUnsnoozeThread,
 }: {
@@ -72,6 +76,7 @@ export function SidebarThreadTabs({
   onSelect: (tab: SidebarTab) => void;
   onOpenThread: (thread: EnvironmentThreadShell) => void;
   onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
+  onOpenSideChat?: (thread: EnvironmentThreadShell, sideChatId: ThreadId) => void;
   onSnoozeThread?: (
     thread: EnvironmentThreadShell,
     preset: Pick<SnoozePreset, "snoozedUntil">,
@@ -215,6 +220,14 @@ export function SidebarThreadTabs({
                             setPreviewed(null);
                             onOpenThread(thread);
                           }}
+                          onOpenSideChat={
+                            onOpenSideChat
+                              ? (sideChatId) => {
+                                  setPreviewed(null);
+                                  onOpenSideChat(thread, sideChatId);
+                                }
+                              : undefined
+                          }
                         />
                         {value === "archived" ? (
                           <button
@@ -255,6 +268,7 @@ function PreviewThread({
   onUnsnooze,
   onSnoozePickerOpenChange,
   onOpen,
+  onOpenSideChat,
 }: {
   thread: EnvironmentThreadShell;
   projectName: string | null;
@@ -265,14 +279,16 @@ function PreviewThread({
   onUnsnooze?: (() => void) | undefined;
   onSnoozePickerOpenChange?: ((open: boolean) => void) | undefined;
   onOpen: () => void;
+  onOpenSideChat?: ((sideChatId: ThreadId) => void) | undefined;
 }) {
   const gt = useGT();
-  const status = resolveThreadStatusPresentation(gt, {
-    status: resolveThreadListRowStatus(thread),
-    goal: thread.goal?.status === "active",
-    woke: false,
-    unread: false,
-  });
+  const status =
+    resolveThreadStatusPresentation(gt, {
+      status: resolveThreadListRowStatus(thread),
+      goal: thread.goal?.status === "active",
+      woke: false,
+      unread: false,
+    }) ?? resolveSideChatsStatusPresentation(gt, thread.workingSideChats?.length ?? 0);
   const lines = useThreadLines(thread);
   const displayTitle = lines.title ?? thread.title;
   const resolvedModel = useSidebarThreadModel(thread, providerEntryByInstanceId);
@@ -386,6 +402,9 @@ function PreviewThread({
         >
           {lines.description}
         </span>
+      ) : null}
+      {onOpenSideChat ? (
+        <WorkingSideChatList thread={thread} onOpen={onOpenSideChat} className="ms-3 -me-1.5" />
       ) : null}
     </div>
   );
