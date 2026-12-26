@@ -3376,7 +3376,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "discard": {
             // The menu may outlive draft promotion; discarding then would strand the send.
             const current = useComposerDraftStore.getState().getDraftSession(draftId);
-            if (current && !current.promotedTo) discardComposerDraft(draftId);
+            if (current && !current.promotedTo) {
+              const wasOpen = router.state.location.pathname === `/draft/${draftId}`;
+              discardComposerDraft(
+                draftId,
+                wasOpen
+                  ? () => void router.navigate({ to: "/draft/$draftId", params: { draftId } })
+                  : undefined,
+              );
+            }
             return;
           }
         }
