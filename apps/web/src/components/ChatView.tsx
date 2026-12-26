@@ -4287,6 +4287,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
+              canLocateInSidebar={!poppedOut}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null

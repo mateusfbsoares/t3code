@@ -173,3 +173,46 @@ it("uses the open thread's actions and offers the existing snooze choices", asyn
     .element(screen.getByRole("button", { name: "Snooze thread" }))
     .not.toBeInTheDocument();
 });
+
+it("offers no locate button on a new thread", async () => {
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("draft")}
+      activeThreadTitle="New thread"
+      isServerThread={false}
+      canLocateInSidebar
+      activeProject={null}
+      originTitle={null}
+      originDescription={null}
+      onOpenOrigin={() => {}}
+      rightPanelOpen={false}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Locate thread in sidebar" }))
+    .not.toBeInTheDocument();
+});
+
+it("places the locate button to the left of snooze in the header actions", async () => {
+  threadShell.mockReturnValue({ archivedAt: null, settledOverride: null });
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="Locate me"
+      isServerThread
+      canLocateInSidebar
+      activeProject={null}
+      originTitle={null}
+      originDescription={null}
+      onOpenOrigin={() => {}}
+      rightPanelOpen={false}
+    />,
+  );
+  const actions = screen.container.querySelector("[data-header-triage-actions]");
+  const labels = [...(actions?.querySelectorAll("button") ?? [])].map((button) =>
+    button.getAttribute("aria-label"),
+  );
+  expect(labels.slice(0, 2)).toEqual(["Locate thread in sidebar", "Snooze thread"]);
+});

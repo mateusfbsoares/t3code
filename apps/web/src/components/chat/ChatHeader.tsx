@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ArchiveIcon, CheckIcon, ChevronDownIcon, ClockIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, ChevronDownIcon, ClockIcon, LocateFixedIcon } from "lucide-react";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   canSnooze,
@@ -66,6 +66,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { LOCATE_SIDEBAR_THREAD_EVENT } from "../sidebar/locateThread";
 import { HeaderThreadNotices } from "./HeaderThreadNotices";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -75,6 +76,7 @@ interface ChatHeaderProps {
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
+  canLocateInSidebar?: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
   originTitle: string | null;
@@ -107,6 +109,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadTitle,
   activeThreadLinkOrigin,
   isServerThread,
+  canLocateInSidebar,
   activeProject,
   originTitle,
   originDescription,
@@ -132,6 +135,8 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  // A new thread has no sidebar row to locate.
+  const showLocate = isServerThread && canLocateInSidebar === true;
   const displayThreadTitle =
     useThreadSummaryTitle(activeThreadEnvironmentId, activeThreadId) ?? activeThreadTitle;
   const canOperateThread = useEnvironmentScope(
@@ -233,6 +238,7 @@ export const ChatHeader = memo(function ChatHeader({
     originTitle,
     interfaceFont,
     isRenamingTitle,
+    showLocate,
     showSnooze,
     showArchive,
     showSettle,
@@ -540,8 +546,25 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
-          {renamingTitle === null && (showSnooze || showArchive || showSettle) ? (
+          {renamingTitle === null && (showLocate || showSnooze || showArchive || showSettle) ? (
             <div data-header-triage-actions className="flex shrink-0 items-center pl-1">
+              {showLocate ? (
+                <SharedTooltipTrigger
+                  delay={0}
+                  side="bottom"
+                  label={gt`Locate thread in sidebar`}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={gt`Locate thread in sidebar`}
+                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      onClick={() => window.dispatchEvent(new Event(LOCATE_SIDEBAR_THREAD_EVENT))}
+                    />
+                  }
+                >
+                  <LocateFixedIcon aria-hidden className="size-3.5" />
+                </SharedTooltipTrigger>
+              ) : null}
               {(
                 [
                   { id: "snooze", show: showSnooze, label: gt`Snooze thread`, Icon: ClockIcon },

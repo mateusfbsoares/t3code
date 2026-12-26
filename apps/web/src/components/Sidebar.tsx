@@ -267,6 +267,13 @@ import {
   type SidebarRouteReveal,
   useActiveRowReveal,
 } from "./sidebar/routeReveal";
+import {
+  clearSidebarThreadHighlight,
+  consumeSidebarOpenedByLocate,
+  locateSidebarThread,
+  LOCATE_SIDEBAR_THREAD_EVENT,
+  RESTORE_SIDEBAR_VISIBILITY_EVENT,
+} from "./sidebar/locateThread";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
@@ -296,6 +303,7 @@ import {
   subgroupCollapseKey,
   subgroupItemKey,
   subgroupOf,
+  toggleSubgroup,
   useSubgroupStore,
 } from "../lib/threadSubgroups";
 import {
@@ -1317,6 +1325,27 @@ function planSidebarSubgroupDrop(input: {
   };
 }
 
+type LocateRestoreSnapshot = {
+  readonly key: string;
+  readonly sidebarWasOpen: boolean;
+  readonly tab: SidebarTab;
+  readonly scrollTop: number;
+  readonly searchQuery: string;
+  readonly searchFocused: boolean;
+  readonly searchRevealed: boolean;
+  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly projectScopeKeys: readonly string[];
+  changedEnvironmentFilter: boolean;
+  changedProjectScope: boolean;
+  changedSearch: boolean;
+  changedTab: boolean;
+  openedGroup: { readonly section: SidebarSection; readonly groupId: string } | null;
+  openedSubgroup: { readonly groupId: string; readonly name: string } | null;
+  openedFolder: SidebarProjectSnapshot | null;
+  scrolled: boolean;
+  locatedTab: SidebarTab | null;
+};
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1580,6 +1609,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : routeUtilityPathname === null
         ? null
         : `page:${routeUtilityPathname}`);
+
+  const [locateRequest, setLocateRequest] = useState<{ readonly key: string } | null>(null);
+  const [restoreRequest, setRestoreRequest] = useState<{ readonly key: string } | null>(null);
+  const completedLocate = useRef<typeof locateRequest>(null);
+  const activeLocateSnapshotRef = useRef<LocateRestoreSnapshot | null>(null);
+  const locateRestoreRef = useRef<LocateRestoreSnapshot | null>(null);
+  if (locateRequest && locateRequest.key !== routeRevealKey) setLocateRequest(null);
+  if (restoreRequest && restoreRequest.key !== routeRevealKey) setRestoreRequest(null);
 
   // History, the palette and links can open a thread the scope hides or the list
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
@@ -2059,7 +2096,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // Draft rows sit above the threads, so jumps and traversal reach them first.
   // Search hides them, so they drop out while it is open.
-  const listedDraftIds = showThreadList && inboxTab ? draftIds : EMPTY_DRAFT_IDS;
+  const locateDraft =
+    routeDraftIdForRows !== null && locateRequest?.key === `draft:${routeDraftIdForRows}`;
+  const listedDraftIds =
+    !showThreadList || !inboxTab
+      ? EMPTY_DRAFT_IDS
+      : locateDraft && !draftIds.includes(routeDraftIdForRows)
+        ? [routeDraftIdForRows, ...draftIds]
+        : draftIds;
   const draftIdByRowKey = new Map<string, DraftId>(listedDraftIds.map((id) => [`draft:${id}`, id]));
   // As in a closed group, only the open thread keeps its place in a closed subgroup.
   const orderedRowKeys = [
@@ -2164,6 +2208,272 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     changeThreadSearch("");
   };
+  useEffect(() => {
+    if (activeLocateSnapshotRef.current && activeLocateSnapshotRef.current.key !== routeRevealKey) {
+      activeLocateSnapshotRef.current = null;
+    }
+    const saved = locateRestoreRef.current;
+    if (!saved) return;
+    if (
+      saved.key !== routeRevealKey ||
+      ((!locateRequest || locateRequest === completedLocate.current) &&
+        !restoreRequest &&
+        saved.locatedTab !== null &&
+        (saved.locatedTab !== tab || !showThreadList))
+    ) {
+      locateRestoreRef.current = null;
+    }
+  }, [locateRequest, restoreRequest, routeRevealKey, showThreadList, tab]);
+  const requestLocate = useStableCallback(() => {
+    if (!routeRevealKey) return;
+    const saved = locateRestoreRef.current;
+    if (
+      saved &&
+      saved.key === routeRevealKey &&
+      showThreadList &&
+      (saved.locatedTab === null || saved.locatedTab === tab)
+    ) {
+      locateRestoreRef.current = null;
+      activeLocateSnapshotRef.current = saved;
+      consumeSidebarOpenedByLocate();
+      if (sidebarContentRef.current) clearSidebarThreadHighlight(sidebarContentRef.current);
+      setRestoreRequest({ key: routeRevealKey });
+      return;
+    }
+    locateRestoreRef.current = null;
+    setRestoreRequest(null);
+    const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+      "[data-slot=scroll-area-viewport]",
+    );
+    activeLocateSnapshotRef.current = {
+      key: routeRevealKey,
+      sidebarWasOpen: !consumeSidebarOpenedByLocate(),
+      tab,
+      scrollTop: viewport?.scrollTop ?? 0,
+      searchQuery: threadSearchQuery,
+      searchFocused,
+      searchRevealed,
+      excludedEnvironmentIds: new Set(excludedEnvironmentIds),
+      projectScopeKeys: [...projectScopeKeys],
+      changedEnvironmentFilter: false,
+      changedProjectScope: false,
+      changedSearch: threadSearchQuery !== "" || searchFocused || searchRevealed,
+      changedTab: false,
+      openedGroup: null,
+      openedSubgroup: null,
+      openedFolder: null,
+      scrolled: false,
+      locatedTab: null,
+    };
+    changeThreadSearch("");
+    setSearchFocused(false);
+    setSearchRevealed(false);
+    setLocateRequest({ key: routeRevealKey });
+  });
+  useEffect(() => {
+    window.addEventListener(LOCATE_SIDEBAR_THREAD_EVENT, requestLocate);
+    return () => window.removeEventListener(LOCATE_SIDEBAR_THREAD_EVENT, requestLocate);
+  }, [requestLocate]);
+
+  // Wait for scope, tab and expansion changes to commit before measuring the row.
+  useLayoutEffect(() => {
+    if (
+      !locateRequest ||
+      locateRequest.key !== routeRevealKey ||
+      locateRequest === completedLocate.current ||
+      !showThreadList
+    )
+      return;
+    const { key } = locateRequest;
+    const snapshot = activeLocateSnapshotRef.current;
+    const target = key.startsWith("draft:")
+      ? routeDraftThread
+      : (allThreads.find((thread) => threadShellKey(thread) === key) ??
+        archivedThreads.find((thread) => threadShellKey(thread) === key));
+    if (target && excludedEnvironmentIds.has(target.environmentId)) {
+      if (snapshot) snapshot.changedEnvironmentFilter = true;
+      const next = new Set(excludedEnvironmentIds);
+      next.delete(target.environmentId);
+      changeEnvironmentFilter(next);
+      return;
+    }
+    if (
+      target &&
+      scopedProjectKeys &&
+      !scopedProjectKeys.has(`${target.environmentId}:${target.projectId}`)
+    ) {
+      if (snapshot) snapshot.changedProjectScope = true;
+      const group = scopeGroups.find((candidate) =>
+        candidate.memberProjectRefs.some(
+          (ref) => ref.environmentId === target.environmentId && ref.projectId === target.projectId,
+        ),
+      );
+      setPersistedProjectScopeKeys(group ? [...projectScopeKeys, group.projectKey] : []);
+      return;
+    }
+
+    const section = sectionByThreadKey.get(key);
+    let destination: SidebarTab | undefined;
+    if (key.startsWith("draft:") || section === "active" || section === "pinned") {
+      destination = "inbox";
+    } else if (target && "archivedAt" in target && target.archivedAt !== null) {
+      destination = "archived";
+    } else {
+      destination = section;
+    }
+    if (!destination) return;
+    if (destination !== tab) {
+      if (snapshot) snapshot.changedTab = true;
+      setTab(destination);
+      return;
+    }
+
+    const outline = outlines.get(key);
+    const member = threadByKey.get(key);
+    const subgroup =
+      member && outline && tab !== "settled" ? subgroupOf(member, subgroupByThread) : null;
+    const folder =
+      !outline && section === "active"
+        ? projectFolders?.find((candidate) =>
+            candidate.threads.some((thread) => threadShellKey(thread) === key),
+          )
+        : undefined;
+    if (outline?.collapsed) {
+      if (snapshot) snapshot.openedGroup = { section: outline.section, groupId: outline.group.id };
+      toggleGroup(outline.section, outline.group.id);
+    }
+    if (
+      subgroup !== null &&
+      outline &&
+      closedSubgroups.includes(subgroupCollapseKey(outline.group.id, subgroup))
+    ) {
+      if (snapshot) snapshot.openedSubgroup = { groupId: outline.group.id, name: subgroup };
+      toggleSubgroup(outline.group.id, subgroup);
+    }
+    if (folder?.collapsed) {
+      if (snapshot) snapshot.openedFolder = folder.group;
+      toggleProjectFolder(folder.group);
+    }
+
+    const rowKeys: [string, ...string[]] = [key];
+    if (outline) {
+      rowKeys.push(outline.id);
+      if (subgroup !== null)
+        rowKeys.push(subgroupItemKey(outline.section, outline.group.id, subgroup));
+    }
+    if (folder) rowKeys.push(sidebarFolderRowId(folder.group.projectKey));
+    const frame = requestAnimationFrame(() => {
+      const content = sidebarContentRef.current;
+      const result = content ? locateSidebarThread(content, rowKeys) : false;
+      if (result) {
+        completedLocate.current = locateRequest;
+        if (routeReveal.pendingKey === key) routeReveal.pendingKey = null;
+        if (snapshot) {
+          snapshot.locatedTab = destination;
+          if (result === "scrolled") snapshot.scrolled = true;
+          const didChange =
+            !snapshot.sidebarWasOpen ||
+            snapshot.changedSearch ||
+            snapshot.changedEnvironmentFilter ||
+            snapshot.changedProjectScope ||
+            snapshot.changedTab ||
+            snapshot.openedGroup !== null ||
+            snapshot.openedSubgroup !== null ||
+            snapshot.openedFolder !== null ||
+            snapshot.scrolled;
+          locateRestoreRef.current = didChange ? snapshot : null;
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // Restore the sidebar to its pre-locate state when Locate is clicked a second time.
+  useLayoutEffect(() => {
+    if (!restoreRequest || restoreRequest.key !== routeRevealKey) return;
+    const snapshot = activeLocateSnapshotRef.current;
+    if (!snapshot || snapshot.key !== routeRevealKey) {
+      setRestoreRequest(null);
+      return;
+    }
+    if (snapshot.openedSubgroup) {
+      const { groupId, name } = snapshot.openedSubgroup;
+      if (!closedSubgroups.includes(subgroupCollapseKey(groupId, name))) {
+        toggleSubgroup(groupId, name);
+        return;
+      }
+    }
+    if (snapshot.openedGroup) {
+      const { section, groupId } = snapshot.openedGroup;
+      const outline = outlines.get(snapshot.key);
+      if (
+        outline &&
+        !outline.collapsed &&
+        outline.section === section &&
+        outline.group.id === groupId
+      ) {
+        toggleGroup(section, groupId);
+        return;
+      }
+    }
+    if (snapshot.openedFolder) {
+      const folderGroup = snapshot.openedFolder;
+      const folder = projectFolders?.find(
+        (candidate) => candidate.group.projectKey === folderGroup.projectKey,
+      );
+      if (folder && !folder.collapsed) {
+        toggleProjectFolder(folderGroup);
+        return;
+      }
+    }
+    if (snapshot.changedEnvironmentFilter) {
+      const sameEnvs =
+        excludedEnvironmentIds.size === snapshot.excludedEnvironmentIds.size &&
+        [...snapshot.excludedEnvironmentIds].every((id) => excludedEnvironmentIds.has(id));
+      if (!sameEnvs) {
+        changeEnvironmentFilter(snapshot.excludedEnvironmentIds);
+        return;
+      }
+    }
+    if (snapshot.changedProjectScope) {
+      const sameScope =
+        projectScopeKeys.length === snapshot.projectScopeKeys.length &&
+        snapshot.projectScopeKeys.every((key, index) => projectScopeKeys[index] === key);
+      if (!sameScope) {
+        setPersistedProjectScopeKeys([...snapshot.projectScopeKeys]);
+        return;
+      }
+    }
+    if (snapshot.changedTab && tab !== snapshot.tab) {
+      setTab(snapshot.tab);
+      return;
+    }
+    if (snapshot.changedSearch) {
+      if (
+        threadSearchQuery !== snapshot.searchQuery ||
+        searchFocused !== snapshot.searchFocused ||
+        searchRevealed !== snapshot.searchRevealed
+      ) {
+        changeThreadSearch(snapshot.searchQuery);
+        setSearchFocused(snapshot.searchFocused);
+        setSearchRevealed(snapshot.searchRevealed);
+        return;
+      }
+    }
+    const frame = requestAnimationFrame(() => {
+      const viewport = sidebarContentRef.current?.closest<HTMLElement>(
+        "[data-slot=scroll-area-viewport]",
+      );
+      if (viewport) viewport.scrollTop = snapshot.scrollTop;
+      if (!snapshot.sidebarWasOpen) {
+        window.dispatchEvent(new Event(RESTORE_SIDEBAR_VISIBILITY_EVENT));
+      }
+      activeLocateSnapshotRef.current = null;
+      setRestoreRequest((current) => (current === restoreRequest ? null : current));
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   const selectThreadSearchResult = useStableCallback((thread: EnvironmentThreadShell) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     const ref = scopeThreadRef(thread.environmentId, thread.id);
@@ -4893,7 +5203,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
                           isActive={routeRowThreadKey === threadKey}
-                          revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
+                          revealRef={
+                            routeRowThreadKey === threadKey && locateRequest?.key !== threadKey
+                              ? revealActiveRow
+                              : undefined
+                          }
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}

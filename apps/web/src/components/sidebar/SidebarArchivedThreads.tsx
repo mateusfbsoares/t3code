@@ -1,3 +1,4 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useGT } from "gt-react";
 import { ArchiveRestoreIcon, CheckIcon } from "lucide-react";
@@ -60,6 +61,7 @@ function ArchivedThreadRow({
   return (
     <div
       role="button"
+      data-sidebar-row={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
       tabIndex={0}
       title={gt`Open (stays archived)`}
       onClick={onOpen}

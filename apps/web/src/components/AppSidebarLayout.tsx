@@ -45,6 +45,11 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import {
+  LOCATE_SIDEBAR_THREAD_EVENT,
+  markSidebarOpenedByLocate,
+  RESTORE_SIDEBAR_VISIBILITY_EVENT,
+} from "./sidebar/locateThread";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -333,7 +338,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // Wrapped fills the window under the dialogs, where this control would sit on top of it.
   const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, open, openMobile, setOpen, setOpenMobile, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -389,6 +394,31 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       unsubscribe?.();
     };
   }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+
+  useEffect(() => {
+    if (!showSidebar) return;
+    const revealSidebar = () => {
+      if (isMobile) {
+        if (!openMobile) {
+          markSidebarOpenedByLocate(true);
+          setOpenMobile(true);
+        }
+      } else if (!open) {
+        markSidebarOpenedByLocate(true);
+        setOpen(true);
+      }
+    };
+    const restoreSidebar = () => {
+      if (isMobile) setOpenMobile(false);
+      else setOpen(false);
+    };
+    window.addEventListener(LOCATE_SIDEBAR_THREAD_EVENT, revealSidebar);
+    window.addEventListener(RESTORE_SIDEBAR_VISIBILITY_EVENT, restoreSidebar);
+    return () => {
+      window.removeEventListener(LOCATE_SIDEBAR_THREAD_EVENT, revealSidebar);
+      window.removeEventListener(RESTORE_SIDEBAR_VISIBILITY_EVENT, restoreSidebar);
+    };
+  }, [isMobile, open, openMobile, setOpen, setOpenMobile, showSidebar]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.

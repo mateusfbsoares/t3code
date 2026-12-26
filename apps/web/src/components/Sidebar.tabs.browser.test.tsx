@@ -17,8 +17,10 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { assignSubgroupIn, toggleSubgroup } from "../lib/threadSubgroups";
 import { makeThreadFixture } from "../test-fixtures";
 import Sidebar from "./Sidebar";
+import { LOCATE_SIDEBAR_THREAD_EVENT } from "./sidebar/locateThread";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock("../state/entities", { spy: true });
@@ -500,4 +502,120 @@ it("also lists the waiting group's working threads in the inbox", async () => {
   expect(heading?.textContent).toMatch(/1$/);
   await screen.getByRole("tab", { name: "Working 1" }).click();
   await expect.element(screen.getByText("Waiting member", { exact: true })).toBeVisible();
+});
+
+it("locates the open working thread, expands its group and subgroup, and restores the sidebar on a second click", async () => {
+  setup();
+  const group = { id: "locate-working", name: "Locate group" };
+  const member = thread("Locate me", { group, ...running });
+  const threadRef = scopeThreadRef(environmentId, member.id);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+  assignSubgroupIn([member], group.id, "Locate subgroup");
+  toggleSubgroup(group.id, "Locate subgroup");
+  const collapseKey = "t3code:sidebar:collapsed-groups";
+  window.localStorage.setItem(collapseKey, JSON.stringify([group.id]));
+  const inboxFillers = Array.from({ length: 25 }, (_, index) => thread(`Inbox filler ${index}`));
+  const workingFillers = Array.from({ length: 35 }, (_, index) =>
+    thread(`Filler ${index}`, running),
+  );
+  vi.mocked(useQuietThreadShells).mockReturnValue([...inboxFillers, ...workingFillers, member]);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex h-64 w-80 flex-col bg-sidebar">
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  const viewport = screen.container.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!;
+  const locate = () => window.dispatchEvent(new Event(LOCATE_SIDEBAR_THREAD_EVENT));
+  const highlighted = () =>
+    [...screen.container.querySelectorAll("[data-sidebar-row]")].filter((row) =>
+      row.getAnimations().some((animation) => animation.id === "sidebar-thread-location"),
+    );
+  const scroll = vi.spyOn(viewport, "scrollBy");
+  try {
+    await expect
+      .element(screen.getByRole("tab", { name: "Inbox 25" }))
+      .toHaveAttribute("aria-selected", "true");
+    viewport.scrollTop = 180;
+    const savedScrollTop = viewport.scrollTop;
+    expect(savedScrollTop).toBeGreaterThan(0);
+
+    // First click locates the thread in Working and expands its group and subgroup.
+    locate();
+    await expect
+      .element(screen.getByRole("tab", { name: "Working 36" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect
+      .element(screen.getByRole("button", { name: /^Locate group/ }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(screen.getByRole("button", { name: /^Locate subgroup/ }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => highlighted().length).toBe(3);
+
+    // Second click restores the prior tab, scroll position, and collapsed group/subgroup state.
+    locate();
+    await expect
+      .element(screen.getByRole("tab", { name: "Inbox 25" }))
+      .toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => viewport.scrollTop).toBe(savedScrollTop);
+    await expect.poll(() => highlighted().length).toBe(0);
+
+    // Switching manually to Working shows both group and subgroup were collapsed again.
+    await screen.getByRole("tab", { name: "Working 36" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: /^Locate group/ }))
+      .toHaveAttribute("aria-expanded", "false");
+
+    // Locating again re-expands both, and a far scroll uses the bounded-motion path.
+    locate();
+    await expect
+      .element(screen.getByRole("button", { name: /^Locate group/ }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(screen.getByRole("button", { name: /^Locate subgroup/ }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => highlighted().length).toBe(3);
+
+    // Clicking Inbox then Working clears the restore snapshot so locate runs fresh.
+    await screen.getByRole("tab", { name: "Inbox 25" }).click();
+    await screen.getByRole("tab", { name: "Working 36" }).click();
+    const row = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="local:Locate me"]',
+    )!;
+    const offset =
+      row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
+    const farTop = offset > viewport.scrollHeight / 2 ? 0 : viewport.scrollHeight;
+    viewport.scrollTop = farTop;
+    const actualFarTop = viewport.scrollTop;
+    scroll.mockClear();
+    locate();
+    await expect.poll(() => scroll.mock.calls[0]?.[0]).toMatchObject({ behavior: "instant" });
+    // Second click after a scroll-only locate restores the previous scroll position.
+    locate();
+    await expect.poll(() => viewport.scrollTop).toBe(actualFarTop);
+
+    // When the thread is already visible and nothing changes, locate highlights without scrolling.
+    locate();
+    await expect.poll(() => highlighted().length).toBe(3);
+    // Clear restore snapshot by switching tab and returning with the row already in view.
+    const visibleTop = viewport.scrollTop;
+    await screen.getByRole("tab", { name: "Inbox 25" }).click();
+    await screen.getByRole("tab", { name: "Working 36" }).click();
+    viewport.scrollTop = visibleTop;
+    scroll.mockClear();
+    locate();
+    await expect.poll(() => highlighted().length).toBe(3);
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    expect(scroll).not.toHaveBeenCalled();
+    expect(viewport.scrollTop).toBe(visibleTop);
+  } finally {
+    scroll.mockRestore();
+    assignSubgroupIn([member], group.id, null);
+    window.localStorage.removeItem(collapseKey);
+  }
 });
