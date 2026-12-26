@@ -78,6 +78,7 @@ const threadShell = vi.hoisted(() => ({
   snoozedUntil: null as string | null,
   projectId: "project",
   environmentId: "undo-env",
+  lineage: { sideChat: false, relationshipToParent: null as string | null },
   session: null,
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
@@ -142,6 +143,7 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  threadShell.lineage = { sideChat: false, relationshipToParent: null };
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -261,6 +263,20 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
+  it.each([
+    { name: "reopens the thread that was open", sideChat: false, open: true, opened: 1 },
+    { name: "leaves a side chat where it is", sideChat: true, open: true, opened: 0 },
+    { name: "leaves a thread that was not open", sideChat: false, open: false, opened: 0 },
+  ])("undoing a settle $name", async ({ sideChat, open, opened }) => {
+    router.state.matches[0]!.params = open ? { ...target } : {};
+    threadShell.lineage = { sideChat, relationshipToParent: null };
+    await useThreadActions().settleThread(target);
+    expect(router.navigate).not.toHaveBeenCalled();
+    await currentUndo()();
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    expect(router.navigate).toHaveBeenCalledTimes(opened);
+  });
+
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";

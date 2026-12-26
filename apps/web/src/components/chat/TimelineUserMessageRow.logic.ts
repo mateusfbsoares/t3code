@@ -8,11 +8,13 @@ import { mSource, msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import type { MessageResolver } from "~/i18n/messages";
 import { asKnownContextRecord } from "~/lib/composerContextRecords";
+import { isUiContextFile } from "~/lib/uiContextTracker";
 
 export function userMessageFileLabel(
   file: Pick<ChatFileAttachment, "name" | "source">,
   resolve: MessageResolver = mSource,
 ) {
+  if (isUiContextFile(file)) return resolve(msg("UI context"));
   return file.source?._tag === "pasted-text" ? resolve(msg("Pasted text")) : file.name;
 }
 
