@@ -78,6 +78,7 @@ import {
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
   WORKSPACE_MISSING_ERROR_CODE,
+  startedAsSideChat,
 } from "@t3tools/contracts/orchestrationV2";
 import { orchestratorMcpQuestionBlocksSend } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, type ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -883,6 +884,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pull-request.sync":
     case "thread.title.regeneration.complete":
     case "thread.workspace.move":
+    case "thread.side-chat.promote":
     case "thread.project.adopt-folder":
     case "thread.runtime-mode.set":
     case "thread.interaction-mode.set":
@@ -7537,6 +7539,73 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  // Emitted as a metadata update so clients and older servers read it without a new event type.
+  const dispatchSideChatPromote = Effect.fn("Orchestrator.dispatchSideChatPromote")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.side-chat.promote" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const reject = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} ${cause}`,
+      });
+    const projection = yield* projectionStore
+      .getThreadRecords(command.threadId, ["runs"])
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const thread = projection.thread;
+    const { sideChat, ...lineage } = thread.lineage;
+    if (thread.deletedAt !== null) return yield* reject("is deleted.");
+    if (sideChat !== true || lineage.parentThreadId === null) {
+      return yield* reject("is not a side chat.");
+    }
+    if (thread.archivedAt !== null) return yield* reject("is archived.");
+    // The first message delivers the parent's context, which needs the side chat lineage.
+    if (projection.runs.length === 0) return yield* reject("has no messages yet.");
+    const parent = yield* projectionStore
+      .findThread(lineage.parentThreadId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+        ),
+      );
+    const group =
+      thread.group == null &&
+      parent !== null &&
+      parent.deletedAt === null &&
+      canShareGroup(parent) &&
+      (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
+        ? (parent.group ?? undefined)
+        : undefined;
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.metadata-updated",
+      threadId: command.threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...thread,
+        ...(group === undefined ? {} : { group }),
+        ...(thread.settledOverride === "settled"
+          ? { settledOverride: "active", settledAt: null, unsettledAt: now }
+          : {}),
+        lineage: {
+          ...lineage,
+          promotedSideChat: true,
+          sideChatContextThreadId: lineage.parentThreadId,
+        },
+        updatedAt: now,
+      },
+    });
+  });
+
   // A turn keeps the modes it started with, so a thread lowered since can hold a broader one.
   // A turn that recorded none is taken as unrestricted.
   const turnStartedModes = (
@@ -11012,7 +11081,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ?.providerTurnId ??
           undefined);
     const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+      pendingForkTransfer !== undefined && startedAsSideChat(projection.thread.lineage);
     // Opened during the parent's first turn: the digest is the whole context.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
@@ -19804,6 +19873,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
+      case "thread.side-chat.promote":
+        yield* dispatchSideChatPromote(command, events);
+        break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
@@ -20724,6 +20796,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const locked = threadDispatch.withLock(command.sourceThreadId, dispatch);
       // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
       return yield* command.sideChat === true ? locked : threadDispatch.withDeletionLock(locked);
+    }
+    // Its parent's delete or archive takes side chats, so promotion waits for either to finish.
+    if (command.type === "thread.side-chat.promote") {
+      const parentThreadId = (yield* findThread(command.threadId))?.lineage.parentThreadId;
+      if (parentThreadId != null) return yield* threadDispatch.withLock(parentThreadId, dispatch);
     }
     if (
       command.type === "thread.delete" ||

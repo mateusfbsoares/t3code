@@ -1278,6 +1278,17 @@ export const forkSideChat = Effect.fn("EnvironmentCommands.forkSideChat")(functi
   );
 });
 
+/** Turns a side chat into its own thread. Running turns carry on. */
+export const promoteSideChat = Effect.fn("EnvironmentCommands.promoteSideChat")(function* (
+  input: ThreadCommandInput,
+) {
+  return yield* dispatch({
+    type: "thread.side-chat.promote",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+  });
+});
+
 export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(function* (
   input: MergeThreadBackInput,
 ) {

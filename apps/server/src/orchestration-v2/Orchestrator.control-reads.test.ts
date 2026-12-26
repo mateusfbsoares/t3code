@@ -21,6 +21,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
@@ -5232,5 +5233,69 @@ it.effect("a wake reads a delegated child's history only to join an open follow-
     });
     assert.equal((yield* send("joins-owner", "wake")).delegatedTaskId, first.delegatedTaskId);
     assert.lengthOf(yield* tasks, 4);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("promotes a side chat into its own thread that its source no longer takes", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId } = yield* forkSourceThread();
+    const sideChatId = ThreadId.make("thread:promoted-side-chat");
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("open-side-chat"),
+      sourceThreadId: threadId,
+      targetThreadId: sideChatId,
+      sourcePoint: { type: "latest_stable" },
+      sideChat: true,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const promote = (id: string) =>
+      orchestrator.dispatch({
+        type: "thread.side-chat.promote",
+        commandId: CommandId.make(id),
+        threadId: sideChatId,
+      });
+    // Before the first message, the parent's context has not reached the side chat.
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(promote("promote-unused"))));
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-side-chat"),
+      threadId: sideChatId,
+      messageId: MessageId.make("message:side-chat"),
+      text: "What changed?",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const before = yield* projections.getThreadProjection(sideChatId);
+
+    // The side chat's turn is still running.
+    yield* promote("promote");
+
+    const after = yield* projections.getThreadProjection(sideChatId);
+    assert.isUndefined(after.thread.lineage.sideChat);
+    assert.deepInclude(after.thread.lineage, {
+      parentThreadId: threadId,
+      promotedSideChat: true,
+      sideChatContextThreadId: threadId,
+    });
+    assert.isTrue(isListedThreadLineage(after.thread.lineage));
+    // Its timeline does not grow the parent's history.
+    assert.deepEqual(
+      after.visibleTurnItems.map((row) => row.item.id),
+      before.visibleTurnItems.map((row) => row.item.id),
+    );
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(promote("promote-again"))));
+
+    yield* orchestrator.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("delete-source"),
+      threadId,
+    });
+    assert.isNull((yield* projections.getThreadProjection(sideChatId)).thread.deletedAt);
   }).pipe(Effect.provide(layerTest)),
 );

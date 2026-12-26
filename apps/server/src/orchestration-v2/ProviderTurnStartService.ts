@@ -27,6 +27,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  startedAsSideChat,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyCodexManagedError,
@@ -1264,7 +1265,7 @@ export const layer: Layer.Layer<
                     slashCommandMessageIds.has(source.userMessageId))),
             )));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
-        projection.thread.lineage.sideChat === true &&
+        startedAsSideChat(projection.thread.lineage) &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>

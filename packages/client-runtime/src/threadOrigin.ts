@@ -56,7 +56,9 @@ export function resolveThreadOrigin(
     threadId: ScopedThreadRef["threadId"],
   ): ThreadOrigin => ({ kind, ref: { environmentId, threadId }, title: null });
   const { lineage } = thread;
-  const contextThreadId = sideChatContextThreadId(lineage);
+  // A promoted side chat is a fork in its own right, not something shown beside its source.
+  const contextThreadId =
+    lineage.promotedSideChat === true ? null : sideChatContextThreadId(lineage);
   if (contextThreadId !== null) return here("side-chat", contextThreadId);
   if (lineage.relationshipToParent === "subagent" && lineage.parentThreadId !== null) {
     return here("subagent", lineage.parentThreadId);

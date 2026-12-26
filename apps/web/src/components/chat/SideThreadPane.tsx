@@ -35,7 +35,12 @@ import {
   type ThreadSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  waitForSideChatPromotion,
+} from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -219,6 +224,13 @@ export default function SideThreadPane(props: {
   );
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const promoteSideChat = useAtomCommand(threadEnvironment.promoteSideChat, {
+    reportFailure: false,
+  });
+  const supportsPromotion =
+    useAtomValue(serverEnvironment.configValueAtom(parentRef.environmentId))?.environment
+      .capabilities.sideChatPromotion === true;
+  const [promoting, setPromoting] = useState(false);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
     reportFailure: false,
   });
@@ -234,6 +246,32 @@ export default function SideThreadPane(props: {
       .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
         insertAtCaret: false,
       });
+  };
+
+  const promote = async () => {
+    if (!canOperate || !canAddToChat || promoting) return;
+    setPromoting(true);
+    const result = await promoteSideChat({
+      environmentId: parentRef.environmentId,
+      input: { threadId },
+    });
+    if (result._tag === "Success") {
+      await waitForSideChatPromotion(threadRef);
+      setPromoting(false);
+      // Without a main view to move to, the tab just closes.
+      if (props.onOpenInMainView) props.onOpenInMainView();
+      else useRightPanelStore.getState().closeSurface(parentRef, surface.id);
+      return;
+    }
+    setPromoting(false);
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not move the side chat to its own thread`,
+        description: thrownErrorMessage(error, m),
+      });
+    }
   };
 
   const deleteSideChat = async () => {
@@ -396,6 +434,25 @@ export default function SideThreadPane(props: {
             }
             side="bottom"
           />
+          {supportsPromotion ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={gt`Move to its own thread`}
+                  aria-disabled={!canOperate || !canAddToChat || promoting || undefined}
+                  onClick={() => void promote()}
+                >
+                  <ArrowUpRightIcon />
+                </Button>
+              }
+              label={
+                canAddToChat ? gt`Move to its own thread` : gt`Available after the first message.`
+              }
+              side="bottom"
+            />
+          ) : null}
           <Button
             variant="ghost"
             size="icon-xs"

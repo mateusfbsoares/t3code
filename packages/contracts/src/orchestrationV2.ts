@@ -261,6 +261,8 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   sideChat: Schema.optional(Schema.Boolean),
   /** On a regular fork of a side chat, the thread that supplied the side chat's context. */
   sideChatContextThreadId: Schema.optional(ThreadId),
+  /** A side chat the user moved out into its own thread. */
+  promotedSideChat: Schema.optional(Schema.Boolean),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
@@ -268,6 +270,14 @@ export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLin
 
 export const sideChatContextThreadId = (lineage: OrchestrationV2AppThreadLineage) =>
   lineage.sideChat === true ? lineage.parentThreadId : (lineage.sideChatContextThreadId ?? null);
+
+/**
+ * Whether the thread began as a side chat: its timeline holds only its own rows, and the fork
+ * handoff, not inherited history, carries the parent's context. Stays true after promotion.
+ */
+export const startedAsSideChat = (
+  lineage: Pick<OrchestrationV2AppThreadLineage, "sideChat" | "promotedSideChat">,
+): boolean => lineage.sideChat === true || lineage.promotedSideChat === true;
 
 /**
  * Subagents and side chats live inside their parent's view, and a workflow run's agent steps
@@ -4180,6 +4190,11 @@ export const OrchestrationV2Command = Schema.Union([
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.side-chat.promote"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.merge_back"),
