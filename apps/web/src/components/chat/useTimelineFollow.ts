@@ -1,5 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type MessageId, type RunId } from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
 import {
@@ -38,7 +38,7 @@ import { resolveTimelineIsAtEnd, type MessagesTimelineRow } from "./MessagesTime
 import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
 import { releaseChatTimelineAnchor } from "../ChatView.logic";
 import type { Dispatch, RefObject } from "react";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
@@ -151,7 +151,11 @@ interface TimelineFollowInput {
   readonly routeThreadKey: string;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
-  readonly serverProjection: ThreadStructure | null;
+  readonly detailLoaded: boolean;
+  /** User messages and question cards; held through tool calls. */
+  readonly conversationRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
+  /** Every row while a message is anchored, else empty: only the anchor reads work rows. */
+  readonly workRows: ReadonlyArray<ThreadStructureVisibleTurnItem>;
   readonly threadStatus: EnvironmentThreadStatus;
   readonly activeActivityRun: ReturnType<typeof deriveThreadActivityRun>;
   readonly activeRunningTurnId: RunId | null;
@@ -211,7 +215,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     routeThreadKey,
     activeThreadKey,
     isServerThread,
-    serverProjection,
+    detailLoaded,
+    conversationRows,
     threadStatus,
     activeActivityRun,
     timelineAnchorMessageId,
@@ -302,13 +307,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     observedRun.threadKey === activeThreadKey &&
     activeActivityRun !== null &&
     observedRun.runId !== activeActivityRun.runId
-      ? serverProjection?.visibleTurnItems.find(
+      ? conversationRows.find(
           (row) => row.item.type === "user_message" && row.item.runId === activeActivityRun.runId,
         )
       : undefined;
   const runObservation = observeTimelineRun(observedRun, {
     threadKey: activeThreadKey,
-    hydrated: !isServerThread || (serverProjection !== null && threadStatus === "live"),
+    hydrated: !isServerThread || (detailLoaded && threadStatus === "live"),
     runId: activeActivityRun?.runId ?? null,
     queued: activeActivityRun?.status === "queued",
     messageId:
