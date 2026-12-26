@@ -6,6 +6,12 @@ import {
 import { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
+  DELAYED_CTRL_SIDE_CHAT_MS,
+  flashCitedRange,
+  SHIFT_CITE_EVENT,
+  type ShiftCiteDetail,
+} from "~/lib/shiftCite";
+import {
   type MouseEvent,
   use,
   useEffect,
@@ -134,6 +140,123 @@ export function AssistantSelectionToolbar({
   useEffect(() => {
     if (!isWorking && toolbarRef.current) actionsRef.current?.selectionChanged();
   }, [isWorking]);
+
+  const delayedSideChatCleanupRef = useRef<(() => void) | null>(null);
+  const handleShiftCite = useEffectEvent((event: Event) => {
+    if (!viewport || hiddenThread) return;
+    const { sideChat } = (event as CustomEvent<ShiftCiteDetail>).detail;
+    const captured = captureAssistantTextSelection(viewport, view.getSelection());
+    const messageId = captured?.source.dataset.assistantCitationSource;
+    if (
+      !captured ||
+      !messageId ||
+      !isSelectionRectVisible(captured.range.getBoundingClientRect(), [
+        viewport.getBoundingClientRect(),
+      ])
+    ) {
+      return;
+    }
+    const citation: AssistantCitation = {
+      version: 1,
+      ...threadRef,
+      messageId: MessageId.make(messageId),
+      ...captured.selector,
+    };
+    if (citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) return;
+
+    delayedSideChatCleanupRef.current?.();
+    delayedSideChatCleanupRef.current = null;
+
+    if (sideChat) {
+      const rangeSnapshot = captured.range.cloneRange();
+      if (!onAskInSideChat?.(citation)) return;
+      view.getSelection()?.removeAllRanges();
+      actionsRef.current?.cancel();
+      setSelection(null);
+      flashCitedRange(view, captured.source, rangeSnapshot);
+      return;
+    }
+
+    const rangeSnapshot = captured.range.cloneRange();
+    const sourceAnchor: AssistantCitationSourceAnchor = {
+      source: captured.source,
+      range: captured.range,
+      viewport,
+    };
+    if (!onCite?.(citation, sourceAnchor)) return;
+    view.getSelection()?.removeAllRanges();
+    actionsRef.current?.cancel();
+    setSelection(null);
+
+    if (!onAskInSideChat) return;
+    const expiresAt = performance.now() + DELAYED_CTRL_SIDE_CHAT_MS;
+    const controller = new AbortController();
+    let ctrlDown = false;
+    const disarm = () => {
+      controller.abort();
+      if (delayedSideChatCleanupRef.current === disarm) {
+        delayedSideChatCleanupRef.current = null;
+      }
+    };
+    const opts = { capture: true, signal: controller.signal };
+    view.addEventListener(
+      "keydown",
+      (keyEvent) => {
+        if (keyEvent.key === "Control") {
+          if (
+            !keyEvent.repeat &&
+            !keyEvent.altKey &&
+            !keyEvent.metaKey &&
+            !keyEvent.shiftKey &&
+            !keyEvent.isComposing &&
+            performance.now() <= expiresAt
+          ) {
+            ctrlDown = true;
+          } else if (!keyEvent.repeat) {
+            disarm();
+          }
+          return;
+        }
+        disarm();
+      },
+      opts,
+    );
+    view.addEventListener(
+      "keyup",
+      (keyEvent) => {
+        if (keyEvent.key !== "Control" || !ctrlDown) return;
+        disarm();
+        const editor = view.document.querySelector<HTMLElement>(
+          '[data-citation-comment-editor="true"]',
+        );
+        const textarea = editor?.querySelector<HTMLTextAreaElement>("textarea");
+        if (editor && textarea && textarea.value === "") {
+          editor.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+          );
+          if (onAskInSideChat(citation)) {
+            flashCitedRange(view, captured.source, rangeSnapshot);
+          }
+        }
+      },
+      opts,
+    );
+    view.addEventListener("pointerdown", disarm, opts);
+    view.addEventListener("blur", disarm, { signal: controller.signal });
+    delayedSideChatCleanupRef.current = disarm;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Shift-selection auto-cite events on this document
+  useEffect(() => {
+    if (!viewport || hiddenThread) return;
+    const doc = view.document;
+    doc.addEventListener(SHIFT_CITE_EVENT, handleShiftCite);
+    return () => {
+      doc.removeEventListener(SHIFT_CITE_EVENT, handleShiftCite);
+      delayedSideChatCleanupRef.current?.();
+      delayedSideChatCleanupRef.current = null;
+    };
+  }, [hiddenThread, view, viewport]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange and keydown to track text selections in the viewport
   useEffect(() => {

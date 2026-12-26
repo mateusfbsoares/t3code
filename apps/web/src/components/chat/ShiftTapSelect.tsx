@@ -1,6 +1,7 @@
 import { use, useEffect } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { dispatchShiftCite } from "~/lib/shiftCite";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
   findClosestBlockRange,
@@ -28,6 +29,7 @@ export function ShiftTapSelect({ viewport }: { readonly viewport: HTMLElement | 
     let shiftDownAt: number | null = null;
     let shiftDownPoint: Point | null = null;
     let shiftDirty = false;
+    let ctrlUsed = false;
 
     const onPointerMove = (event: PointerEvent) => {
       const next = { x: event.clientX, y: event.clientY };
@@ -61,6 +63,7 @@ export function ShiftTapSelect({ viewport }: { readonly viewport: HTMLElement | 
       shiftDownAt = null;
       shiftDownPoint = null;
       shiftDirty = false;
+      ctrlUsed = false;
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -93,18 +96,23 @@ export function ShiftTapSelect({ viewport }: { readonly viewport: HTMLElement | 
       }
 
       if (event.key === "Shift") {
-        if (
-          !event.repeat &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.isComposing
-        ) {
+        if (!event.repeat && !event.metaKey && !event.altKey && !event.isComposing) {
           shiftDownAt = performance.now();
           shiftDownPoint = pointer;
           shiftDirty = false;
+          ctrlUsed = event.ctrlKey;
         } else {
           shiftDirty = true;
+        }
+        return;
+      }
+      if (event.key === "Control") {
+        if (shiftDownAt !== null) {
+          if (!event.metaKey && !event.altKey && !event.isComposing) {
+            ctrlUsed = true;
+          } else {
+            shiftDirty = true;
+          }
         }
         return;
       }
@@ -114,16 +122,17 @@ export function ShiftTapSelect({ viewport }: { readonly viewport: HTMLElement | 
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key !== "Shift" || shiftDownAt === null) return;
       const elapsed = performance.now() - shiftDownAt;
+      const sideChat = ctrlUsed || event.ctrlKey;
       const clean =
         !shiftDirty &&
         elapsed <= MAX_TAP_MS &&
-        !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
         !event.isComposing;
       shiftDownAt = null;
       shiftDownPoint = null;
       shiftDirty = false;
+      ctrlUsed = false;
       if (!clean) return;
       if (hasEditableInputSelection(doc)) return;
 
@@ -133,6 +142,7 @@ export function ShiftTapSelect({ viewport }: { readonly viewport: HTMLElement | 
       if (!range) return;
       selection.removeAllRanges();
       selection.addRange(range);
+      dispatchShiftCite(doc, { sideChat });
     };
 
     ownerWindow.addEventListener("pointermove", onPointerMove, { passive: true });

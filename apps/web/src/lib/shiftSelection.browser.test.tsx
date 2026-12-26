@@ -15,7 +15,7 @@ const threadRef = {
   threadId: ThreadId.make("thread"),
 };
 
-function Timeline() {
+function Timeline(props: { onCite?: () => boolean } = {}) {
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   return (
     <>
@@ -31,7 +31,7 @@ function Timeline() {
         viewport={viewport}
         isWorking={false}
         threadRef={threadRef}
-        onCite={() => true}
+        onCite={props.onCite ?? (() => false)}
       />
     </>
   );
@@ -206,9 +206,9 @@ it("puts back the earlier highlight on Escape, and keeps the new one for a short
   await move(...pointAt(0, 0), false);
   await userEvent.keyboard("{Shift>}");
   await move(...pointAt(0, 6));
-  await userEvent.keyboard("{Control>}");
+  await userEvent.keyboard("{Alt>}");
   await move(...pointAt(2, 6));
   expect(selected()).toBe("Line 0");
-  await userEvent.keyboard("{/Control}{/Shift}");
+  await userEvent.keyboard("{/Alt}{/Shift}");
   expect(selected()).toBe("Line 0");
 });

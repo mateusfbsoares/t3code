@@ -1,6 +1,7 @@
 import { isEditableFocused } from "./editableFocus";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import type { SelectionPoint } from "./selectionActions";
+import { dispatchShiftCite } from "./shiftCite";
 
 /** Movement that tells highlighting from a hand resting on the mouse while typing capitals. */
 const START_DISTANCE_PX = 8;
@@ -67,6 +68,7 @@ export function startShiftSelection(view: Window): () => void {
   let pointer: SelectionPoint | null = null;
   // Where the pointer was when Shift went down; null while Shift is up.
   let origin: SelectionPoint | null = null;
+  let ctrlUsed = false;
   let active: { anchor: Caret; undo: () => void; wheel: AbortController } | null = null;
 
   const announce = (detail: ShiftSelectionPhase) =>
@@ -101,17 +103,23 @@ export function startShiftSelection(view: Window): () => void {
 
   const stop = (release: SelectionPoint | null) => {
     origin = null;
+    ctrlUsed = false;
     if (!active) return;
     active.wheel.abort();
     active = null;
     announce({ phase: "end", release });
   };
-  const keep = () => {
+  const keep = (autoCite = false) => {
+    const wasActive = active !== null;
+    const sideChat = ctrlUsed;
     // A mouse selection takes focus from the composer too, so typing starts from there again.
-    if (active && isEditableFocused(doc.activeElement)) {
+    if (wasActive && isEditableFocused(doc.activeElement)) {
       (doc.activeElement as HTMLElement).blur();
     }
     stop(pointer);
+    if (wasActive && autoCite) {
+      dispatchShiftCite(doc, { sideChat });
+    }
   };
   const undo = () => {
     active?.undo();
@@ -130,7 +138,7 @@ export function startShiftSelection(view: Window): () => void {
 
   // Shift turns the wheel sideways. While highlighting, it scrolls on to more text instead.
   const onWheel = (event: WheelEvent) => {
-    if (!event.shiftKey || event.ctrlKey) return;
+    if (!event.shiftKey) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     const point = { x: event.clientX, y: event.clientY };
@@ -175,12 +183,19 @@ export function startShiftSelection(view: Window): () => void {
     "keydown",
     (event) => {
       if (event.key === "Shift") {
-        if (!event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) origin ??= pointer;
+        if (!event.repeat && !event.altKey && !event.metaKey) {
+          origin ??= pointer;
+          if (event.ctrlKey) ctrlUsed = true;
+        }
         return;
       }
       if (!origin) return;
+      if (event.key === "Control") {
+        if (!event.altKey && !event.metaKey) ctrlUsed = true;
+        return;
+      }
       if (event.ctrlKey || event.altKey || event.metaKey) {
-        keep();
+        keep(false);
         return;
       }
       if (active && event.key === "Escape") {
@@ -194,7 +209,7 @@ export function startShiftSelection(view: Window): () => void {
   view.addEventListener(
     "keyup",
     (event) => {
-      if (event.key === "Shift") keep();
+      if (event.key === "Shift") keep(true);
     },
     options,
   );
@@ -206,7 +221,7 @@ export function startShiftSelection(view: Window): () => void {
       if (!origin) return;
       if (event.buttons !== 0) return stop(null);
       // Another window can swallow the release of Shift.
-      if (!event.shiftKey) return keep();
+      if (!event.shiftKey) return keep(true);
       if (!active) {
         if (Math.hypot(pointer.x - origin.x, pointer.y - origin.y) < START_DISTANCE_PX) return;
         if (!start(origin)) {
