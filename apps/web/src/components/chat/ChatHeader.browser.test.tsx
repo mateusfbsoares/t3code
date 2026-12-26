@@ -41,6 +41,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 }));
 
 import { render } from "../../../test/render";
+import { registerSettleAndAdvance } from "../../settleAndAdvance";
 import { assignSubgroupIn } from "../../lib/threadSubgroups";
 import { ChatHeader } from "./ChatHeader";
 
@@ -164,6 +165,11 @@ it("uses the open thread's actions and offers the existing snooze choices", asyn
   await expect
     .element(screen.getByRole("button", { name: "Settle thread" }))
     .not.toBeInTheDocument();
+  const leave = vi.fn();
+  const unregister = registerSettleAndAdvance(leave);
+  await screen.getByRole("button", { name: "Close thread" }).click();
+  expect(leave).toHaveBeenCalledWith({ environmentId: "environment", threadId: "thread" });
+  unregister();
 
   threadShell.mockReturnValue({ archivedAt: "2026-12-25T12:00:00Z" });
   await screen.rerender(header("Archived thread"));

@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ArchiveIcon, CheckIcon, ClockIcon, LocateFixedIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, ClockIcon, LocateFixedIcon, XIcon } from "lucide-react";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   canSnooze,
@@ -24,6 +24,7 @@ import {
   QUEUED_TURN_START_GRACE_MS,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { useNowAfterDeadlines } from "../../hooks/useDeadline";
+import { settleAndAdvance } from "../../settleAndAdvance";
 import {
   memo,
   useEffect,
@@ -168,6 +169,9 @@ export const ChatHeader = memo(function ChatHeader({
   const showArchive = isActiveThread && canOperateThread && threadRuntimeCanArchive(thread.runtime);
   const showSettle =
     isActiveThread && canTriageThread && hasServerConfig && thread.settledOverride !== "settled";
+  // Takes the place of Settle: leaves the thread the way the settle key does.
+  const showClose =
+    isActiveThread && canTriageThread && hasServerConfig && thread.settledOverride === "settled";
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const originThreadRef =
     originThreadEnvironmentId !== undefined && originThreadId !== undefined
@@ -245,6 +249,7 @@ export const ChatHeader = memo(function ChatHeader({
     showSnooze,
     showArchive,
     showSettle,
+    showClose,
   ]);
   const renameCommittedRef = useRef(false);
   const titleButtonRef = useRef<HTMLButtonElement>(null);
@@ -547,7 +552,8 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
-          {renamingTitle === null && (showLocate || showSnooze || showArchive || showSettle) ? (
+          {renamingTitle === null &&
+          (showLocate || showSnooze || showArchive || showSettle || showClose) ? (
             <div data-header-triage-actions className="flex shrink-0 items-center pl-1">
               {showLocate ? (
                 <SharedTooltipTrigger
@@ -576,6 +582,7 @@ export const ChatHeader = memo(function ChatHeader({
                     Icon: ArchiveIcon,
                   },
                   { id: "settle", show: showSettle, label: gt`Settle thread`, Icon: CheckIcon },
+                  { id: "close", show: showClose, label: gt`Close thread`, Icon: XIcon },
                 ] as const
               ).map(({ id, show, label, Icon }) =>
                 show ? (
@@ -590,7 +597,10 @@ export const ChatHeader = memo(function ChatHeader({
                         aria-label={label}
                         aria-haspopup={id === "snooze" ? "menu" : undefined}
                         className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                        onClick={(event) => void runQuickAction(id, event)}
+                        onClick={(event) => {
+                          if (id !== "close") void runQuickAction(id, event);
+                          else settleAndAdvance(activeThreadRef);
+                        }}
                       />
                     }
                   >
