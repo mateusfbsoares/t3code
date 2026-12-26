@@ -177,7 +177,8 @@ export function attachTimelineViewport(
           isInSideChatPane(scrollNode))) ||
       event.isComposing ||
       event.altKey ||
-      event.ctrlKey ||
+      // Browsers scroll to an end for Ctrl+Home and Ctrl+End, as for the bare keys.
+      (event.ctrlKey && event.key !== "Home" && event.key !== "End") ||
       event.metaKey ||
       (event.shiftKey && !shiftSpace) ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
@@ -329,6 +330,7 @@ export type TimelineFollow =
 
 export type TimelineFollowEvent =
   | { readonly type: "navigated" }
+  | { readonly type: "anchorTurn" }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
   | { readonly type: "leftEnd" };
@@ -346,6 +348,8 @@ export function transitionTimelineFollow(
   switch (event.type) {
     case "navigated":
       return state.mode === "released" ? state : { mode: "released", atEnd: true };
+    case "anchorTurn":
+      return { mode: "released", atEnd: true };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":

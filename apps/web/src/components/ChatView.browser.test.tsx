@@ -1,15 +1,33 @@
-import { createMemoryHistory } from "@tanstack/react-router";
+import { recordServerClock } from "@t3tools/client-runtime/clock";
 import {
   scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
-  WS_METHODS,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -17,45 +35,58 @@ import {
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
-import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { deriveTimelineWorking } from "~/components/ChatView.logic";
+import { environmentCatalog } from "~/connection/catalog";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
-import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { getRouter } from "~/router";
+import {
+  addPreparingComposerImages,
+  removePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render, stubGlobal } from "../../test/render";
+import { openApp } from "../../test/openApp";
+import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
+import { act, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -131,25 +162,155 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
+import {
+  stripUiContextFromPrompt,
+  uiContextTracker,
+  uiContextWriter,
+} from "~/lib/uiContextTracker";
+
+// Official tests check exact messages and attachments, so typing in them records no UI context.
+// Patch checks record context, so they answer the local writer here instead of reaching it.
+let uiContextWrites: string[] = [];
+beforeEach(({ task }) => {
+  if (task.name.startsWith("patch gate")) {
+    uiContextWrites = [];
+    const writer = vi.spyOn(uiContextWriter, "send").mockImplementation(async (body) => {
+      uiContextWrites.push(body);
+      return new Response(null, { status: 204 });
+    });
+    return () => writer.mockRestore();
+  }
+  const recording = vi.spyOn(uiContextTracker, "peekFormattedContext").mockReturnValue(null);
+  return () => recording.mockRestore();
+});
+
+it("patch gate observes real draft updates and clearing", async () => {
+  using _environment = installFakeEnvironment([]);
+  await using _app = await openApp("/");
+  const store = useComposerDraftStore.getState();
+  const draft = DraftId.make("patch-draft");
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+    threadId: ThreadId.make("patch-thread"),
+  });
+  expect(uiContextTracker.isActive()).toBe(false);
+  store.setPrompt(draft, "abc");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.setPrompt(draft, "abcdef");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.clearComposerContent(draft);
+  expect(uiContextTracker.isActive()).toBe(false);
+});
+
+it.each(["start", "peekFormattedContext"] as const)("patch gate survives %s failure", async method => {
+  const thread = threadWithHistory("patch-fault", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  using fault = vi.spyOn(uiContextTracker, method).mockImplementation(() => {
+    throw new Error("private diagnostic sentinel");
+  });
+  const store = useComposerDraftStore.getState();
+  if (method === "start") {
+    const draft = DraftId.make("fault-draft");
+    store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+      threadId: ThreadId.make("fault-thread"),
+    });
+    store.setPrompt(draft, "first");
+    expect(fault).toHaveBeenCalledTimes(1);
+    store.clearComposerContent(draft);
+  }
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("ac{ArrowLeft}b{Enter}");
+  await vi.waitFor(() => expect(dispatchedCommands().flatMap(command =>
+    command.type === "message.dispatch" ? [command.text] : [])).toEqual(["abc"]));
+  expect(fault).toHaveBeenCalledTimes(1);
+  const incident = localStorage.getItem("t3-patches:last-ui-context-incident");
+  expect(incident).toContain(method === "start" ? "draft update" : "formatting");
+  expect(incident).not.toContain("private diagnostic sentinel");
+});
+
+it("patch gate sends UI context to the local writer, not the message", async () => {
+  const thread = threadWithHistory("patch-writer", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("abc{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "abc" }),
+    ),
+  );
+  const dispatched = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  expect(JSON.stringify(dispatched)).not.toContain("t3-ui-context");
+  expect(uiContextWrites).toHaveLength(1);
+  expect(JSON.parse(uiContextWrites[0] ?? "")).toMatchObject({
+    threadId: thread.id,
+    prompt: "abc",
+    context: expect.stringContaining("<t3_ui_context>"),
+  });
+});
+
+it("patch gate records pointer gestures with the layout regions", async () => {
+  const thread = threadWithHistory("patch-gesture", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("ab");
+  const area = document.querySelector('[data-workspace-area="conversation"]')!.getBoundingClientRect();
+  const cx = area.left + area.width / 2;
+  const cy = area.top + area.height / 3;
+  for (let i = 0; i <= 48; i++) {
+    const angle = (i / 24) * 2 * Math.PI;
+    const x = cx + 50 * Math.cos(angle);
+    const y = cy + 50 * Math.sin(angle);
+    (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const context = JSON.parse(uiContextWrites[0] ?? "").context as string;
+  expect(context).toMatch(/Layout \(window \d+x\d+, x,y px from top-left\): .*composer .*timeline/);
+  expect(context).toMatch(/circled 2x (counter)?clockwise over .*centered in timeline/);
+  expect(context).toMatch(/rested until send \d+\.\ds at .* timeline/);
+});
+
+it("patch gate sends UI context for /side under the new side chat id", async () => {
+  const thread = threadWithHistory("patch-side-ui", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side check here{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const written = JSON.parse(uiContextWrites[0] ?? "") as {
+    threadId: string;
+    prompt: string;
+    context: string;
+  };
+  expect(written.threadId).not.toBe(thread.id);
+  expect(written.prompt).toBe("check here");
+  expect(written.context).toContain("<t3_ui_context>");
+});
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   const draftId = DraftId.make("draft-27443");
   const threadId = ThreadId.make("thread-27443");
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
 
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/draft/${draftId}`);
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   // The shell snapshot has arrived once the sidebar lists the project, so the connection is up.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
@@ -160,6 +321,22 @@ it("a new draft does not load its reserved thread before the server lists it", a
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
 });
+
+function hostClockAhead(aheadMs: number): Disposable {
+  recordServerClock(ENVIRONMENT_ID, {
+    serverTimeMs: aheadMs,
+    requestedAtMs: 0,
+    receivedAtMs: 0,
+  });
+  return {
+    [Symbol.dispose]: () =>
+      recordServerClock(ENVIRONMENT_ID, {
+        serverTimeMs: undefined,
+        requestedAtMs: 0,
+        receivedAtMs: 0,
+      }),
+  };
+}
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {
   using _environment = installFakeEnvironment([]);
@@ -179,10 +356,6 @@ it("a first New worktree send reaches launch while Git status is pending", async
     ORCHESTRATION_V2_WS_METHODS.launchThread,
     Effect.fail(new LaunchRefused()),
   );
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   const draftId = DraftId.make("draft-git-status-pending");
   useComposerDraftStore
     .getState()
@@ -191,12 +364,11 @@ it("a first New worktree send reaches launch while Git status is pending", async
       envMode: "worktree",
       workspaceExplicit: true,
     });
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await using _app = await openApp(`/draft/${draftId}`);
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  using _hostClock = hostClockAhead(120_000);
   await userEvent.click(editor);
   await insertText("Start without waiting for status");
   await userEvent.keyboard("{Enter}");
@@ -207,6 +379,7 @@ it("a first New worktree send reaches launch while Git status is pending", async
   const setup = page.getByRole("region", { name: "Worktree setup" });
   await expect.element(setup.getByText("Check out files")).toBeVisible();
   await expect.element(setup.getByText("Start agent")).toBeVisible();
+  await expect.element(setup.getByText(/^\d\.\ds$/).first()).toBeVisible();
   await userEvent.click(setup.getByRole("button", { name: "Details" }));
   await expect.element(setup.getByText("Project", { exact: true })).toBeVisible();
   launch.release();
@@ -214,14 +387,192 @@ it("a first New worktree send reaches launch while Git status is pending", async
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
 });
 
+it("reports a first send that stopped because the user left, and keeps the draft", async () => {
+  using _environment = installFakeEnvironment([]);
+  const workspace = Promise.withResolvers<{
+    envMode: "local" | "worktree";
+    startFromOrigin: boolean;
+  }>();
+  // A worktree launch waits for the project's layout commands.
+  using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+    Effect.succeed({ commands: [] }),
+  );
+  const draftId = DraftId.make("draft-leave-after-send");
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  const other = threadWithHistory("leave-after-send-other", 1);
+  useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId, {
+    threadId: ThreadId.make("thread-leave-after-send"),
+    envMode: "local",
+  });
+  using _refs = answerRpc(WS_METHODS.vcsListRefs, () =>
+    Effect.succeed({
+      refs: [],
+      isRepo: true,
+      hasPrimaryRemote: false,
+      nextCursor: null,
+      totalCount: 0,
+    }),
+  );
+  const launch = vi.fn(() => Effect.never);
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, launch);
+  await using app = await openApp(`/draft/${draftId}`);
+  trackPendingWorkspaceDefault(
+    draftId,
+    projectRef,
+    { envMode: "local", startFromOrigin: false },
+    workspace.promise,
+  );
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("send after leaving");
+  await userEvent.keyboard("{Enter}");
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${other.id}`),
+  );
+  workspace.resolve({ envMode: "worktree", startFromOrigin: false });
+  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Open draft", exact: true }));
+  await expect.element(editor).toHaveTextContent("send after leaving");
+  expect(launch).not.toHaveBeenCalled();
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+  await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
+});
+
+it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
+  const other = EnvironmentId.make("environment-render-other");
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: ProjectId.make("project-docs"), title: "docs" }],
+    repositoryIdentity: {
+      canonicalKey: "github.com/render/render",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://github.com/render/render",
+      },
+    },
+  });
+  let busy = other;
+  let reading: Promise<unknown> = Promise.resolve();
+  using _resources = answerRpc(WS_METHODS.serverGetHostResources, (_input, environmentId) =>
+    Effect.promise(() => reading).pipe(
+      Effect.as({
+        sampledAt: 0,
+        cpuUtilization: environmentId === busy ? 0.9 : 0.1,
+        cpuCount: 8,
+        availableMemoryBytes: 8_000,
+        totalMemoryBytes: 16_000,
+      }),
+    ),
+  );
+  const launchedOn: EnvironmentId[] = [];
+  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (_input, environmentId) => {
+    launchedOn.push(environmentId);
+    return Effect.never;
+  });
+  const draftId = DraftId.make("draft-auto-moves");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-auto-moves"),
+      envMode: "local",
+      workspaceExplicit: true,
+    });
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using app = await openApp(`/draft/${draftId}`);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    loadBalancingEnabled: true,
+  });
+  const connectionId = "bearer:other";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: other,
+        label: "Other",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+  const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
+  await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("run where there is room");
+  busy = ENVIRONMENT_ID;
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launchedOn).toEqual([other]));
+  expect(page.getByText("Message not sent").query()).toBeNull();
+
+  using _files = answerRpc(WS_METHODS.projectsReadFile, () =>
+    Effect.succeed({
+      relativePath: "t3.json",
+      contents: "",
+      byteLength: 0,
+      truncated: false,
+      exists: false,
+    }),
+  );
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  const store = useComposerDraftStore.getState();
+  const changedNotice = page.getByText(/^Draft changed while preparing this message/);
+  for (const wait of ["pick", "base"] as const) {
+    const switched = DraftId.make(`draft-project-switch-${wait}`);
+    const loaded = Promise.withResolvers<void>();
+    store.setProjectDraftThreadId(projectRef, switched, {
+      threadId: ThreadId.make(`thread-project-switch-${wait}`),
+      envMode: "worktree",
+      workspaceExplicit: true,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: ENVIRONMENT_ID,
+    });
+    // A model picked by hand moves along, so the switch itself is no edit.
+    store.setModelSelection(
+      switched,
+      { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+      { explicit: true },
+    );
+    const listRefs = vi.fn((_input: never, _environmentId: EnvironmentId) =>
+      Effect.promise(() => loaded.promise).pipe(Effect.as({ refs: [] })),
+    );
+    using _refs = answerRpc(WS_METHODS.vcsListRefs, listRefs);
+    if (wait === "pick") reading = loaded.promise;
+    await app.router.navigate({ to: "/draft/$draftId", params: { draftId: switched } });
+    await expect.element(editor).toHaveTextContent("");
+    await userEvent.click(editor);
+    await insertText("start in the right place");
+    await userEvent.keyboard("{Enter}");
+    if (wait === "base")
+      await vi.waitFor(() => expect(listRefs).toHaveBeenCalledWith(expect.anything(), other));
+    await userEvent.click(page.getByRole("combobox", { name: "render" }));
+    await userEvent.click(page.getByRole("option", { name: /docs\s*On / }));
+    await vi.waitFor(() => expect(store.getDraftSession(switched)?.environmentId).toBe(other));
+    loaded.resolve();
+    // The message was meant for the first project, so nothing may start in the picked one.
+    await expect.element(changedNotice).toBeVisible();
+    expect(launchedOn).toEqual([other]);
+  }
+});
+
 it.each(["image only", "text with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
   async (kind) => {
     using _environment = installFakeEnvironment([]);
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
     const slug = kind.replaceAll(" ", "-");
     const draftId = DraftId.make(`draft-${slug}-refused`);
     useComposerDraftStore
@@ -234,12 +585,7 @@ it.each(["image only", "text with an image"] as const)(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       Effect.fail(new LaunchRefused()),
     );
-    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    });
+    await using _app = await openApp(`/draft/${draftId}`);
     using _uploads = acceptAttachmentUploads();
     const editor = page.getByTestId("composer-editor");
     await expect.element(editor).toBeVisible();
@@ -312,10 +658,6 @@ it.each(["new", "existing"] as const)(
     using _environment = installFakeEnvironment(kind === "existing" ? [thread, other] : [other], {
       acceptCommands: true,
     });
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
     const draftId = DraftId.make(`draft-upload-wait-${kind}`);
     if (kind === "new") {
       useComposerDraftStore
@@ -325,16 +667,9 @@ it.each(["new", "existing"] as const)(
         });
     }
     using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
-    const router = getRouter(
-      createMemoryHistory({
-        initialEntries: [kind === "new" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`],
-      }),
+    await using app = await openApp(
+      kind === "new" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`,
     );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    });
     const compressed = Promise.withResolvers<void>();
     compression.gate = compressed.promise;
     using _compression = { [Symbol.dispose]: () => (compression.gate = null) };
@@ -373,7 +708,7 @@ it.each(["new", "existing"] as const)(
     // Enter arms again; leaving the thread still sends once the image is ready.
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Sending once image is ready")).toBeVisible();
-    await router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+    await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
     await expect.element(page.getByText(`Answer 0 for upload-wait-other-${kind}.`)).toBeVisible();
 
     compressed.resolve();
@@ -398,18 +733,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
   const thread = threadWithHistory("thread-40993", 1);
   using _environment = installFakeEnvironment([thread]);
   await page.viewport(390, 844);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   using _uploads = acceptAttachmentUploads();
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
@@ -433,22 +757,13 @@ it("a file picked after the phone composer collapses still attaches", async () =
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {
   using _environment = installFakeEnvironment([]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   const draftId = DraftId.make("draft-28338");
   const drafts = useComposerDraftStore.getState();
   drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
     threadId: ThreadId.make("thread-28338"),
   });
   drafts.setPrompt(draftId, "Check [package.json](package.json) ");
-  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/draft/${draftId}`);
   const chip = page.getByRole("button", { name: "Preview package.json" });
   await expect.element(chip).toBeVisible();
   // The stash shortcut is a no-op until the shell snapshot lists the project.
@@ -468,16 +783,7 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
 // regression: #52584 "Ask a question" left the caret before the pull request chip, so `/` opened no menu
 it("a draft opened with a pull request chip starts with the caret after the chip", async () => {
   using _environment = installFakeEnvironment([]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp("/");
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
   // Mirrors "Ask a question": open a new draft, then write the handoff once navigation resolves.
@@ -488,7 +794,7 @@ it("a draft opened with a pull request chip starts with the caret after the chip
       threadId: ThreadId.make("thread-52584"),
     });
   await act(async () => {
-    await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+    await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
     writeHandoffToComposer(
       draftId,
       buildAskAboutPullRequestHandoff({
@@ -511,24 +817,35 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
 
+it("a message sends in browsers without Promise.withResolvers, such as Safari before 17.4", async () => {
+  const thread = threadWithHistory("send-old-safari", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Hi?");
+
+  const withResolvers = Object.getOwnPropertyDescriptor(Promise, "withResolvers")!;
+  using _oldSafari = {
+    [Symbol.dispose]: () => Object.defineProperty(Promise, "withResolvers", withResolvers),
+  };
+  Reflect.deleteProperty(Promise, "withResolvers");
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+  await expect.element(editor).not.toHaveTextContent("Hi?");
+});
+
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     holdCommand: (command) => command.type === "message.dispatch",
   });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
   const editor = page.getByTestId("composer-editor");
@@ -547,23 +864,55 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   expect(editor.element().textContent).toContain("Next draft");
 });
 
+it("a send leaves a queued message alone that was opened for an edit before it ended", async () => {
+  const history = threadWithHistory("rejected-send-edit", 1);
+  const queuedRun = {
+    ...history.runs[0]!,
+    id: RunId.make("queued-run"),
+    ordinal: 2,
+    userMessageId: MessageId.make("queued-user"),
+    status: "queued" as const,
+    startedAt: null,
+    completedAt: null,
+  };
+  const thread = { ...history, runs: [...history.runs, queuedRun] };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("Failed prompt");
+  // The send waits for this image, so it clears its draft after the edit opened.
+  const image = { id: "image", name: "shot.png", file: new File([PNG], "shot.png"), hidden: false };
+  const draftKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  addPreparingComposerImages(draftKey, [image]);
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(page.getByLabelText("Edit queued message"));
+  // The placeholder of a queued run whose message is not loaded.
+  await expect.element(editor).toHaveTextContent("Queued message");
+  removePreparingComposerImages(draftKey, new Set([image.id]));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+  );
+
+  await rejectPendingCommand("The message was refused.");
+  await expect.element(page.getByText("The message was refused.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "queued-run.edit", text: "Queued message" }),
+    ),
+  );
+});
+
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
   const interruptedRun = { ...history.runs[0]!, status: "interrupted" as const };
   const thread = { ...history, runs: [interruptedRun] };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Resume thread" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
@@ -576,38 +925,48 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape on a working thread leaves it for a new thread without stopping it", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{Escape}");
 
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
-    ),
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(dispatchedCommands().map((command) => command.type)).not.toContainEqual(
+    expect.stringMatching(/^(thread\.stop|run\.interrupt)$/),
   );
-  // The accepted interrupt's events never arrive, so the run stays active, as it does while
-  // the provider is still stopping.
-  await expect
-    .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
-    .toBeDisabled();
+});
+
+it("Escape on an idle thread leaves it for a new thread without a project", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("leave-idle", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const currentRow = () => document.querySelector('[data-sidebar-row][aria-current="page"]');
+  await vi.waitFor(() => expect(currentRow()).not.toBe(null));
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(openScratch).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(currentRow()).toBe(null));
+  expect(document.activeElement?.closest("[data-sidebar-row]") ?? null).toBe(null);
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
@@ -618,18 +977,7 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     acceptCommands: true,
     holdCommand: (command) => holdFork && command.type === "thread.fork",
   });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   using _uploads = acceptAttachmentUploads();
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
@@ -710,18 +1058,7 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await page.viewport(1400, 900);
   const thread = threadWithHistory("fork-attachments", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   using _uploads = acceptAttachmentUploads();
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
@@ -744,22 +1081,11 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
-it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
+it("/side in a thread pop-out starts a side chat in the pop-out's panel", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const prompt = "/side what is this?";
   useComposerDraftStore.getState().setPrompt(threadRef, prompt);
@@ -773,32 +1099,21 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   });
   send.click();
 
-  // The text once went to the thread as an ordinary message.
   await vi.waitFor(() =>
-    expect(`${document.body.textContent}${popout.body.textContent}`).toContain(
-      "Side chat not started",
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "what is this?" }),
     ),
   );
-  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
-  expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+  expect(dispatchedCommands().map((sent) => sent.type)).toContain("thread.fork");
+  await vi.waitFor(() => expect(popout.querySelector("[data-side-chat-pane]")).not.toBeNull());
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {
   const thread = threadWithHistory("menu-focus-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
   expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
@@ -864,18 +1179,7 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   };
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   const answer = `Answer 0 for ${thread.id}.`;
   await expect.element(page.getByText(answer)).toBeVisible();
 
@@ -920,6 +1224,13 @@ it("copies selected Markdown and user context chips in a thread pop-out", async 
   );
 
   expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  // Chips are buttons, which the rich text copy drops as controls.
+  const pasted = new DOMParser().parseFromString(
+    userClipboardData.getData("text/html"),
+    "text/html",
+  );
+  expect(pasted.body.textContent).toBe(`Check ${terminalRecord.label} please`);
+  expect(pasted.querySelector("button, svg")).toBeNull();
   expect(
     decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
       ?.records,
@@ -941,18 +1252,7 @@ it("accepts a suggested prompt when clicking the Tab hint", async () => {
     ),
   );
   await page.viewport(1280, 800);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
@@ -991,18 +1291,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
     return realMatchMedia(query);
   });
   await page.viewport(390, 844);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
 
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   // Collapsed phone composer surfaces the suggestion before expanding.
@@ -1027,18 +1316,7 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
   const thread = threadWithHistory("oversized-local-paste", 1);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
   await userEvent.click(editor);
@@ -1174,19 +1452,8 @@ it("pastes oversized local files as path chips in full access and keeps the limi
 it("opening the right panel keeps the chat on screen", async () => {
   const thread = threadWithHistory("thread-panel", 1);
   using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
 
   act(() => useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, thread.id), "diff"));
@@ -1201,27 +1468,18 @@ it("opening the right panel keeps the chat on screen", async () => {
 it("leaves a deleted thread's link when the environment has no other threads", async () => {
   const deleted = { ...threadWithHistory("thread-deleted", 1), deleted: true as const };
   using _environment = installFakeEnvironment([deleted]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
   const deletedPath = `/${ENVIRONMENT_ID}/${deleted.id}`;
-  const router = getRouter(createMemoryHistory({ initialEntries: [deletedPath] }));
-  await router.load();
-  const leftDeletedThread = new Promise<string>((resolve) => {
-    const unsubscribe = router.history.subscribe(() => {
-      if (router.history.location.pathname === deletedPath) return;
+  const leftDeletedThread = Promise.withResolvers<string>();
+  await using _app = await openApp(deletedPath, ({ history }) => {
+    const unsubscribe = history.subscribe(() => {
+      if (history.location.pathname === deletedPath) return;
       unsubscribe();
-      resolve(router.history.location.pathname);
+      leftDeletedThread.resolve(history.location.pathname);
     });
   });
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
 
-  expect(await leftDeletedThread).toBe("/");
+  expect(await leftDeletedThread.promise).toBe("/");
 });
 
 it("a delegated thread names its source by the environment's current name in both places", async () => {
@@ -1236,19 +1494,8 @@ it("a delegated thread names its source by the environment's current name in bot
     },
   } as const;
   using _environment = installFakeEnvironment([delegated]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
   await page.viewport(1400, 900);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${delegated.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${delegated.id}`);
 
   await expect.element(page.getByText("Subagent of")).toBeVisible();
   await expect
@@ -1256,22 +1503,17 @@ it("a delegated thread names its source by the environment's current name in bot
     .toHaveTextContent("From Render scenarios");
 });
 
-it("a sent message keeps its prompt in the saved draft until its file finishes uploading", async () => {
-  const thread = threadWithHistory("thread-56383", 1);
+it.each([
+  ["its file finishes uploading", true],
+  ["the thread's earlier command is answered", false],
+])("a sent message keeps its prompt in the saved draft until %s", async (_until, hasFile) => {
+  const thread = threadWithHistory(hasFile ? "thread-56383" : "thread-behind-command", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.visit",
   });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   using _mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -1280,23 +1522,22 @@ it("a sent message keeps its prompt in the saved draft until its file finishes u
   const editor = page.getByTestId("composer-editor");
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
   await userEvent.click(editor);
-  const input = document.querySelector<HTMLInputElement>(
-    'form[data-chat-composer-form] input[type="file"]',
-  );
-  const files = new DataTransfer();
-  files.items.add(new File(["step 1 took 9s\n"], "build.log", { type: "text/plain" }));
-  input!.files = files.files;
-  input!.dispatchEvent(new Event("change", { bubbles: true }));
-  await expect.element(page.getByText("build.log").first()).toBeVisible();
-
-  await userEvent.click(editor);
+  if (hasFile) {
+    const input = document.querySelector<HTMLInputElement>(
+      'form[data-chat-composer-form] input[type="file"]',
+    );
+    const files = new DataTransfer();
+    files.items.add(new File(["step 1 took 9s\n"], "build.log", { type: "text/plain" }));
+    input!.files = files.files;
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
+    await expect.element(page.getByText("build.log").first()).toBeVisible();
+    await userEvent.click(editor);
+  }
   await insertText("Summarise the slowest steps");
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Sending…").first()).toBeVisible();
-
-  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   // The composer is empty again; a reload must still bring back the unsent prompt.
-  expect(readComposerDraftPrompt(threadRef)).toBe("");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
+  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   window.dispatchEvent(new Event("beforeunload"));
   await useComposerDraftStore.persist.rehydrate();
   expect(readComposerDraftPrompt(threadRef)).toContain("Summarise the slowest steps");
@@ -1333,18 +1574,7 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
 
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   using _uploads = acceptAttachmentUploads();
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
   await vi.waitFor(() => {
@@ -1361,18 +1591,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   const alpha = threadWithHistory("refocus-alpha", 1);
   const beta = threadWithHistory("refocus-beta", 1);
   using _environment = installFakeEnvironment([alpha, beta]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${alpha.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${alpha.id}`);
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
     await vi.waitFor(() => {
@@ -1386,7 +1605,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await expect.element(betaRow).toBeVisible();
 
   await userEvent.click(betaRow);
-  await vi.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain(beta.id));
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
 
@@ -1394,23 +1613,104 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await expect.element(editor).toHaveFocus();
 });
 
+it.each(["row click", "keyboard"] as const)(
+  "returning to a thread focuses the chat that had focus before leaving by %s",
+  async (leaveBy) => {
+    await page.viewport(1400, 900);
+    const slug = leaveBy.replaceAll(" ", "-");
+    const parent = threadWithHistory(`return-parent-${slug}`, 1);
+    const sideChat = { ...threadWithHistory(`return-side-${slug}`, 1), sideChatOf: parent.id };
+    const other = threadWithHistory(`return-other-${slug}`, 1);
+    using _environment = installFakeEnvironment([parent, sideChat, other]);
+    using focus = new DisposableStack();
+    await using app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`, (router) => {
+      // The app starts this outside AppRoot.
+      focus.defer(startWorkspaceFocus(router));
+    });
+    const { router } = app;
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    act(() =>
+      useRightPanelStore
+        .getState()
+        .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+    );
+    await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+    const open = async (threadId: ThreadId) => {
+      if (leaveBy === "row click") {
+        const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
+        await userEvent.click(
+          document.querySelector(`[role="button"][data-sidebar-row="${key}"]`)!,
+        );
+      } else {
+        // A shortcut leaves focus in the chat until it unmounts.
+        await router.navigate({ to: `/${ENVIRONMENT_ID}/${threadId}` });
+      }
+      await expect.element(page.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+    };
+    const mainEditor = page.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
+    const sideEditor = page.getByRole("textbox", {
+      name: `Message ${sideChat.title}`,
+      exact: true,
+    });
+    const otherEditor = page.getByRole("textbox", { name: `Message ${other.title}`, exact: true });
+
+    for (const editor of [sideEditor, mainEditor, sideEditor]) {
+      await userEvent.click(editor);
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(editor).toHaveFocus();
+    }
+
+    // Reading the side chat counts too, and so does a second trip without touching it.
+    await userEvent.click(page.getByText(`Answer 0 for ${sideChat.id}.`));
+    for (let trip = 0; trip < 2; trip += 1) {
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(sideEditor).toHaveFocus();
+    }
+
+    // A side chat closed meanwhile leaves the main chat's composer.
+    await open(other.id);
+    act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, parent.id)));
+    await open(parent.id);
+    await expect.element(mainEditor).toHaveFocus();
+  },
+);
+
+it("restores focus to the side chat after a reload or restart", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("return-reload-parent", 1);
+  const sideChat = { ...threadWithHistory("return-reload-side", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const parentKey = scopedThreadKey(parentRef);
+  window.localStorage.setItem(
+    "t3-patches:side-chat-focus",
+    JSON.stringify({ [parentKey]: { sideChatId: sideChat.id } }),
+  );
+  using _environment = installFakeEnvironment([parent, sideChat]);
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  using focus = new DisposableStack();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`, (router) => {
+    focus.defer(startWorkspaceFocus(router));
+  });
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  const sideEditor = page.getByRole("textbox", {
+    name: `Message ${sideChat.title}`,
+    exact: true,
+  });
+  await expect.element(sideEditor).toHaveFocus();
+  window.localStorage.removeItem("t3-patches:side-chat-focus");
+});
+
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
   await page.viewport(1400, 900);
   const alpha = threadWithHistory("rename-alpha", 1);
   const beta = threadWithHistory("rename-beta", 1);
   using _environment = installFakeEnvironment([alpha, beta]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${beta.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${beta.id}`);
   const betaKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, beta.id));
   const betaRow = page.elementLocator(
     await vi.waitFor(() => {
@@ -1440,6 +1740,48 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
   expect(focusedKeys).toEqual([]);
 });
 
+it("a confirmed sidebar rename shows the new title while the server is saving it", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("rename-pending", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "thread.metadata.update",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const threadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  const row = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>(
+      `[role="button"][data-sidebar-row="${threadKey}"]`,
+    );
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await userEvent.click(page.elementLocator(row));
+  await userEvent.keyboard("{F2}");
+  const input = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLInputElement>(
+      `[data-sidebar-row="${threadKey}"] input`,
+    );
+    expect(element).toHaveFocus();
+    return element!;
+  });
+  await userEvent.fill(page.elementLocator(input), "Deployment tasks");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((command) => command.type)).toContain("thread.metadata.update"),
+  );
+
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-sidebar-row="${threadKey}"] input`)).toBeNull(),
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).toContain(
+    "Deployment tasks",
+  );
+  expect(document.querySelector(`[data-sidebar-row="${threadKey}"]`)?.textContent).not.toContain(
+    thread.title,
+  );
+});
+
 it("/fork in an embedded side chat forks from its last completed response", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-fork", 1);
@@ -1447,18 +1789,7 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
   const sideChatRef = scopeThreadRef(ENVIRONMENT_ID, sideChat.id);
   using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
   await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
   act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
   await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
@@ -1482,4 +1813,279 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("a model picked for an existing thread reaches the server before any message is sent", async () => {
+  const stored = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  const thread = { ...threadWithHistory("thread-model-pick", 1), modelSelection: stored };
+  const aliasThread = {
+    ...threadWithHistory("thread-model-alias", 1),
+    modelSelection: { ...stored, model: "gpt-5-codex" },
+  };
+  using _environment = installFakeEnvironment([thread, aliasThread], { acceptCommands: true });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
+
+  const modelSets = () =>
+    dispatchedCommands().filter((command) => command.type === "thread.model-selection.set");
+
+  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  await page.getByRole("option", { name: /GPT-5\.5/ }).click();
+  await vi.waitFor(() =>
+    expect(modelSets()).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+      }),
+    ]),
+  );
+
+  // A thread stored under an alias keeps its options when its canonical model is picked.
+  await userEvent.keyboard("{Escape}");
+  await app.router.navigate({ href: `/${ENVIRONMENT_ID}/${aliasThread.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-model-alias.")).toBeVisible();
+  await page.getByRole("button", { name: "GPT-5.4", exact: true }).click();
+  await page.getByRole("option", { name: /GPT-5\.4/ }).click();
+  await vi.waitFor(() =>
+    expect(modelSets().at(-1)).toEqual(
+      expect.objectContaining({ threadId: aliasThread.id, modelSelection: stored }),
+    ),
+  );
+});
+
+const CLAUDE = ProviderInstanceId.make("claudeAgent");
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+
+/** A Claude thread whose 250k-token context went cold long ago, with its native thread kept for handoff. */
+function coldClaudeThread(threadId = "thread-claude") {
+  const thread = threadWithHistory(threadId, 3, {
+    instanceId: CLAUDE,
+    model: "claude-opus-4-6",
+  });
+  const at = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  const providerThread: OrchestrationV2ProviderThread = {
+    id: ProviderThreadId.make("provider-thread-claude"),
+    driver: CLAUDE_DRIVER,
+    providerInstanceId: CLAUDE,
+    providerSessionId: null,
+    appThreadId: thread.id,
+    ownerNodeId: null,
+    nativeThreadRef: { driver: CLAUDE_DRIVER, nativeId: "native-claude", strength: "strong" },
+    nativeConversationHeadRef: null,
+    status: "idle",
+    firstRunOrdinal: 1,
+    lastRunOrdinal: 3,
+    handoffIds: [],
+    forkedFrom: null,
+    pendingBackgroundTasks: [],
+    contextUsage: { usedTokens: 250_000, maxTokens: 1_000_000 },
+    nativeMetadata: null,
+    goal: null,
+    createdAt: at,
+    updatedAt: at,
+  };
+  return { ...thread, providerThreads: [providerThread] };
+}
+
+it("sends a Codex follow-up on a cold Claude thread without compacting first", async () => {
+  const thread = coldClaudeThread();
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+  const compactAndSend = page.getByRole("button", { name: "Compact and send" });
+  await expect.element(compactAndSend).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+  // The picker lists only the active provider's models until you search.
+  await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
+  await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+  await expect.element(compactAndSend).not.toBeInTheDocument();
+  // Picking a model leaves the composer's settings menu open.
+  await userEvent.keyboard("{Escape}");
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.type(editor, "keep going");
+  await userEvent.keyboard("{Enter}");
+
+  const messages = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch"
+        ? [{ text: stripUiContextFromPrompt(command.text).text, instanceId: command.modelSelection?.instanceId }]
+        : [],
+    );
+  const sent = { text: "keep going", instanceId: CODEX_PROVIDER.instanceId };
+  await vi.waitFor(() => expect(messages()).toContainEqual(sent));
+  expect(messages()).toEqual([sent]);
+});
+
+async function openBootstrapThread(codex: Record<string, unknown>) {
+  const thread = { ...threadWithHistory("thread-bootstrap", 0), title: "New thread" };
+  await using stack = new AsyncDisposableStack();
+  stack.use(
+    installFakeEnvironment([thread], { providers: [codex, CLAUDE_PROVIDER], acceptCommands: true }),
+  );
+  stack.use(await openApp(`/${ENVIRONMENT_ID}/${thread.id}`));
+  return stack.move();
+}
+
+// `t3` in a folder makes one empty thread there on Codex, whether or not Codex is installed.
+it("the empty thread the server made on Codex uses the agent that is set up", async () => {
+  await using _app = await openBootstrapThread({
+    ...CODEX_PROVIDER,
+    installed: false,
+    version: null,
+    status: "error",
+    auth: { status: "unknown" },
+    message: "Codex CLI (`codex`) is not installed or not on PATH.",
+    setup: { canAuthenticate: true, canInstall: true },
+  });
+
+  await expect.element(page.getByRole("button", { name: /Opus 4\.6/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "GPT-5.4", exact: true }))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByText(/Codex is not set up/)).not.toBeInTheDocument();
+
+  // The first message goes to the agent the composer shows.
+  const editor = page.getByTestId("composer-editor");
+  // The send needs the project, which arrives with the shell snapshot.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("hello{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        modelSelection: expect.objectContaining({ instanceId: CLAUDE_PROVIDER.instanceId }),
+      }),
+    ),
+  );
+});
+
+it("keeps Codex while it is still being checked", async () => {
+  // The first status before a check reads as not installed, but is not known yet.
+  await using _app = await openBootstrapThread({
+    ...CODEX_PROVIDER,
+    installed: false,
+    version: null,
+    status: "warning",
+    auth: { status: "unknown" },
+  });
+
+  await expect.element(page.getByRole("button", { name: "GPT-5.4", exact: true })).toBeVisible();
+});
+
+it("folds large logs containing thread links in both focused and redirected pastes", async () => {
+  const thread = threadWithHistory("paste-thread-link", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  const log = "retrying build job\n".repeat(2_000);
+  const pasteLog = (target: Element, environment: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData(
+      "text/plain",
+      `see https://app.t3.codes/threads/${environment}/${thread.id}\n${log}`,
+    );
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+  pasteLog(editor.element(), ENVIRONMENT_ID);
+  await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+  (editor.element() as HTMLElement).blur();
+  pasteLog(document.body, "unavailable");
+  await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
+  expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+// ChatView calls this once per render, so its calls count the screen's renders.
+vi.mock(import("~/components/ChatView.logic"), async (original) => {
+  const logic = await original();
+  return { ...logic, deriveTimelineWorking: vi.fn(logic.deriveTimelineWorking) };
+});
+
+it("a tool call's start and finish reach the timeline without rendering the chat screen", async () => {
+  const history = threadWithHistory("tools", 1);
+  const run = { ...history.runs[0]!, status: "running" as const, completedAt: null };
+  const thread = { ...history, runs: [run] };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  const command = (id: string, ordinal: number, status: "running" | "completed") =>
+    pushThreadEvent({
+      id: EventId.make(`event-${id}-${status}`),
+      type: "turn-item.updated",
+      threadId: thread.id,
+      occurredAt: thread.items[0]!.updatedAt,
+      payload: {
+        ...thread.items[0]!,
+        id: TurnItemId.make(id),
+        ordinal,
+        status,
+        completedAt: status === "completed" ? thread.items[0]!.updatedAt : null,
+        type: "command_execution",
+        input: id === "warm-up" ? "pwd" : `ls ${id}`,
+        output: "",
+        exitCode: status === "completed" ? 0 : null,
+      } as never,
+    } as never);
+
+  const delivered = () =>
+    appAtomRegistry
+      .get(
+        environmentThreadDetails.quietVisibleTurnItemsAtom(
+          scopeThreadRef(ENVIRONMENT_ID, thread.id),
+        ),
+      )
+      .map((row) => [row.item.id, row.item.status]);
+  // The first tool row releases what the open thread still holds; the count starts after it.
+  command("warm-up", 2, "running");
+  command("warm-up", 2, "completed");
+  await vi.waitFor(() => expect(delivered()).toContainEqual(["warm-up", "completed"]));
+  const renders = vi.mocked(deriveTimelineWorking);
+  renders.mockClear();
+
+  for (const [index, id] of ["first", "second"].entries()) {
+    command(id, index + 3, "running");
+    command(id, index + 3, "completed");
+  }
+  await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
+  await expect.element(page.getByText("Ran ls")).toBeVisible();
+  expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
+});
+
+// regression: #65493
+it("opening the sidebar sheet with its shortcut closes the composer model picker", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("thread-65493", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await page.viewport(700, 800);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const trigger = document.querySelector<HTMLElement>("[data-chat-provider-model-picker]");
+  if (!trigger) throw new Error("composer model picker trigger missing");
+  await userEvent.click(trigger);
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toBeVisible();
+
+  await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
+  );
+  await expect.element(search).not.toBeInTheDocument();
 });

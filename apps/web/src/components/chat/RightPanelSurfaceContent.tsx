@@ -1,24 +1,25 @@
 import { useGT } from "gt-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import type {
-  EditorId,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewAnnotationPayload,
-  ProjectId,
-  ProjectScript,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { KeyboardChatLine } from "./KeyboardChatLine";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
@@ -36,22 +37,20 @@ import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
+  ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const PreviewPanel = lazyPanel(async () => ({
+  default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DiffPanel = lazyPanel(() => import("../DiffPanel"));
+const DevicePanel = lazyPanel(async () => ({
+  default: (await import("../device/DevicePanel")).DevicePanel,
+}));
+const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -158,12 +157,16 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
     .map((panel) => {
       const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      // A scratch draft changes workspace on first send. The PDF viewer below
+      // already keys each document by absolute path, so preserve its parent.
+      const workspaceKey =
+        panel.kind === "file" && /\.pdf$/i.test(panel.relativePath)
+          ? `pdf:${scope}`
+          : files.workspaceRoot;
       return {
         panel,
         attachment,
-        key: `${props.environmentId}:${
-          attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-        }`,
+        key: `${props.environmentId}:${attachment ? `attachment:${attachment.id}` : workspaceKey}`,
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
@@ -234,6 +237,7 @@ function FilePanel(
       {...(attachment ? { attachment } : {})}
       keptDocumentPaths={props.keptDocumentPaths}
       revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+      revealDetail={surface.kind === "file" ? surface.revealDetail : undefined}
       revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
       onOpenFile={files.onOpenFile}
       onAttachFile={files.onAttachFile}
@@ -414,17 +418,19 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
-        <SideThreadPane
-          key={surface.id}
-          parentRef={threadRef}
-          surface={surface}
-          parentPanel={props.sideChatParentPanel}
-          onClose={() => onCloseSurface(surface)}
-          onBackToSubagents={props.onBackToSubagents}
-          onOpenInMainView={
-            props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
-          }
-        />
+        <div key={surface.id} className="relative h-full min-h-0">
+          <KeyboardChatLine sideThreadId={surface.threadId} />
+          <SideThreadPane
+            parentRef={threadRef}
+            surface={surface}
+            parentPanel={props.sideChatParentPanel}
+            onClose={() => onCloseSurface(surface)}
+            onBackToSubagents={props.onBackToSubagents}
+            onOpenInMainView={
+              props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
+            }
+          />
+        </div>
       );
     case "linked-thread":
       return (
