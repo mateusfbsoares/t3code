@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { SearchIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -20,63 +20,6 @@ import {
   searchResultElementId,
   type SearchHighlight,
 } from "./SidebarSearchResults";
-
-export interface SidebarThreadActionsProps {
-  hasProjects: boolean;
-  projectScope: ReactNode;
-  onNewThread: (event: ReactMouseEvent) => void;
-  newThreadDisabled: boolean;
-  newThreadShortcutLabel: string | null | undefined;
-  newThreadInProjectShortcutLabel: string | null | undefined;
-  showNewThreadInProjectHint: boolean;
-  onOpenSearch: () => void;
-}
-
-/** Projects, search and new-thread buttons, shown in the sidebar chrome below the brand. */
-export function SidebarThreadActions({
-  hasProjects,
-  projectScope,
-  onNewThread,
-  newThreadDisabled,
-  newThreadShortcutLabel,
-  newThreadInProjectShortcutLabel,
-  showNewThreadInProjectHint,
-  onOpenSearch,
-}: SidebarThreadActionsProps) {
-  const gt = useGT();
-  const newThreadLabel = newThreadShortcutLabel
-    ? gt`New thread (${{ shortcut: newThreadShortcutLabel }})`
-    : gt`New thread`;
-  return (
-    <div className="flex shrink-0 items-center">
-      {hasProjects ? projectScope : null}
-      <SidebarHeaderIconButton label={gt`Search threads`} onClick={onOpenSearch}>
-        <SearchIcon />
-      </SidebarHeaderIconButton>
-      <SidebarHeaderIconButton
-        label={gt`New thread`}
-        tooltip={
-          showNewThreadInProjectHint ? (
-            <span className="flex flex-col gap-0.5">
-              <span>{newThreadLabel}</span>
-              <span className="text-muted-foreground">
-                {newThreadInProjectShortcutLabel
-                  ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
-                  : gt`New thread in current project: Shift+click`}
-              </span>
-            </span>
-          ) : (
-            newThreadLabel
-          )
-        }
-        disabled={newThreadDisabled}
-        onClick={onNewThread}
-      >
-        <SquarePenIcon />
-      </SidebarHeaderIconButton>
-    </div>
-  );
-}
 
 export interface SidebarThreadHeaderProps {
   /** The search row only shows once opened, focused or holding a query. */
