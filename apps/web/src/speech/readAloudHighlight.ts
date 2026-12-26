@@ -166,6 +166,30 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
   return null;
 }
 
+/**
+ * Tints the word reading is about to start from while its speech is prepared. Call it after
+ * starting the reading: the first word spoken repaints the same highlight.
+ */
+export function markReadAloudStart(node: Node, offset: number) {
+  if (!highlights) return;
+  let text = node;
+  let at = offset;
+  // A selection can start at an element, such as after a triple click.
+  if (!isText(text)) {
+    text = text.childNodes[at] ?? text;
+    while (text.firstChild) text = text.firstChild;
+    at = 0;
+  }
+  if (!isText(text)) return;
+  const { start, end } = spokenWordAt(text.data, at);
+  if (start === end) return;
+  const word = text.ownerDocument.createRange();
+  word.setStart(text, start);
+  word.setEnd(text, end);
+  highlights.word.clear();
+  highlights.word.add(word);
+}
+
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
@@ -173,6 +197,11 @@ function markReading() {
     HIGHLIGHT_MARKER,
     status !== "idle" && status !== "error",
   );
+  // Stopped before a word was spoken. Checked later, as a new reading passes through idle.
+  queueMicrotask(() => {
+    const next = readAloudController.getSnapshot().status;
+    if (next === "idle" || next === "error") highlights?.word.clear();
+  });
 }
 
 function paint() {
@@ -503,7 +532,9 @@ function spokenParts(node: Text, block: HTMLElement) {
       : [];
   const unspoken = parent?.closest(UNSPOKEN_SELECTOR);
   if (unspoken && block.contains(unspoken)) return [];
-  const path = parent?.localName === "code" && !parent.closest("pre");
+  const anchor = parent?.closest("a");
+  const path =
+    parent?.localName === "code" && !parent.closest("pre") && !(anchor && block.contains(anchor));
   return (path && readAloudFileParts(node.data)) || [{ start: 0, end: node.length }];
 }
 

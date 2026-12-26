@@ -1,4 +1,5 @@
-import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts/readAloud";
 import { useState } from "react";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -6,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import "~/index.css";
 import { startReloadKeys } from "~/lib/reloadKeys";
 import { readAloudController } from "~/speech/readAloud";
+import { markReadAloudStart, readAloudHighlightRoot } from "~/speech/readAloudHighlight";
 import { render } from "../../../test/render";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import { ReadAloudBar } from "./ReadAloudBar";
@@ -134,6 +136,28 @@ it("stops reading on Escape before anything else hears it", async () => {
   await expect.element(screen.getByRole("toolbar", { name: "Read aloud" })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   expect(stopAgent).toHaveBeenCalledOnce();
+});
+
+it("tints the starting word while speech is prepared, until reading stops", async () => {
+  vi.spyOn(speechSynthesis, "speak").mockImplementation(() => {});
+  onTestFinished(() => {
+    readAloudController.stop();
+    vi.restoreAllMocks();
+  });
+  const screen = await render(<p ref={readAloudHighlightRoot("reply")}>Alpha bravo charlie.</p>);
+  const words = () =>
+    [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map((range) => String(range));
+
+  void readAloudController.start("reply", "Alpha bravo charlie.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  markReadAloudStart(screen.container.querySelector("p")!.firstChild!, 6);
+  await Promise.resolve();
+  expect(words()).toEqual(["bravo"]);
+
+  readAloudController.stop();
+  await expect.poll(words).toEqual([]);
 });
 
 it("reloads with F5 and keeps Mod+Shift+R from the app menu", async () => {
