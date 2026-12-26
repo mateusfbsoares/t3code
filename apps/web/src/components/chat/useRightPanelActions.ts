@@ -7,12 +7,10 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
-import {
-  type DeviceServiceState,
-  type ScopedThreadRef,
-  type PreviewSessionSnapshot,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";
@@ -208,7 +206,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
   const closePreviewPanel = () => {
-    if (activeThreadRef) closeRightPanel(activeThreadRef, activeRightPanelSurface);
+    if (!activeThreadRef) return;
+    // A desktop page stays mounted and focused after the panel closes, so no focus loss is seen.
+    const focusedTabId = view.document.activeElement?.getAttribute("data-preview-server-tab");
+    if (
+      focusedTabId &&
+      activeRightPanelSurface?.kind === "preview" &&
+      activeRightPanelSurface.resourceId === focusedTabId
+    )
+      requestWorkspaceContentFocus(view.document);
+    closeRightPanel(activeThreadRef, activeRightPanelSurface);
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const togglePreviewPanel = () => {
@@ -283,8 +290,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         activeThreadRef,
         "inline",
       );
-      if (!open) requestWorkspaceFocus({ area: "details" }, view.document);
-      else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
+      // Opening leaves focus where it is (e.g. the composer); only closing moves it back.
+      if (open && view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
     store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
@@ -350,10 +357,58 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     [embedded, togglePreviewPanelStable, view],
   );
 
+  const focusRightPanel = () => {
+    if (!activeThreadRef) return false;
+    const state = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    if (state.surfaces.length === 0) return false;
+    if (!state.isOpen) {
+      const targetId = state.activeSurfaceId ?? state.surfaces[0]?.id;
+      if (!targetId) return false;
+      useRightPanelStore.getState().activateSurface(activeThreadRef, targetId);
+      return;
+    }
+    requestWorkspaceFocus({ area: "panel" }, view.document);
+  };
+  const cycleRightPanelTab = (delta: 1 | -1) => {
+    if (!activeThreadRef) return false;
+    const state = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    if (!state.isOpen || state.surfaces.length < 2) return false;
+    const currentIndex = state.surfaces.findIndex(
+      (surface) => surface.id === state.activeSurfaceId,
+    );
+    const nextIndex =
+      currentIndex === -1
+        ? delta === 1
+          ? 0
+          : state.surfaces.length - 1
+        : (currentIndex + delta + state.surfaces.length) % state.surfaces.length;
+    const nextSurface = state.surfaces[nextIndex];
+    if (!nextSurface) return false;
+    useRightPanelStore.getState().activateSurface(activeThreadRef, nextSurface.id);
+  };
+
   const shortcuts = {
     "rightPanel.toggle": () => toggleRightPanel(),
     "rightPanel.toggleMaximized": ({ event }) => {
       if (!event.repeat) toggleRightPanelMaximized();
+    },
+    "rightPanel.focus": ({ event }) => {
+      if (event.repeat) return;
+      return focusRightPanel();
+    },
+    "rightPanel.nextTab": ({ event }) => {
+      if (event.repeat) return;
+      return cycleRightPanelTab(1);
+    },
+    "rightPanel.previousTab": ({ event }) => {
+      if (event.repeat) return;
+      return cycleRightPanelTab(-1);
     },
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),

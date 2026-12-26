@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 import { page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
@@ -27,8 +27,9 @@ function Chat(props: {
           activeThreadTitle={props.title}
           isServerThread
           activeProject={null}
-          parentThreadLink={null}
-          onOpenThread={() => {}}
+          originTitle={null}
+          originDescription={null}
+          onOpenOrigin={() => {}}
           rightPanelOpen={false}
         />
       </div>
