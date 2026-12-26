@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Drives the whole sidebar, like Sidebar.browser.test.tsx.
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -7,6 +8,7 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../test/render";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import {
@@ -210,6 +212,130 @@ it("says when only the inbox is empty", async () => {
   vi.mocked(useQuietThreadShells).mockReturnValue([threads[3]!]);
   await using screen = await render(ui(304));
   await expect.element(screen.getByText("Inbox is empty")).toBeVisible();
+});
+
+it("shows the model label on thread cards and in tab hover previews", async () => {
+  setup();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("Idle", {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-opus-4-6",
+      },
+    }),
+    thread("Running", {
+      ...running,
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      },
+    }),
+    {
+      ...threads[3]!,
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.3-codex",
+      },
+    },
+    {
+      ...settled,
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-sonnet-4-6",
+      },
+    },
+  ]);
+  await using screen = await render(ui(340));
+  const cardModel = screen.getByTestId("sidebar-thread-model");
+  await expect.element(cardModel.getByText("Claude Opus 4.6")).toBeVisible();
+
+  const preview = page.getByTestId("sidebar-tab-preview");
+  for (const [tabName, expectedModel] of [
+    ["Working 1", "GPT-5.4"],
+    ["Snoozed 1", "GPT-5.3-Codex"],
+    ["Settled 1", "Claude Sonnet 4.6"],
+  ] as const) {
+    await screen.getByRole("tab", { name: tabName }).hover();
+    await expect
+      .element(preview.getByTestId("sidebar-tab-preview-model").getByText(expectedModel))
+      .toBeVisible();
+  }
+});
+
+it("shows current → next for working threads with a queued model and next for idle ones", async () => {
+  setup();
+  const initialDraftState = useComposerDraftStore.getState();
+  try {
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("Idle switched", {
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claude"),
+          model: "claude-opus-4-6",
+        },
+      }),
+      thread("Running switched", {
+        ...running,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+        },
+      }),
+      thread("Running same", {
+        ...running,
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.3-codex",
+        },
+      }),
+    ]);
+    const store = useComposerDraftStore.getState();
+    store.setModelSelection(
+      scopeThreadRef(environmentId, ThreadId.make("Idle switched")),
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      },
+      { explicit: true },
+    );
+    store.setModelSelection(
+      scopeThreadRef(environmentId, ThreadId.make("Running switched")),
+      {
+        instanceId: ProviderInstanceId.make("claude"),
+        model: "claude-opus-4-6",
+      },
+      { explicit: true },
+    );
+
+    await using screen = await render(ui(340));
+    const idleCardModel = screen.getByTestId("sidebar-thread-model");
+    await expect.element(idleCardModel.getByText("GPT-5.4")).toBeVisible();
+    await expect.element(idleCardModel).not.toHaveTextContent("→");
+
+    const preview = page.getByTestId("sidebar-tab-preview");
+    await screen.getByRole("tab", { name: "Working 2" }).hover();
+    await expect
+      .poll(() =>
+        preview
+          .getByTestId("sidebar-tab-preview-model")
+          .all()
+          .map((item) => item.element().textContent?.replace(/\s+/g, " ").trim())
+          .sort(),
+      )
+      .toEqual(["GPT-5.3-Codex", "GPT-5.4→Claude Opus 4.6"]);
+
+    await screen.getByRole("tab", { name: "Working 2" }).click();
+    await expect
+      .poll(() =>
+        screen
+          .getByTestId("sidebar-thread-model")
+          .all()
+          .map((item) => item.element().textContent?.replace(/\s+/g, " ").trim())
+          .sort(),
+      )
+      .toEqual(["GPT-5.3-Codex", "GPT-5.4→Claude Opus 4.6"]);
+  } finally {
+    useComposerDraftStore.setState(initialDraftState, true);
+  }
 });
 
 it.each([208, 240, 256, 280, 304, 340, 365])("fits every tab in a %ipx sidebar", async (width) => {

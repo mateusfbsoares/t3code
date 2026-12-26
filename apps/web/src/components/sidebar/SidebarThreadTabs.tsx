@@ -20,8 +20,12 @@ import type { SnoozePreset } from "../Sidebar.snooze";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
   resolveThreadStatusPresentation,
+  SidebarProviderSingleIcon,
+  SidebarProviderStack,
   ThreadStateTime,
   TopStatusIcon,
+  useSidebarThreadModel,
+  type SidebarProviderEntry,
 } from "./SidebarThreadRow";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { useThreadLines } from "./threadSummaryStore";
@@ -37,6 +41,7 @@ export type SidebarTab = typeof SidebarTabSchema.Type;
 
 const PREVIEW_DELAY_MS = 250;
 const PREVIEW_THREAD_COUNT = 10;
+const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 interface SidebarTabContent {
   /** Can be more than `threads`, which holds the loaded ones only. */
@@ -50,6 +55,7 @@ export function SidebarThreadTabs({
   tabs,
   projectNameOf,
   environmentLabelOf,
+  providerEntriesOf,
   timestampFormat,
   onSelect,
   onOpenThread,
@@ -61,6 +67,7 @@ export function SidebarThreadTabs({
   tabs: Readonly<Record<SidebarTab, SidebarTabContent>>;
   projectNameOf: (thread: EnvironmentThreadShell) => string | null;
   environmentLabelOf: (thread: EnvironmentThreadShell) => string | null;
+  providerEntriesOf?: (thread: EnvironmentThreadShell) => ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat?: TimestampFormat;
   onSelect: (tab: SidebarTab) => void;
   onOpenThread: (thread: EnvironmentThreadShell) => void;
@@ -192,13 +199,14 @@ export function SidebarThreadTabs({
                           thread={thread}
                           projectName={projectNameOf(thread)}
                           environmentLabel={environmentLabelOf(thread)}
+                          providerEntryByInstanceId={
+                            providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES
+                          }
                           timestampFormat={timestampFormat}
                           onSnooze={
                             onSnoozeThread ? (preset) => onSnoozeThread(thread, preset) : undefined
                           }
-                          onUnsnooze={
-                            onUnsnoozeThread ? () => onUnsnoozeThread(thread) : undefined
-                          }
+                          onUnsnooze={onUnsnoozeThread ? () => onUnsnoozeThread(thread) : undefined}
                           onSnoozePickerOpenChange={
                             value === "snoozed" ? setSnoozePickerOpen : undefined
                           }
@@ -241,6 +249,7 @@ function PreviewThread({
   thread,
   projectName,
   environmentLabel,
+  providerEntryByInstanceId,
   timestampFormat,
   onSnooze,
   onUnsnooze,
@@ -250,6 +259,7 @@ function PreviewThread({
   thread: EnvironmentThreadShell;
   projectName: string | null;
   environmentLabel: string | null;
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat?: TimestampFormat | undefined;
   onSnooze?: ((preset: Pick<SnoozePreset, "snoozedUntil">) => void) | undefined;
   onUnsnooze?: (() => void) | undefined;
@@ -265,6 +275,8 @@ function PreviewThread({
   });
   const lines = useThreadLines(thread);
   const displayTitle = lines.title ?? thread.title;
+  const resolvedModel = useSidebarThreadModel(thread, providerEntryByInstanceId);
+  const hasProvider = providerEntryByInstanceId.has(resolvedModel.displayInstanceId);
   const canEditSnooze =
     thread.snoozedUntil != null &&
     onSnooze != null &&
@@ -321,6 +333,49 @@ function PreviewThread({
         ) : null}
         {projectName ? (
           <span className="max-w-48 shrink-0 truncate text-muted-foreground">{projectName}</span>
+        ) : null}
+        {hasProvider || resolvedModel.label ? (
+          <span
+            aria-hidden
+            data-testid="sidebar-tab-preview-model"
+            className="ml-auto inline-flex h-4 min-w-0 shrink-0 items-center gap-1 text-2xs text-muted-foreground/80"
+          >
+            <SidebarProviderStack
+              thread={thread}
+              providerEntryByInstanceId={providerEntryByInstanceId}
+              overrideInstanceId={resolvedModel.displayInstanceId}
+            />
+            {resolvedModel.currentLabel ? (
+              <span className="max-w-36 truncate leading-none font-normal">
+                {resolvedModel.currentLabel}
+              </span>
+            ) : null}
+            {resolvedModel.currentEffort ? (
+              <span className="shrink-0 leading-none font-normal text-muted-foreground/60">
+                {resolvedModel.currentEffort}
+              </span>
+            ) : null}
+            {resolvedModel.nextLabel ? (
+              <>
+                <span className="shrink-0 leading-none text-muted-foreground/60">→</span>
+                {resolvedModel.nextInstanceId &&
+                resolvedModel.nextInstanceId !== resolvedModel.displayInstanceId ? (
+                  <SidebarProviderSingleIcon
+                    instanceId={resolvedModel.nextInstanceId}
+                    providerEntryByInstanceId={providerEntryByInstanceId}
+                  />
+                ) : null}
+                <span className="max-w-36 truncate leading-none font-normal">
+                  {resolvedModel.nextLabel}
+                </span>
+                {resolvedModel.nextEffort ? (
+                  <span className="shrink-0 leading-none font-normal text-muted-foreground/60">
+                    {resolvedModel.nextEffort}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </span>
         ) : null}
       </span>
       {lines.description ? (
