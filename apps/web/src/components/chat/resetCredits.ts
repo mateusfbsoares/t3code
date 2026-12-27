@@ -79,10 +79,25 @@ export function recordResets(
   environmentId: EnvironmentId,
   providers: ReadonlyArray<ServerProvider>,
 ): void {
-  stored = {
-    ...current(),
-    [environmentId]: rememberResets(current()[environmentId] ?? NONE, providers, Date.now()),
-  };
+  const previous = current()[environmentId] ?? NONE;
+  const next = rememberResets(previous, providers, Date.now());
+  if (
+    next.length === previous.length &&
+    next.every((entry, index) => {
+      const old = previous[index]!;
+      return (
+        entry.driver === old.driver &&
+        entry.name === old.name &&
+        entry.count === old.count &&
+        entry.expiresAt === old.expiresAt &&
+        (entry.expiresAt !== undefined || entry.seenAt === old.seenAt) &&
+        entry.labels.length === old.labels.length &&
+        entry.labels.every((label, labelIndex) => label === old.labels[labelIndex])
+      );
+    })
+  )
+    return;
+  stored = { ...current(), [environmentId]: next };
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
   } catch {

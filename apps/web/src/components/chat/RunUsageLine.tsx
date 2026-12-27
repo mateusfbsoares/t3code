@@ -214,7 +214,7 @@ export function NewChatUsage({
 function UsageRows({
   threadId,
   environmentId,
-  interactive = threadId !== null,
+  interactive: interactiveProp,
   compact = false,
   className,
   rows,
@@ -230,6 +230,7 @@ function UsageRows({
   readonly rows: ReadonlyArray<RunUsageGridRow>;
   readonly ownLabel: string;
 }) {
+  const interactive = interactiveProp ?? threadId !== null;
   return (
     <div
       data-run-usage=""
@@ -272,23 +273,16 @@ function SwitchableGrid({
   const onUnlock = () => {
     if (threadId !== null) setProviderLock(threadId, null);
   };
-  const { value, threadsOf } = useProviderThreads();
+  const { value, threadsOf, countsOf } = useProviderThreads();
   const target = (row: RunUsageGridRow) => ({
     driver: row.driver,
     instanceId: row.instanceId,
     pool: row.pool,
   });
+  const counts = countsOf(rows.map(target));
   return (
     <RunUsageGrid
-      rows={rows.map((row) => {
-        const groups = threadsOf(target(row));
-        return groups
-          ? {
-              ...row,
-              threads: { working: groups.working.length, inbox: groups.inbox.length },
-            }
-          : row;
-      })}
+      rows={counts ? rows.map((row, index) => ({ ...row, threads: counts[index]! })) : rows}
       // The menu belongs to the sidebar's rows; the chat's rows only switch.
       wrapRow={
         value && compact
@@ -452,14 +446,25 @@ function RunUsage({
   const locale = useFormattingLocale();
   const thread = useQuietThreadProjection(threadRef);
   const threadShell = useQuietThreadShell(threadRef);
-  const composerDraft = useComposerDraftStore((store) => store.getComposerDraft(threadRef));
+  // What is left describes the account now, so only the newest response follows model picks.
+  const newest =
+    thread?.projection.runs.findLast(
+      ({ completedAt, status }) => completedAt !== null && status !== "rolled_back",
+    )?.id === runId;
+  const queuedSelection = useComposerDraftStore((store) => {
+    if (!newest) return undefined;
+    const draft = store.getComposerDraft(threadRef);
+    return draft?.modelSelectionExplicit && draft.activeProvider
+      ? draft.modelSelectionByProvider[draft.activeProvider]
+      : undefined;
+  });
   const providers = useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId));
   const providerInstances = useEnvironmentSettings(
     threadRef.environmentId,
     (settings) => settings.providerInstances,
   );
   const defaultTarget = useDefaultTarget(threadRef.environmentId, providers);
-  const stored = useRunLimits();
+  const stored = useRunLimits(runId);
   const knownResets = useKnownResets(threadRef.environmentId);
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const text = usePlanText(now);
@@ -474,28 +479,16 @@ function RunUsage({
 
   const provider = providers?.find(({ instanceId }) => instanceId === run.providerInstanceId);
   const driver = provider?.driver ?? run.providerInstanceId;
-  // What is left describes the account now, not this turn, so only the newest response shows it.
-  const newest =
-    thread.projection.runs.findLast(
-      ({ completedAt, status }) => completedAt !== null && status !== "rolled_back",
-    )?.id === runId;
   const resets = newest ? usableResets(knownResets, now) : [];
   const selectedInstanceId =
-    composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
-      ? composerDraft.activeProvider
-      : (threadShell?.modelSelection.instanceId ?? run.providerInstanceId);
+    queuedSelection?.instanceId ?? threadShell?.modelSelection.instanceId ?? run.providerInstanceId;
   const selectedModel =
-    composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
-      ? (composerDraft.modelSelectionByProvider[composerDraft.activeProvider]?.model ??
-        run.modelSelection.model)
-      : (threadShell?.modelSelection.model ?? run.modelSelection.model);
+    queuedSelection?.model ?? threadShell?.modelSelection.model ?? run.modelSelection.model;
   const selectedProvider = providers?.find(({ instanceId }) => instanceId === selectedInstanceId);
   const selectedDriver = selectedProvider?.driver ?? driver;
   // The newest response's row is what the next message uses; an older one, what its own run used.
   const ownSelection = newest
-    ? composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider
-      ? composerDraft.modelSelectionByProvider[composerDraft.activeProvider]
-      : (threadShell?.modelSelection ?? run.modelSelection)
+    ? (queuedSelection ?? threadShell?.modelSelection ?? run.modelSelection)
     : run.modelSelection;
   const ownProvider = newest ? selectedProvider : provider;
   const ownEffort = getModelEffortLabel(ownSelection, ownProvider?.models, ownProvider?.driver);

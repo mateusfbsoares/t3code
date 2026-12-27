@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T } from "gt-react";
-import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect } from "react";
+import { lazy, type PointerEvent, type ReactNode, Suspense, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 
@@ -97,8 +97,8 @@ export function closeSidebarThreadHoverPreview() {
   useSidebarThreadHoverPreviewStore.setState({ active: null, pointerInside: false });
 }
 
-export function useIsSidebarHoverPreviewActive() {
-  return useSidebarThreadHoverPreviewStore((state) => state.active !== null);
+export function isSidebarHoverPreviewActive() {
+  return useSidebarThreadHoverPreviewStore.getState().active !== null;
 }
 
 const loadingThread = (
@@ -106,6 +106,24 @@ const loadingThread = (
     <T>Loading thread…</T>
   </p>
 );
+
+const CHAT_PREVIEW_DWELL_MS = 125;
+
+function DelayedThreadPreview({ entry }: { entry: SidebarThreadHoverPreviewEntry }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setReady(true), CHAT_PREVIEW_DWELL_MS);
+    return () => window.clearTimeout(timeout);
+  }, []);
+  return (
+    <div
+      data-side-chat-pane
+      className="flex min-h-0 min-w-0 flex-1 flex-col [--text-sm:0.8rem] [--text-base:0.9rem] [&_.composer-tiptap]:text-[calc(var(--font-size-prompt,0.875rem)*0.9)]"
+    >
+      {ready ? <InteractiveThreadPreviewContent entry={entry} /> : loadingThread}
+    </div>
+  );
+}
 
 function InteractiveThreadPreviewContent({ entry }: { entry: SidebarThreadHoverPreviewEntry }) {
   const { threadRef } = entry;
@@ -117,25 +135,20 @@ function InteractiveThreadPreviewContent({ entry }: { entry: SidebarThreadHoverP
     entry.onOpenThread();
   };
   return (
-    <div
-      data-side-chat-pane
-      className="flex min-h-0 min-w-0 flex-1 flex-col [--text-sm:0.8rem] [--text-base:0.9rem] [&_.composer-tiptap]:text-[calc(var(--font-size-prompt,0.875rem)*0.9)]"
-    >
-      <Suspense fallback={loadingThread}>
-        <BackgroundThreadContext value>
-          <ComposerHandleContext value={null}>
-            <ChatView
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              routeKind="server"
-              embedded={{ hostRef: threadRef, openToolDiff: openFull, runShellCommand: openFull }}
-              hoverPreview
-              onCloseTab={closeSidebarThreadHoverPreview}
-            />
-          </ComposerHandleContext>
-        </BackgroundThreadContext>
-      </Suspense>
-    </div>
+    <Suspense fallback={loadingThread}>
+      <BackgroundThreadContext value>
+        <ComposerHandleContext value={null}>
+          <ChatView
+            environmentId={threadRef.environmentId}
+            threadId={threadRef.threadId}
+            routeKind="server"
+            embedded={{ hostRef: threadRef, openToolDiff: openFull, runShellCommand: openFull }}
+            hoverPreview
+            onCloseTab={closeSidebarThreadHoverPreview}
+          />
+        </ComposerHandleContext>
+      </BackgroundThreadContext>
+    </Suspense>
   );
 }
 
@@ -172,7 +185,8 @@ export function SidebarThreadHoverPreviewPortal() {
         leaveSidebarThreadHoverPreview(event, "preview");
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
+          return;
         event.preventDefault();
         event.stopPropagation();
         closeSidebarThreadHoverPreview();
@@ -189,7 +203,7 @@ export function SidebarThreadHoverPreviewPortal() {
           </InlineThreadTitleHistoryContext>
         </div>
       ) : null}
-      <InteractiveThreadPreviewContent key={scopedThreadKey(active.threadRef)} entry={active} />
+      <DelayedThreadPreview key={scopedThreadKey(active.threadRef)} entry={active} />
     </div>,
     document.body,
   );

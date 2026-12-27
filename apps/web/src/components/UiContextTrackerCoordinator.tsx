@@ -1,18 +1,10 @@
 import { beginRecording, optionalRecording, ownListener } from "../lib/uiContextBoundary";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { useThreadPopoutStore } from "../threadPopoutStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { attachGlobalUiContextListeners, uiContextTracker } from "../lib/uiContextTracker";
 import { subscribeGlobalVoiceInputSnapshot } from "../speech/voiceInputSession";
-
-function hasAnyNonEmptyDraftPrompt(
-  draftsByThreadKey: Record<string, { readonly prompt?: string | undefined } | undefined>,
-): boolean {
-  for (const draft of Object.values(draftsByThreadKey)) {
-    if (draft?.prompt && draft.prompt.trim().length > 0) return true;
-  }
-  return false;
-}
 
 /**
  * Coordinates global T3 UI context recording from the first keystroke in a composer
@@ -26,7 +18,30 @@ export function UiContextTrackerCoordinator() {
   useEffect(() => {
     const stop = beginRecording(() => uiContextTracker.reset());
     optionalRecording("setup", () => {
-      attachGlobalUiContextListeners(uiContextTracker, document);
+      ownListener(attachGlobalUiContextListeners(uiContextTracker, document));
+      const popouts = new Map<Document, () => void>();
+      const syncPopouts = () => {
+        const documents = new Set(
+          useThreadPopoutStore.getState().popouts.map((popout) => popout.window.document),
+        );
+        for (const [doc, release] of popouts) {
+          if (documents.has(doc)) continue;
+          release();
+          popouts.delete(doc);
+        }
+        for (const doc of documents) {
+          if (doc !== document && !popouts.has(doc))
+            popouts.set(doc, attachGlobalUiContextListeners(uiContextTracker, doc));
+        }
+      };
+      syncPopouts();
+      const unsubscribePopouts = useThreadPopoutStore.subscribe((next, previous) => {
+        if (next.popouts !== previous.popouts) optionalRecording("pop-out", syncPopouts);
+      });
+      ownListener(() => {
+        unsubscribePopouts();
+        for (const release of popouts.values()) release();
+      });
 
       ownListener(
         subscribeGlobalVoiceInputSnapshot((snapshot) => {
@@ -36,29 +51,31 @@ export function UiContextTrackerCoordinator() {
         }),
       );
 
+      let draftKey: string | undefined;
+      ownListener(
+        uiContextTracker.subscribeActivity((active) => {
+          if (!active) draftKey = undefined;
+        }),
+      );
       ownListener(
         useComposerDraftStore.subscribe((next, previous) => {
+          if (next.draftsByThreadKey === previous.draftsByThreadKey) return;
           optionalRecording("draft update", () => {
-            for (const [key, nextDraft] of Object.entries(next.draftsByThreadKey)) {
-              const nextPrompt = nextDraft?.prompt ?? "";
-              const prevPrompt = previous.draftsByThreadKey[key]?.prompt ?? "";
+            if (draftKey !== undefined) {
               if (
-                prevPrompt.length === 0 &&
-                nextPrompt.length > 0 &&
-                !uiContextTracker.isActive()
+                !next.draftsByThreadKey[draftKey]?.prompt.trim() &&
+                !uiContextTracker.isDictationActive()
               ) {
+                uiContextTracker.reset();
+              }
+              return;
+            }
+            for (const [key, draft] of Object.entries(next.draftsByThreadKey)) {
+              if (draft.prompt.trim() && draft.prompt !== previous.draftsByThreadKey[key]?.prompt) {
+                draftKey = key;
                 uiContextTracker.start("typing");
                 return;
               }
-            }
-
-            if (
-              uiContextTracker.isActive() &&
-              !uiContextTracker.isDictationActive() &&
-              !hasAnyNonEmptyDraftPrompt(next.draftsByThreadKey) &&
-              hasAnyNonEmptyDraftPrompt(previous.draftsByThreadKey)
-            ) {
-              uiContextTracker.reset();
             }
           });
         }),

@@ -1,3 +1,4 @@
+import { isAnyThreadWindowInView, subscribeThreadWindowVisibility } from "~/threadPopoutStore";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
@@ -37,6 +38,10 @@ export function parseThreadSummaries(
   } catch {
     return null;
   }
+  return readThreadSummaries(file, previous);
+}
+
+function readThreadSummaries(file: unknown, previous: ReadonlyMap<string, ThreadSummary>) {
   if (
     typeof file !== "object" ||
     file === null ||
@@ -61,8 +66,8 @@ export function parseThreadSummaries(
   return next;
 }
 
-function parseTitleHistory(text: string): ReadonlyMap<string, readonly string[]> {
-  const { environmentId, titleHistory } = JSON.parse(text) as {
+function readTitleHistory(file: unknown): ReadonlyMap<string, readonly string[]> {
+  const { environmentId, titleHistory } = file as {
     environmentId: string;
     titleHistory?: unknown;
   };
@@ -70,7 +75,15 @@ function parseTitleHistory(text: string): ReadonlyMap<string, readonly string[]>
   if (typeof titleHistory !== "object" || titleHistory === null) return result;
   for (const [threadId, titles] of Object.entries(titleHistory)) {
     if (Array.isArray(titles) && titles.every((title) => typeof title === "string")) {
-      result.set(`${environmentId}:${threadId}`, titles);
+      const key = `${environmentId}:${threadId}`;
+      const previous = titleHistories.get(key);
+      result.set(
+        key,
+        previous?.length === titles.length &&
+          previous.every((title, index) => title === titles[index])
+          ? previous
+          : titles,
+      );
     }
   }
   return result;
@@ -95,6 +108,7 @@ let stateSnapshot = { summaries, manualTitleKeys };
 let loadedText = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 let loading = false;
+let releaseVisibility: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function notifyListeners() {
@@ -141,21 +155,22 @@ function handleStorage(event: StorageEvent) {
 async function load() {
   clearTimeout(timer);
   timer = undefined;
-  if (loading || document.hidden) return;
+  if (loading || !isAnyThreadWindowInView()) return;
   loading = true;
   let delay = MISSING_POLL_MS;
   try {
-    const response = await fetch("/thread-summaries.json", { cache: "no-store" });
+    const response = await fetch("/thread-summaries.json", { cache: "no-cache" });
     const text = response.ok ? await response.text() : "";
     if (text !== "" && text === loadedText) {
       delay = POLL_MS;
     } else {
-      const next = parseThreadSummaries(text, summaries);
+      const file: unknown = text ? JSON.parse(text) : null;
+      const next = readThreadSummaries(file, summaries);
       if (next !== null) {
         delay = POLL_MS;
         loadedText = text;
         summaries = next;
-        titleHistories = parseTitleHistory(text);
+        titleHistories = readTitleHistory(file);
         notifyListeners();
       }
     }
@@ -171,7 +186,7 @@ const loadWhenVisible = () => void load();
 function subscribe(listener: () => void) {
   ensureManualTitlesLoaded();
   if (listeners.size === 0) {
-    document.addEventListener("visibilitychange", loadWhenVisible);
+    releaseVisibility = subscribeThreadWindowVisibility(loadWhenVisible);
     window.addEventListener("storage", handleStorage);
     void load();
   }
@@ -179,7 +194,8 @@ function subscribe(listener: () => void) {
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
-    document.removeEventListener("visibilitychange", loadWhenVisible);
+    releaseVisibility?.();
+    releaseVisibility = undefined;
     window.removeEventListener("storage", handleStorage);
     clearTimeout(timer);
     timer = undefined;
@@ -187,18 +203,12 @@ function subscribe(listener: () => void) {
 }
 
 /** Whether the user manually renamed this thread and locked its title against generated titles. */
-export function hasManualThreadTitle(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): boolean {
+export function hasManualThreadTitle(environmentId: EnvironmentId, threadId: ThreadId): boolean {
   return ensureManualTitlesLoaded().has(`${environmentId}:${threadId}`);
 }
 
 /** Reactively reports whether a thread's title is locked against live generated titles. */
-export function useManualThreadTitle(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): boolean {
+export function useManualThreadTitle(environmentId: EnvironmentId, threadId: ThreadId): boolean {
   const key = `${environmentId}:${threadId}`;
   return useSyncExternalStore(
     subscribe,
@@ -241,15 +251,22 @@ export function readThreadSummaryTitle(
   return summaries.get(key)?.title ?? null;
 }
 
+const subscribeNever = () => () => {};
+
 /** Threads under their generated titles, so a list of them is matched and labelled like the sidebar. */
 export function useThreadSummaryShells<
-  T extends { readonly environmentId: EnvironmentId; readonly id: ThreadId; readonly title: string },
->(shells: ReadonlyArray<T>): ReadonlyArray<T> {
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly title: string;
+  },
+>(shells: ReadonlyArray<T>, enabled = true): ReadonlyArray<T> {
   const current = useSyncExternalStore(
-    subscribe,
-    () => stateSnapshot,
-    () => stateSnapshot,
+    enabled ? subscribe : subscribeNever,
+    () => (enabled ? stateSnapshot : null),
+    () => (enabled ? stateSnapshot : null),
   );
+  if (!current) return shells;
   return withSummaryTitles(shells, current.summaries, current.manualTitleKeys);
 }
 
@@ -257,7 +274,11 @@ export function useThreadSummaryShells<
 const renamedShells = new WeakMap<object, { readonly title: string }>();
 
 export function withSummaryTitles<
-  T extends { readonly environmentId: EnvironmentId; readonly id: ThreadId; readonly title: string },
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly title: string;
+  },
 >(
   shells: ReadonlyArray<T>,
   titles: ReadonlyMap<string, ThreadSummary>,

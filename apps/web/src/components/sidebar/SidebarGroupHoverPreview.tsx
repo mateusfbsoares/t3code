@@ -90,22 +90,25 @@ export function SidebarGroupHoverPreview({
             <span className="tabular-nums">{previewThreads.length}</span>
           </p>
           <ul aria-label={gt`Threads in ${{ name }}`} data-testid="sidebar-group-preview">
-            {previewThreads.map((thread) => (
-              <li key={`${thread.environmentId}:${thread.id}`}>
-                <PreviewThread
-                  thread={thread}
-                  projectName={projectNameOf?.(thread) ?? null}
-                  environmentLabel={environmentLabelOf?.(thread) ?? null}
-                  providerEntryByInstanceId={providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES}
-                  onModelPickerOpenChange={setModelPickerOpen}
-                  onHoverPreviewOpenChange={setThreadPreviewOpen}
-                  onOpen={() => {
-                    close();
-                    onOpenThread?.(thread);
-                  }}
-                />
-              </li>
-            ))}
+            {open &&
+              previewThreads.map((thread) => (
+                <li key={`${thread.environmentId}:${thread.id}`}>
+                  <PreviewThread
+                    thread={thread}
+                    projectName={projectNameOf?.(thread) ?? null}
+                    environmentLabel={environmentLabelOf?.(thread) ?? null}
+                    providerEntryByInstanceId={
+                      providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES
+                    }
+                    onModelPickerOpenChange={setModelPickerOpen}
+                    onHoverPreviewOpenChange={setThreadPreviewOpen}
+                    onOpen={() => {
+                      close();
+                      onOpenThread?.(thread);
+                    }}
+                  />
+                </li>
+              ))}
           </ul>
         </div>
       </PreviewCardPopup>

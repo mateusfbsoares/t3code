@@ -1,4 +1,5 @@
-import { guarded, ownListener } from "./uiContextBoundary";
+import { isElementOfAnyWindow } from "./ownerWindow";
+import { guarded } from "./uiContextBoundary";
 import {
   formatLayout,
   mergeLayoutRegions,
@@ -94,10 +95,8 @@ function readElementText(element: Element, maxChars = 90): string {
   ) {
     return "";
   }
-  const innerText =
-    "innerText" in element && typeof element.innerText === "string" ? element.innerText : "";
-  const raw = innerText || (element.textContent ?? "");
-  return truncateText(raw, maxChars);
+  const raw = element.textContent ?? "";
+  return truncateText(raw.slice(0, maxChars * 4), maxChars);
 }
 
 function extractThreadIdFromElement(element: Element): string | null {
@@ -369,6 +368,13 @@ function describeOverlayNode(node: Element): { kind: string; summary: string } |
 
 export class UiContextSessionTracker {
   private active = false;
+  private activityListeners = new Set<(active: boolean) => void>();
+
+  subscribeActivity(listener: (active: boolean) => void): () => void {
+    this.activityListeners.add(listener);
+    listener(this.active);
+    return () => this.activityListeners.delete(listener);
+  }
   private startedAt = 0;
   private trigger: UiContextTrigger | null = null;
   private dictationActive = false;
@@ -410,6 +416,7 @@ export class UiContextSessionTracker {
       typeof window !== "undefined" && window.location
         ? `${window.location.pathname}${window.location.search}`
         : "";
+    for (const listener of this.activityListeners) listener(true);
   }
 
   recordDictationPhase(phase: string, now = Date.now()): void {
@@ -614,6 +621,7 @@ export class UiContextSessionTracker {
   }
 
   reset(): void {
+    const wasActive = this.active;
     this.active = false;
     this.startedAt = 0;
     this.trigger = null;
@@ -626,6 +634,7 @@ export class UiContextSessionTracker {
     this.lastSelection = "";
     this.lastOverlaySignature = "";
     this.clearPointer();
+    if (wasActive) for (const listener of this.activityListeners) listener(false);
   }
 
   private clearPointer(): void {
@@ -875,7 +884,7 @@ function isComposerTypingKeydown(event: KeyboardEvent): boolean {
   ) {
     return false;
   }
-  const target = event.target instanceof Element ? event.target : null;
+  const target = isElementOfAnyWindow(event.target) ? event.target : null;
   if (!target) return false;
   return Boolean(
     target.closest(
@@ -891,7 +900,7 @@ function isComposerTypingKeydown(event: KeyboardEvent): boolean {
 export function attachGlobalUiContextListeners(
   tracker: UiContextSessionTracker = uiContextTracker,
   doc: Document = document,
-): void {
+): () => void {
   let lastPointerSample = 0;
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -903,7 +912,7 @@ export function attachGlobalUiContextListeners(
   const onPointerMove = (event: PointerEvent) => {
     if (!tracker.isActive()) return;
     const now = Date.now();
-    const target = event.target instanceof Element ? event.target : null;
+    const target = isElementOfAnyWindow(event.target) ? event.target : null;
     tracker.recordPointerSample(
       event.clientX,
       event.clientY,
@@ -919,7 +928,7 @@ export function attachGlobalUiContextListeners(
 
   const onClick = (event: MouseEvent) => {
     if (!tracker.isActive()) return;
-    const target = event.target instanceof Element ? event.target : null;
+    const target = isElementOfAnyWindow(event.target) ? event.target : null;
     tracker.recordClick(target);
   };
 
@@ -928,8 +937,8 @@ export function attachGlobalUiContextListeners(
     const selection = doc.getSelection();
     if (!selection || selection.isCollapsed) return;
     const anchor =
-      selection.anchorNode instanceof Element
-        ? selection.anchorNode
+      selection.anchorNode?.nodeType === Node.ELEMENT_NODE
+        ? (selection.anchorNode as Element)
         : (selection.anchorNode?.parentElement ?? null);
     // Skip selections inside the composer editor itself.
     if (anchor?.closest('[data-workspace-area="composer"]')) return;
@@ -943,8 +952,8 @@ export function attachGlobalUiContextListeners(
             if (!tracker.isActive()) return;
             for (const mutation of mutations) {
               for (const added of mutation.addedNodes) {
-                if (!(added instanceof Element)) continue;
-                const overlay = describeOverlayNode(added);
+                if (added.nodeType !== Node.ELEMENT_NODE) continue;
+                const overlay = describeOverlayNode(added as Element);
                 if (overlay) tracker.recordOverlay(overlay.kind, "opened", overlay.summary);
               }
             }
@@ -953,16 +962,34 @@ export function attachGlobalUiContextListeners(
       : null;
 
   const controller = new AbortController();
-  ownListener(() => controller.abort());
-  ownListener(() => mutationObserver?.disconnect());
-  const signal = controller.signal;
-  if (doc.body) mutationObserver?.observe(doc.body, { childList: true, subtree: true });
-  doc.addEventListener("keydown", guarded("typing", onKeyDown), { capture: true, signal });
-  doc.addEventListener("pointermove", guarded("hover", onPointerMove), {
-    capture: true,
-    passive: true,
-    signal,
+  let session: AbortController | undefined;
+  const stopSession = () => {
+    session?.abort();
+    session = undefined;
+    mutationObserver?.disconnect();
+  };
+  const unsubscribe = tracker.subscribeActivity((active) => {
+    stopSession();
+    if (!active) return;
+    session = new AbortController();
+    const signal = session.signal;
+    lastPointerSample = 0;
+    if (doc.body) mutationObserver?.observe(doc.body, { childList: true, subtree: true });
+    doc.addEventListener("pointermove", guarded("hover", onPointerMove), {
+      capture: true,
+      passive: true,
+      signal,
+    });
+    doc.addEventListener("click", guarded("click", onClick), { capture: true, signal });
+    doc.addEventListener("selectionchange", guarded("selection", onSelectionChange), { signal });
   });
-  doc.addEventListener("click", guarded("click", onClick), { capture: true, signal });
-  doc.addEventListener("selectionchange", guarded("selection", onSelectionChange), { signal });
+  doc.addEventListener("keydown", guarded("typing", onKeyDown), {
+    capture: true,
+    signal: controller.signal,
+  });
+  return () => {
+    controller.abort();
+    unsubscribe();
+    stopSession();
+  };
 }
