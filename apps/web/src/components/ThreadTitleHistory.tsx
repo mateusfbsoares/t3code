@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T } from "gt-react";
 import { textDirection } from "~/textDirection";
 
+import { usePatchSetting } from "~/hooks/usePatchSettings";
 import { useThreadTitleHistory } from "./sidebar/threadSummaryStore";
 
 export function ThreadTitleHistory({
@@ -11,7 +12,9 @@ export function ThreadTitleHistory({
   threadRef: ScopedThreadRef;
   currentTitle: string;
 }) {
+  const showPreviousThreadTitles = usePatchSetting("showPreviousThreadTitles");
   const history = useThreadTitleHistory(threadRef.environmentId, threadRef.threadId);
+  if (!showPreviousThreadTitles) return null;
   const previous = history[0] === currentTitle ? history.slice(1) : history;
   if (previous.length === 0) return null;
 

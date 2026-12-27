@@ -42,6 +42,7 @@ export type SettingsPath =
   | "/settings/secrets"
   | "/settings/maintenance"
   | "/settings/labs"
+  | "/settings/patches"
   | "/settings/about"
   | "/settings/archived";
 
@@ -125,6 +126,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
+  "/settings/patches": msg("Patches"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg({
@@ -182,7 +184,13 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/patches",
+      "/settings/about",
+      "/settings/archived",
+    ],
   },
 ];
 
@@ -607,6 +615,22 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Fold background updates"),
     to: "/settings/labs",
     searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
+  },
+  {
+    id: "patch-show-previous-thread-titles",
+    title: msg("Previous thread titles"),
+    to: "/settings/patches",
+    searchTerms: [
+      msg("patches past old title history hover card chat header"),
+    ],
+  },
+  {
+    id: "patch-show-thread-preview-details",
+    title: msg("Sidebar hover preview details"),
+    to: "/settings/patches",
+    searchTerms: [
+      msg("patches top section metadata header bar sidebar thread hover preview conversation"),
+    ],
   },
 
   {
@@ -1888,6 +1912,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
+  "/settings/patches": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
 };

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { create } from "zustand";
 
 import { ComposerHandleContext } from "~/composerHandleContext";
+import { usePatchSetting } from "~/hooks/usePatchSettings";
 import { trackSafePolygon } from "~/lib/safePolygon";
 import { useQuietThreadShell } from "~/state/entities";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
@@ -140,6 +141,7 @@ function InteractiveThreadPreviewContent({ entry }: { entry: SidebarThreadHoverP
 
 export function SidebarThreadHoverPreviewPortal() {
   const active = useSidebarThreadHoverPreviewStore((state) => state.active);
+  const showThreadPreviewDetails = usePatchSetting("showThreadPreviewDetails");
   useEffect(() => () => closeSidebarThreadHoverPreview(), []);
   if (!active || typeof document === "undefined") return null;
 
@@ -177,7 +179,7 @@ export function SidebarThreadHoverPreviewPortal() {
       }}
       className="z-50 flex flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl"
     >
-      {active.metadataCard ? (
+      {showThreadPreviewDetails && active.metadataCard ? (
         <div
           data-testid="sidebar-thread-preview-details"
           className="@container max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-muted/45 px-3 sm:px-5 [&>[data-thread-hover-card]]:max-w-none [&_[data-thread-hover-metadata]]:@sm:grid-cols-2 [&_[data-thread-hover-metadata]]:@xl:grid-cols-3 [&_[data-thread-preview-description]]:col-span-full"
