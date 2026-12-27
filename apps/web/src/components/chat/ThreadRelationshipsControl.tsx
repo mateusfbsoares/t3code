@@ -102,6 +102,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { readThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
@@ -1001,8 +1002,13 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
+    const summarySideChatTitle =
+      node?.thread?.lineage.sideChat === true
+        ? readThreadSummaryTitle(props.environmentId, threadId)
+        : null;
     const threadTitle = relationshipThreadTitle({
       title:
+        summarySideChatTitle ??
         workflowGroup?.workflow.workflowName ??
         // Fresher than an archived snapshot's copy.
         (Object.hasOwn(resolvedThreadTitles, threadId)
