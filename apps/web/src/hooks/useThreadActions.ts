@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type M, getMessages, useMessages, msg, part, plural } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -77,6 +78,7 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { threadSettledByUser } from "../threadSettledByUser";
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -464,6 +466,28 @@ export function useThreadActions() {
     return resolveThreadRouteRef(currentRouteParams);
   };
 
+  /** Call before the action, which may leave the thread: Undo reopens only what was open. */
+  const revealIfOpen = (target: ScopedThreadRef) => {
+    const open = getCurrentRouteThreadRef();
+    const thread = readThreadShell(target);
+    // A side chat belongs beside its parent, so it is restored without taking the main view.
+    if (
+      open?.threadId !== target.threadId ||
+      open.environmentId !== target.environmentId ||
+      !thread ||
+      !isListedThreadLineage(thread.lineage)
+    ) {
+      return {};
+    }
+    return {
+      reveal: () =>
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(target),
+        }),
+    };
+  };
+
   const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
     const requestingRouteHref = router.state.location.href;
@@ -532,6 +556,7 @@ export function useThreadActions() {
     opts.onArchived?.();
     showThreadUndoNotice({
       action: "Archived",
+      title: thread.title,
       claim: action,
       undo: () => unarchiveThread(threadRef, { navigate: shouldNavigateToDraft }),
       failureTitle: msg("Failed to undo archive"),
@@ -1009,6 +1034,7 @@ export function useThreadActions() {
     }
     const thread = readThreadShell(target);
     const undoPlan = ThreadUndo.planThreadUndo("unpin", thread);
+    const reopen = revealIfOpen(target);
     const action = ThreadUndo.begin("pin", scopedThreadKey(target));
     const result = await unpinThreadMutation({
       environmentId: target.environmentId,
@@ -1017,9 +1043,11 @@ export function useThreadActions() {
     if (result._tag === "Success" && action.isCurrent()) {
       showThreadUndoNotice({
         action: "Unpinned",
+        title: thread?.title,
         claim: action,
         undo: () => runUndoPlan(target, undoPlan),
         failureTitle: msg("Failed to undo unpin"),
+        ...reopen,
       });
     } else {
       action.finish();
@@ -1046,6 +1074,7 @@ export function useThreadActions() {
     // treats either as a promotion that un-settles; settling supersedes them.
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    const reopen = revealIfOpen(target);
     const action = ThreadUndo.begin("settle", scopedThreadKey(target));
     const result = await settleThreadMutation({
       environmentId: target.environmentId,
@@ -1055,14 +1084,17 @@ export function useThreadActions() {
       action.finish();
       return result;
     }
+    threadSettledByUser.announce(target);
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(target), wokeAt);
     }
     showThreadUndoNotice({
       action: "Settled",
+      title: resolved?.thread.title,
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
       failureTitle: msg("Failed to undo settle"),
+      ...reopen,
     });
     return result;
   };
@@ -1200,6 +1232,7 @@ export function useThreadActions() {
     }
     // Read before the snooze replaces it: Undo puts an earlier wake time back.
     const undoPlan = ThreadUndo.planThreadUndo("snooze", resolved?.thread);
+    const reopen = revealIfOpen(target);
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
@@ -1211,12 +1244,14 @@ export function useThreadActions() {
     }
     showThreadUndoNotice({
       action: "Snoozed",
+      title: resolved?.thread.title,
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
       failureTitle:
         undoPlan[0].action === "snooze"
           ? msg("Failed to undo snooze")
           : msg("Failed to wake thread"),
+      ...reopen,
     });
     return result;
   };
