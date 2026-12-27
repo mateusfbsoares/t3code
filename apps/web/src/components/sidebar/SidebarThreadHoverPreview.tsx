@@ -9,7 +9,7 @@ import { ComposerHandleContext } from "~/composerHandleContext";
 import { trackSafePolygon } from "~/lib/safePolygon";
 import { useQuietThreadShell } from "~/state/entities";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
-import { InlineThreadTitleHistoryContext } from "../ThreadHoverCard";
+import { HideThreadTitleHistoryContext } from "../ThreadHoverCard";
 
 const ChatView = lazy(() => import("../ChatView"));
 
@@ -182,9 +182,9 @@ export function SidebarThreadHoverPreviewPortal() {
           data-testid="sidebar-thread-preview-details"
           className="@container max-h-[30%] shrink-0 overflow-y-auto overscroll-contain border-b border-border bg-muted/45 px-3 sm:px-5 [&>[data-thread-hover-card]]:max-w-none [&_[data-thread-hover-metadata]]:@sm:grid-cols-2 [&_[data-thread-hover-metadata]]:@xl:grid-cols-3 [&_[data-thread-preview-description]]:col-span-full"
         >
-          <InlineThreadTitleHistoryContext value>
+          <HideThreadTitleHistoryContext value>
             {active.metadataCard}
-          </InlineThreadTitleHistoryContext>
+          </HideThreadTitleHistoryContext>
         </div>
       ) : null}
       <InteractiveThreadPreviewContent key={scopedThreadKey(active.threadRef)} entry={active} />
