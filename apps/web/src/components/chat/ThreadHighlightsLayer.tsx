@@ -57,6 +57,37 @@ interface HighlightGeometry {
   inView: boolean;
 }
 
+type HighlightRanges = { normal: Range[]; active: Range[] };
+const documentLayers = new WeakMap<Document, Map<symbol, HighlightRanges>>();
+
+function updateDocumentHighlights(doc: Document, layer: symbol, ranges: HighlightRanges | null) {
+  const owner = doc.defaultView as (Window & typeof globalThis) | null;
+  const registry = owner?.CSS?.highlights;
+  if (!registry || !owner?.Highlight) return;
+  let layers = documentLayers.get(doc);
+  if (!layers) {
+    if (!ranges) return;
+    layers = new Map();
+    documentLayers.set(doc, layers);
+  }
+  if (ranges) layers.set(layer, ranges);
+  else if (!layers.delete(layer)) return;
+  const paint = (name: string, kind: keyof HighlightRanges) => {
+    const combined = new owner.Highlight();
+    for (const ranges of layers.values()) {
+      for (const range of ranges[kind]) combined.add(range);
+    }
+    if (combined.size > 0) registry.set(name, combined);
+    else registry.delete(name);
+  };
+  paint("t3-thread-highlight", "normal");
+  paint("t3-thread-highlight-active", "active");
+}
+
+type ResolvedHighlight = Pick<HighlightGeometry, "highlight" | "range">;
+const NO_RESOLVED_HIGHLIGHTS: ResolvedHighlight[] = [];
+const NOTE_SURFACES = "[data-thread-details-card], [data-chat-composer-stack]";
+
 interface MarginCardLayout {
   geometry: HighlightGeometry;
   cardTop: number;
@@ -236,7 +267,9 @@ export function ThreadHighlightsLayer({
   }, [embedded, hiddenThread, threadKey, view]);
 
   const geometriesRef = useRef<HighlightGeometry[]>([]);
-  geometriesRef.current = geometries;
+  useLayoutEffect(() => {
+    geometriesRef.current = geometries;
+  }, [geometries]);
 
   const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -277,10 +310,12 @@ export function ThreadHighlightsLayer({
   const noteTabRef = useRef<HTMLButtonElement | null>(null);
   const [noteTab, setNoteTab] = useState<NoteTabPlacement | null>(null);
 
-  // The details card and the composer live outside the chat, so this watches the whole page.
+  // The details card and composer may mount outside the timeline.
   useLayoutEffect(() => {
     if (!viewport) return;
     const doc = viewport.ownerDocument;
+    const owner = doc.defaultView;
+    if (!owner) return;
     let rafId = 0;
     const measure = () => {
       rafId = 0;
@@ -311,156 +346,200 @@ export function ThreadHighlightsLayer({
       );
     };
     const schedule = () => {
-      rafId ||= requestAnimationFrame(measure);
+      rafId ||= owner.requestAnimationFrame(measure);
     };
     measure();
     const resizeObserver = new ResizeObserver(schedule);
-    resizeObserver.observe(viewport);
-    const mutationObserver = new MutationObserver(schedule);
-    mutationObserver.observe(doc.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style"],
-    });
-    // The card slides in: measure again once it stops moving.
-    doc.addEventListener("transitionend", schedule, true);
-    doc.addEventListener("animationend", schedule, true);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+    const styles = new MutationObserver(schedule);
+    const observeSurfaces = () => {
       resizeObserver.disconnect();
-      mutationObserver.disconnect();
-      doc.removeEventListener("transitionend", schedule, true);
-      doc.removeEventListener("animationend", schedule, true);
+      styles.disconnect();
+      resizeObserver.observe(viewport);
+      for (const element of doc.querySelectorAll(NOTE_SURFACES)) {
+        resizeObserver.observe(element);
+        styles.observe(element, { attributes: true, attributeFilter: ["style", "class"] });
+      }
+    };
+    observeSurfaces();
+    const hasSurface = (node: Node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return false;
+      const element = node as Element;
+      return element.matches(NOTE_SURFACES) || element.querySelector(NOTE_SURFACES) !== null;
+    };
+    const structure = new MutationObserver((records) => {
+      if (
+        records.some(
+          (record) =>
+            Array.from(record.addedNodes).some(hasSurface) ||
+            Array.from(record.removedNodes).some(hasSurface),
+        )
+      ) {
+        observeSurfaces();
+        schedule();
+      }
+    });
+    structure.observe(doc.body, { childList: true, subtree: true });
+    const onMotionEnd = (event: Event) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(NOTE_SURFACES)) schedule();
+    };
+    doc.addEventListener("transitionend", onMotionEnd, true);
+    doc.addEventListener("animationend", onMotionEnd, true);
+    return () => {
+      if (rafId) owner.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      styles.disconnect();
+      structure.disconnect();
+      doc.removeEventListener("transitionend", onMotionEnd, true);
+      doc.removeEventListener("animationend", onMotionEnd, true);
     };
   }, [viewport, threadKey, annotations.length]);
 
-  const recomputeLayout = useCallback(() => {
-    if (!viewport) {
-      setGeometries([]);
-      setMarginLeft(null);
-      return;
-    }
+  const rangeCache = useRef<ResolvedHighlight[]>(NO_RESOLVED_HIGHLIGHTS);
+  const [resolved, setResolved] = useState(NO_RESOLVED_HIGHLIGHTS);
+  const [layer] = useState(() => Symbol());
+  const recomputeLayout = useCallback(
+    (resolve: boolean) => {
+      if (!viewport || highlights.length === 0) {
+        rangeCache.current = NO_RESOLVED_HIGHLIGHTS;
+        setResolved(NO_RESOLVED_HIGHLIGHTS);
+        setGeometries((current) => (current.length === 0 ? current : []));
+        setMarginLeft(null);
+        return;
+      }
 
-    const vpRect = viewport.getBoundingClientRect();
-    setViewportSize({ width: vpRect.width, height: vpRect.height });
+      const vpRect = viewport.getBoundingClientRect();
+      setViewportSize((current) =>
+        current.width === vpRect.width && current.height === vpRect.height
+          ? current
+          : { width: vpRect.width, height: vpRect.height },
+      );
 
-    const lane = viewport.querySelector<HTMLElement>("[data-timeline-root]");
-    if (lane) {
-      const laneRect = lane.getBoundingClientRect();
-      const rightSpace = vpRect.right - laneRect.right;
-      if (rightSpace >= MARGIN_MIN_WIDTH) {
-        setMarginLeft(laneRect.right - vpRect.left + 16);
+      const lane = viewport.querySelector<HTMLElement>("[data-timeline-root]");
+      if (lane) {
+        const laneRect = lane.getBoundingClientRect();
+        const rightSpace = vpRect.right - laneRect.right;
+        if (rightSpace >= MARGIN_MIN_WIDTH) {
+          setMarginLeft(laneRect.right - vpRect.left + 16);
+        } else {
+          setMarginLeft(null);
+        }
       } else {
         setMarginLeft(null);
       }
-    } else {
-      setMarginLeft(null);
-    }
 
-    const nextGeometries: HighlightGeometry[] = [];
-    for (const hl of highlights) {
-      const range = resolveHighlightRange(viewport, hl);
-      if (!range) continue;
-      const rect = range.getBoundingClientRect();
-      if (rect.width === 0 && rect.height === 0) continue;
-      const anchorTop = rect.top - vpRect.top;
-      const anchorBottom = rect.bottom - vpRect.top;
-      const anchorLeft = rect.left - vpRect.left;
-      const anchorRight = rect.right - vpRect.left;
-      const inView = anchorBottom >= 0 && anchorTop <= vpRect.height;
-      nextGeometries.push({
-        highlight: hl,
-        range,
-        anchorTop,
-        anchorBottom,
-        anchorLeft,
-        anchorRight,
-        inView,
-      });
-    }
-    setGeometries(nextGeometries);
-  }, [viewport, highlights]);
+      const nextGeometries: HighlightGeometry[] = [];
+      if (resolve) {
+        rangeCache.current = highlights.flatMap((highlight) => {
+          const range = resolveHighlightRange(viewport, highlight);
+          return range ? [{ highlight, range }] : [];
+        });
+        setResolved(rangeCache.current);
+      }
+      for (const { highlight, range } of rangeCache.current) {
+        const rect = range.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        const anchorTop = rect.top - vpRect.top;
+        const anchorBottom = rect.bottom - vpRect.top;
+        const anchorLeft = rect.left - vpRect.left;
+        const anchorRight = rect.right - vpRect.left;
+        const inView = anchorBottom >= 0 && anchorTop <= vpRect.height;
+        nextGeometries.push({
+          highlight,
+          range,
+          anchorTop,
+          anchorBottom,
+          anchorLeft,
+          anchorRight,
+          inView,
+        });
+      }
+      setGeometries((current) =>
+        current.length === nextGeometries.length &&
+        current.every((item, index) => {
+          const next = nextGeometries[index]!;
+          return (
+            item.highlight === next.highlight &&
+            item.range === next.range &&
+            item.anchorTop === next.anchorTop &&
+            item.anchorBottom === next.anchorBottom &&
+            item.anchorLeft === next.anchorLeft &&
+            item.anchorRight === next.anchorRight &&
+            item.inView === next.inView
+          );
+        })
+          ? current
+          : nextGeometries,
+      );
+    },
+    [viewport, highlights],
+  );
 
   useLayoutEffect(() => {
-    recomputeLayout();
+    recomputeLayout(true);
   }, [recomputeLayout]);
 
-  // Keep CSS Custom Highlight API in sync with resolved ranges.
   useEffect(() => {
     if (!viewport) return;
-    const activeId = editingHighlightId ?? hoveredId;
-    if (geometries.length > 0) {
-      viewport.setAttribute("data-thread-highlights", "");
-    } else {
-      viewport.removeAttribute("data-thread-highlights");
-    }
-
-    const cssHighlights = typeof CSS !== "undefined" ? CSS.highlights : undefined;
-    if (!cssHighlights || typeof Highlight === "undefined") {
-      return () => {
-        viewport.removeAttribute("data-thread-highlights");
-      };
-    }
-
-    const normalRanges: Range[] = [];
-    const activeRanges: Range[] = [];
-    for (const item of geometries) {
-      if (item.highlight.id === activeId) {
-        activeRanges.push(item.range);
-      } else {
-        normalRanges.push(item.range);
-      }
-    }
-
-    if (normalRanges.length > 0) {
-      cssHighlights.set("t3-thread-highlight", new Highlight(...normalRanges));
-    } else {
-      cssHighlights.delete("t3-thread-highlight");
-    }
-
-    if (activeRanges.length > 0) {
-      cssHighlights.set("t3-thread-highlight-active", new Highlight(...activeRanges));
-    } else {
-      cssHighlights.delete("t3-thread-highlight-active");
-    }
-
     return () => {
-      cssHighlights.delete("t3-thread-highlight");
-      cssHighlights.delete("t3-thread-highlight-active");
       viewport.removeAttribute("data-thread-highlights");
+      updateDocumentHighlights(viewport.ownerDocument, layer, null);
     };
-  }, [viewport, geometries, hoveredId, editingHighlightId]);
+  }, [viewport, layer]);
 
-  // Observe scroll, resize, and DOM mutations inside the timeline viewport.
   useEffect(() => {
     if (!viewport) return;
+    viewport.toggleAttribute("data-thread-highlights", resolved.length > 0);
+    if (resolved.length === 0) {
+      updateDocumentHighlights(viewport.ownerDocument, layer, null);
+      return;
+    }
+    const activeId = editingHighlightId ?? hoveredId;
+    const normal: Range[] = [];
+    const active: Range[] = [];
+    for (const { highlight, range } of resolved) {
+      (highlight.id === activeId ? active : normal).push(range);
+    }
+    updateDocumentHighlights(viewport.ownerDocument, layer, { normal, active });
+  }, [viewport, layer, resolved, hoveredId, editingHighlightId]);
+
+  useEffect(() => {
+    const owner = viewport?.ownerDocument.defaultView;
+    if (!viewport || !owner || highlights.length === 0) return;
     let rafId = 0;
+    let resolve = false;
     const schedule = () => {
       if (rafId) return;
-      rafId = requestAnimationFrame(() => {
+      rafId = owner.requestAnimationFrame(() => {
         rafId = 0;
-        recomputeLayout();
+        const resolveNow = resolve;
+        resolve = false;
+        recomputeLayout(resolveNow);
       });
     };
 
     viewport.addEventListener("scroll", schedule, { passive: true, capture: true });
     const resizeObserver = new ResizeObserver(schedule);
     resizeObserver.observe(viewport);
-    const mutationObserver = new MutationObserver(schedule);
+    const mutationObserver = new MutationObserver(() => {
+      resolve = true;
+      schedule();
+    });
     mutationObserver.observe(viewport, {
+      attributes: true,
+      attributeFilter: ["data-message-id", "data-timeline-row-id"],
       childList: true,
       subtree: true,
       characterData: true,
     });
 
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      if (rafId) owner.cancelAnimationFrame(rafId);
       viewport.removeEventListener("scroll", schedule, true);
       resizeObserver.disconnect();
       mutationObserver.disconnect();
     };
-  }, [viewport, recomputeLayout]);
+  }, [viewport, highlights.length, recomputeLayout]);
 
   const highlightCurrentSelection = useCallback(
     (openComment: boolean) => {

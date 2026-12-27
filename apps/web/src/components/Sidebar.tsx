@@ -94,6 +94,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useMemo,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -571,6 +572,39 @@ function routeThreadOnly(
   return routeThread === undefined ? EMPTY_THREADS : [routeThread];
 }
 
+function useSidebarArchivedThreads(
+  serverConfigs: ReadonlySet<EnvironmentId>,
+  scopedProjectKeys: ReadonlySet<string> | null,
+) {
+  const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots([...serverConfigs]);
+  return useMemo(
+    () =>
+      archivedSnapshots
+        .flatMap(({ environmentId, snapshot }) =>
+          snapshot.threads
+            .filter(
+              (thread) =>
+                isVisibleThread(thread) &&
+                (scopedProjectKeys === null ||
+                  scopedProjectKeys.has(`${environmentId}:${thread.projectId}`)),
+            )
+            // An archived thread has no snooze, even if it was snoozed when archived.
+            .map((thread) => ({
+              ...presentThreadShell(environmentId, thread),
+              snoozedAt: null,
+              snoozedUntil: null,
+            })),
+        )
+        .toSorted(
+          (left, right) =>
+            (right.archivedAt ?? right.createdAt).localeCompare(
+              left.archivedAt ?? left.createdAt,
+            ) || right.id.localeCompare(left.id),
+        ),
+    [archivedSnapshots, scopedProjectKeys],
+  );
+}
+
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
@@ -633,17 +667,32 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const partition = partitionSidebarThreads({
-    threads,
-    scopedProjectKeys,
-    delegatedUnderParent,
-    serverConfigs,
-    connectedEnvironmentIds,
-    optimisticDrop,
-    workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
-    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
-  });
+  const partition = useMemo(
+    () =>
+      partitionSidebarThreads({
+        threads,
+        scopedProjectKeys,
+        delegatedUnderParent,
+        serverConfigs,
+        connectedEnvironmentIds,
+        optimisticDrop,
+        workingShelfEnabled,
+        sortActiveBySend: folderGroups !== null,
+        clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
+      }),
+    [
+      threads,
+      scopedProjectKeys,
+      delegatedUnderParent,
+      serverConfigs,
+      connectedEnvironmentIds,
+      optimisticDrop,
+      workingShelfEnabled,
+      folderGroups,
+      snoozeWakeClock,
+      inboxReturnsVersion,
+    ],
+  );
 
   const subgroups = useSubgroupStore((store) => store.byThread);
   // Keep grouped placeholders in the inbox structure so their group headings survive.
@@ -1715,28 +1764,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
-  const { snapshots: archivedSnapshots } = useArchivedThreadSnapshots([...serverConfigs]);
-  const archivedThreads = archivedSnapshots
-    .flatMap(({ environmentId, snapshot }) =>
-      snapshot.threads
-        .filter(
-          (thread) =>
-            isVisibleThread(thread) &&
-            (scopedProjectKeys === null ||
-              scopedProjectKeys.has(`${environmentId}:${thread.projectId}`)),
-        )
-        // An archived thread has no snooze, even if it was snoozed when archived.
-        .map((thread) => ({
-          ...presentThreadShell(environmentId, thread),
-          snoozedAt: null,
-          snoozedUntil: null,
-        })),
-    )
-    .toSorted(
-      (left, right) =>
-        (right.archivedAt ?? right.createdAt).localeCompare(left.archivedAt ?? left.createdAt) ||
-        right.id.localeCompare(left.id),
-    );
+  const archivedThreads = useSidebarArchivedThreads(serverConfigs, scopedProjectKeys);
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1955,10 +1983,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     : [];
   // A heading's popup lists the whole group, running threads included; Snoozed and Settled, theirs.
-  const openGroupThreads = (groupId: string) =>
-    [...new Set([...pinnedThreads, ...activeThreads, ...workingThreads])].filter(
-      (thread) => thread.group?.id === groupId && isVisibleThread(thread),
-    );
+  const openGroups = useMemo(() => {
+    const groups = new Map<string, EnvironmentThreadShell[]>();
+    for (const thread of new Set([...pinnedThreads, ...activeThreads, ...workingThreads])) {
+      if (!thread.group || !isVisibleThread(thread)) continue;
+      const members = groups.get(thread.group.id);
+      if (members) members.push(thread);
+      else groups.set(thread.group.id, [thread]);
+    }
+    return groups;
+  }, [pinnedThreads, activeThreads, workingThreads]);
+  const openGroupThreads = (groupId: string) => openGroups.get(groupId) ?? EMPTY_THREADS;
   const previewThreadsOf = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     outline.section === "snoozed" || outline.section === "settled"
       ? outline.members.filter(isVisibleThread)

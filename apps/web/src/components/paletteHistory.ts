@@ -24,6 +24,7 @@ type Snapshot = {
   threads: Record<string, HistoryRow | null>;
 };
 type PaletteHistory = { environmentId: string; rows: Map<string, HistoryRow> };
+let cachedBase: Snapshot | undefined;
 
 async function readSnapshot(name: string, signal: AbortSignal): Promise<Snapshot> {
   const response = await fetch("/thread-search" + name + ".json", { cache: "no-store", signal });
@@ -41,17 +42,19 @@ export function usePaletteHistory(paused: boolean) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    let base: Snapshot | undefined;
     let last = "";
     async function refresh() {
       try {
         const delta = await readSnapshot("", signal);
         const key = JSON.stringify(delta);
         if (key !== last) {
-          if (base?.version !== delta.version) base = await readSnapshot("-base", signal);
-          if (base.version === delta.version && !signal.aborted) {
+          if (cachedBase?.version !== delta.version) {
+            const candidate = await readSnapshot("-base", signal);
+            if (!signal.aborted && candidate.version === delta.version) cachedBase = candidate;
+          }
+          if (cachedBase?.version === delta.version && !signal.aborted) {
             const rows = new Map<string, HistoryRow>();
-            for (const [id, row] of Object.entries({ ...base.threads, ...delta.threads })) {
+            for (const [id, row] of Object.entries({ ...cachedBase.threads, ...delta.threads })) {
               if (row) rows.set(id, row);
             }
             setHistory({ environmentId: delta.environmentId, rows });

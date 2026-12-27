@@ -42,7 +42,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
-import { useProjects, useServerConfigEnvironmentIds, useThreadShell } from "../../state/entities";
+import { useProjects, useServerConfigEnvironmentIds, useQuietThreadShell } from "../../state/entities";
 import { ThreadGroupPath } from "../ThreadGroupPath";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
@@ -151,7 +151,7 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
-  const thread = useThreadShell(isServerThread ? activeThreadRef : null);
+  const thread = useQuietThreadShell(isServerThread ? activeThreadRef : null);
   const hasServerConfig = useServerConfigEnvironmentIds().has(activeThreadEnvironmentId);
   const now = new Date(
     useNowAfterDeadlines([

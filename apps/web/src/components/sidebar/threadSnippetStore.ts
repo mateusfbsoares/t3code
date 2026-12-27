@@ -105,6 +105,7 @@ function loadStorageOnce() {
         });
       }
     }
+    trimMemory();
   } catch {
     // Ignore corrupt or unavailable localStorage.
   }
@@ -131,6 +132,17 @@ function notifyKey(key: string) {
   for (const listener of listeners) listener();
 }
 
+function trimMemory() {
+  for (const key of cache.keys()) {
+    if (cache.size <= MAX_CACHED_SNIPPETS) break;
+    if (!listenersByKey.has(key)) cache.delete(key);
+  }
+  for (const key of fetchedUpdatedAt.keys()) {
+    if (fetchedUpdatedAt.size <= MAX_CACHED_SNIPPETS) break;
+    if (!listenersByKey.has(key) && !cache.has(key)) fetchedUpdatedAt.delete(key);
+  }
+}
+
 function setCachedSnippet(key: string, next: CachedThreadSnippet | null) {
   const prev = cache.get(key) ?? null;
   if (
@@ -146,6 +158,7 @@ function setCachedSnippet(key: string, next: CachedThreadSnippet | null) {
   // Keep recently updated entries at the end so eviction drops the oldest ones.
   cache.delete(key);
   cache.set(key, next);
+  trimMemory();
   notifyKey(key);
   schedulePersist();
 }
@@ -175,6 +188,7 @@ function startFetch(item: QueueItem) {
     unsubscribe?.();
     unmount?.();
     inFlight.delete(item.key);
+    trimMemory();
     pumpQueue();
   };
 
@@ -256,7 +270,10 @@ export function useThreadSnippet(input: {
       set.add(onStoreChange);
       return () => {
         set.delete(onStoreChange);
-        if (set.size === 0) listenersByKey.delete(key);
+        if (set.size === 0) {
+          listenersByKey.delete(key);
+          trimMemory();
+        }
       };
     },
     () => cache.get(key) ?? null,

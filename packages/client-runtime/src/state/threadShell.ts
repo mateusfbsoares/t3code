@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
-import { getShellArrayReplacementIndex } from "./shellReducer.ts";
+import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest, WorkingSideChat } from "./models.ts";
 import {
@@ -662,34 +662,63 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // One copy for each thread, so rows keep their identity between snapshots.
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
-  const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
-      let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
+  const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous:
+      | {
+          source: ReadonlyArray<OrchestrationV2ThreadShell>;
+          threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+          promoted: ReadonlySet<string>;
+          groupsEnabled: boolean;
+        }
+      | undefined;
+    return Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
+      const source = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
       const promoted = get(promotedSideChatsAtom);
-      if (promoted.size > 0 && threads.some((thread) => promoted.has(thread.id))) {
-        threads = threads.map((thread) =>
+      const groupsEnabled = get(input.threadGroupsEnabledAtom(environmentId));
+      const projectThread = (thread: OrchestrationV2ThreadShell) => {
+        const listed =
           thread.lineage.sideChat === true && promoted.has(thread.id)
             ? asOwnThread(thread)
-            : thread,
-        );
-      }
-      if (
-        !get(input.threadGroupsEnabledAtom(environmentId)) &&
-        threads.some((thread) => thread.group)
+            : thread;
+        if (groupsEnabled || !listed.group) return listed;
+        let copy = ungrouped.get(listed);
+        if (!copy) ungrouped.set(listed, (copy = { ...listed, group: null }));
+        return copy;
+      };
+
+      let threads = source;
+      const cached =
+        previous?.promoted === promoted && previous.groupsEnabled === groupsEnabled
+          ? previous
+          : undefined;
+      const index = cached ? getShellArrayReplacementIndex(cached.source, source) : undefined;
+      if (cached?.source === source) {
+        threads = cached.threads;
+      } else if (cached && index !== undefined) {
+        const next = projectThread(source[index]!);
+        if (cached.threads === cached.source && next === source[index]) {
+          threads = source;
+        } else if (cached.threads[index] === next) {
+          threads = cached.threads;
+        } else {
+          threads = replaceShellArrayAt(cached.threads, index, next);
+        }
+      } else if (
+        source.some(
+          (thread) =>
+            (!groupsEnabled && thread.group) ||
+            (thread.lineage.sideChat === true && promoted.has(thread.id)),
+        )
       ) {
-        threads = threads.map((thread) => {
-          if (!thread.group) return thread;
-          let copy = ungrouped.get(thread);
-          if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
-          return copy;
-        });
+        threads = source.map(projectThread);
       }
+      previous = { source, threads, promoted, groupsEnabled };
       // A family changes the list and its visibility filter together. Publish inside
       // the batch so subscribers never see new children with the old hidden keys.
       Atom.batch(() => get.setSelf(threads));
       return threads;
-    }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
-  );
+    }).pipe(Atom.withLabel(`environment-threads:${environmentId}`));
+  });
 
   // Parents with a task at work on another connected environment.
   const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();

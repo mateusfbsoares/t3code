@@ -127,29 +127,30 @@ function generateId(): string {
   return `hl-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function onStorage(event: StorageEvent) {
+  if (event.key !== null && event.key !== THREAD_HIGHLIGHTS_STORAGE_KEY) return;
+  const before = cachedMap;
+  if (readStoreMap() !== before) notifyListeners();
+}
+
 export function subscribeThreadAnnotations(listener: () => void): () => void {
-  listeners.add(listener);
-  if (typeof window === "undefined") {
-    return () => {
-      listeners.delete(listener);
-    };
+  if (typeof window !== "undefined" && listeners.size === 0) {
+    window.addEventListener("storage", onStorage);
+    readStoreMap();
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === THREAD_HIGHLIGHTS_STORAGE_KEY) {
-      cachedRaw = undefined;
-      notifyListeners();
-    }
-  };
-  window.addEventListener("storage", onStorage);
+  listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
+    if (typeof window !== "undefined" && listeners.size === 0) {
+      window.removeEventListener("storage", onStorage);
+    }
   };
 }
 
 export function getThreadAnnotations(threadKey: string | null): readonly ThreadAnnotation[] {
   if (!threadKey) return EMPTY_ANNOTATIONS;
-  return readStoreMap()[threadKey] ?? EMPTY_ANNOTATIONS;
+  const map = listeners.size === 0 ? readStoreMap() : cachedMap;
+  return map[threadKey] ?? EMPTY_ANNOTATIONS;
 }
 
 export function addThreadHighlight(
