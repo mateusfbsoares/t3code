@@ -37,6 +37,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -232,7 +233,7 @@ export function useComposerMenuItems({
       return [
         ...matchComposerThreadItems(
           {
-            shells: environmentThreadShells,
+            shells: environmentThreadShells.filter(isVisibleThread),
             environmentId,
             linkedEnvironments,
             excludeThreadId: activeThreadId,
