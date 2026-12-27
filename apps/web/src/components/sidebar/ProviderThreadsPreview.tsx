@@ -21,6 +21,7 @@ import {
   type ProviderThreads,
 } from "./providerThreadsStore";
 import { PreviewThread } from "./SidebarThreadTabs";
+import { closeSidebarThreadHoverPreview } from "./SidebarThreadHoverPreview";
 
 const EMPTY_ENTRIES: ProviderThreads["entriesByEnvironment"] extends ReadonlyMap<string, infer V>
   ? V
@@ -102,7 +103,8 @@ export function ProviderThreadsPreview({
   const [hovered, setHovered] = useState(false);
   // A picker opened from a row lives outside the card, which must stay under it.
   const [pickerOpen, setPickerOpen] = useState(false);
-  const open = hovered || pickerOpen;
+  const [threadPreviewOpen, setThreadPreviewOpen] = useState(false);
+  const open = hovered || pickerOpen || threadPreviewOpen;
   const groups = open ? threadsOf(target) : null;
   const labels: Record<ProviderThreadGroup, string> = {
     working: gt({ context: "sidebar section" })`Working`,
@@ -111,6 +113,7 @@ export function ProviderThreadsPreview({
     archived: gt({ context: "sidebar section" })`Archived`,
   };
   const close = () => {
+    closeSidebarThreadHoverPreview();
     setPickerOpen(false);
     setHovered(false);
   };
@@ -152,6 +155,7 @@ export function ProviderThreadsPreview({
                       onUnsnooze={() => actions.onUnsnoozeThread(thread)}
                       onSnoozePickerOpenChange={group === "snoozed" ? setPickerOpen : undefined}
                       onModelPickerOpenChange={setPickerOpen}
+                      onHoverPreviewOpenChange={setThreadPreviewOpen}
                       onOpen={() => {
                         close();
                         actions.onOpenThread(thread);
