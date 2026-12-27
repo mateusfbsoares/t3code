@@ -78,12 +78,36 @@ export function replaceShellArrayAt<T>(
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
+  recordReplacement(items, next, index);
+  return next;
+}
+
+function recordReplacement<T>(items: readonly T[], next: readonly T[], index: number) {
   let transitions = shellArrayReplacements.get(items);
   if (transitions === undefined) {
     transitions = new WeakMap();
     shellArrayReplacements.set(items, transitions);
   }
   transitions.set(next, index);
+}
+
+// Filtering, remote work and parent rollups can change more rows than the source delta.
+// Check actual output identities before publishing a replacement to downstream readers.
+export function retainShellRows<T>(
+  previous: readonly T[] | undefined,
+  next: readonly T[],
+  key: (row: T) => unknown,
+): readonly T[] {
+  if (!previous || previous === next || previous.length !== next.length) return next;
+  if (getShellArrayReplacementIndex(previous, next) !== undefined) return next;
+  let changed = -1;
+  for (let index = 0; index < next.length; index++) {
+    if (previous[index] === next[index]) continue;
+    if (changed !== -1) return next;
+    changed = index;
+  }
+  if (changed === -1) return previous;
+  if (key(previous[changed]!) === key(next[changed]!)) recordReplacement(previous, next, changed);
   return next;
 }
 
@@ -310,7 +334,8 @@ function batchRows<T extends { readonly id: unknown }>(rows: ReadonlyArray<T>) {
     remove: (id: T["id"]) => {
       if (index().delete(id)) changed = true;
     },
-    finish: () => (changed ? Array.from(index().values()) : rows),
+    finish: () =>
+      changed ? retainShellRows(rows, Array.from(index().values()), (row) => row.id) : rows,
   };
 }
 

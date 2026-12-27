@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
  * UI context tracker via `postMessage`, keeping the opaque-origin sandbox intact.
  */
 export const HTML_RENDER_POINTER_METHOD = "t3-patches/ui-context/pointer";
+export const HTML_RENDER_RECORDING_METHOD = "t3-patches/ui-context/recording";
 
 export interface HtmlRenderPointerElement {
   /** Stable element identity without coordinates, used for hover-trail grouping. */
@@ -62,6 +63,12 @@ window.__t3UiContextPointerBridge=true;
 var METHOD=${JSON.stringify(HTML_RENDER_POINTER_METHOD)};
 var THROTTLE_MS=30;
 var lastMove=0;
+var active=false;
+window.addEventListener("message",function(event){
+  if(event.source!==window.parent)return;
+  var data=event.data;
+  if(data&&data.method===${JSON.stringify(HTML_RENDER_RECORDING_METHOD)})active=data.active===true;
+});
 function clean(v,max){
   if(!v)return"";
   var s=String(v).replace(/\\s+/g," ").trim();
@@ -261,13 +268,14 @@ function send(kind,event){
   }catch(_){}
 }
 document.addEventListener("pointermove",function(e){
+  if(!active)return;
   var now=Date.now();
   if(now-lastMove<THROTTLE_MS)return;
   lastMove=now;
   send("move",e);
 },{capture:true,passive:true});
 document.addEventListener("click",function(e){
-  send("click",e);
+  if(active)send("click",e);
 },{capture:true});
 })();`;
 
@@ -313,7 +321,10 @@ function readPointerElement(value: unknown): HtmlRenderPointerElement | null {
     width,
     height,
     ...(context ? { context } : {}),
-    ...(naturalWidth !== undefined && naturalWidth > 0 && naturalHeight !== undefined && naturalHeight > 0
+    ...(naturalWidth !== undefined &&
+    naturalWidth > 0 &&
+    naturalHeight !== undefined &&
+    naturalHeight > 0
       ? {
           naturalWidth,
           naturalHeight,
@@ -382,7 +393,9 @@ export function describeHtmlRenderTarget(spot: HtmlRenderPointerSpot): {
 export function formatHtmlRenderSpot(spot: HtmlRenderPointerSpot): string {
   const parts: string[] = [];
   if (spot.width > 0 && spot.height > 0) {
-    parts.push(`frame ${Math.round(spot.x)},${Math.round(spot.y)} (${pct(spot.x, spot.width)}%,${pct(spot.y, spot.height)}%)`);
+    parts.push(
+      `frame ${Math.round(spot.x)},${Math.round(spot.y)} (${pct(spot.x, spot.width)}%,${pct(spot.y, spot.height)}%)`,
+    );
   }
   const el = spot.element;
   if (el && el.width > 0 && el.height > 0) {
