@@ -46,6 +46,7 @@ import {
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { startLinkHints } from "../lib/linkHints";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -157,6 +158,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   }, [gone, threadRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
   useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for keys in the pop-out window until it closes
+  useEffect(() => startLinkHints(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);
