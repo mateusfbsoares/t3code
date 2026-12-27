@@ -1,10 +1,13 @@
-import type { ComponentProps, ReactNode } from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { createContext, use, type ComponentProps, type ReactNode } from "react";
+import { ThreadTitleHistory } from "./ThreadTitleHistory";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipPopup } from "./ui/tooltip";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 
-const HOVER_CARD_CLASS_NAME = "max-w-80 text-left whitespace-normal";
+const HOVER_CARD_CLASS_NAME =
+  "max-h-[var(--available-height,100dvh)] max-w-80 overflow-y-auto overscroll-contain text-left whitespace-normal";
 
 export function ThreadHoverCardPopup({ className, ...props }: ComponentProps<typeof TooltipPopup>) {
   return (
@@ -18,6 +21,7 @@ export function ThreadHoverCardTrigger({
   side = "right",
   align = "start",
   sideOffset = 4,
+  delay = 0,
   ...props
 }: Omit<ComponentProps<typeof SharedTooltipTrigger>, "label" | "variant" | "className"> & {
   card: ReactNode;
@@ -29,30 +33,53 @@ export function ThreadHoverCardTrigger({
       side={side}
       align={align}
       sideOffset={sideOffset}
+      delay={delay}
       variant="glass"
       className={HOVER_CARD_CLASS_NAME}
     />
   );
 }
 
+export const InlineThreadTitleHistoryContext = createContext(false);
+
 export function ThreadHoverCard({
+  path,
   title,
   children,
+  threadRef,
   footer,
 }: {
+  /** Goes right above the title. */
+  path?: ReactNode;
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
+  threadRef?: ScopedThreadRef;
   footer?: ReactNode;
 }) {
+  const inlineHistory = use(InlineThreadTitleHistoryContext);
+  const history = threadRef ? (
+    <ThreadTitleHistory threadRef={threadRef} currentTitle={title} inline={inlineHistory} />
+  ) : null;
   return (
-    <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
-      <div
-        className="min-w-0 truncate text-xs leading-tight font-medium text-foreground"
-        dir={textDirection(title)}
-      >
-        {title}
+    <div data-thread-hover-card className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+      <div className="min-w-0">
+        {path}
+        <div className="flex min-w-0 items-baseline gap-x-3">
+          <div
+            className="min-w-0 text-xs leading-tight font-medium wrap-anywhere whitespace-normal text-foreground"
+            dir={textDirection(title)}
+          >
+            {title}
+          </div>
+          {inlineHistory ? history : null}
+        </div>
       </div>
-      <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
+      {children ? (
+        <div data-thread-hover-metadata className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
+          {children}
+        </div>
+      ) : null}
+      {inlineHistory ? null : history}
       {footer}
     </div>
   );
