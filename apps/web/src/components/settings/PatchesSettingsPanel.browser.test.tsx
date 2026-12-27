@@ -26,7 +26,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 vi.mock(import("../sidebar/threadSummaryStore"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadTitleHistory: (_environmentId, threadId) =>
-    threadId === "hover-preview" ? ["Earlier hover title", "Original hover title"] : [],
+    threadId === "hover-current" ? ["Earlier hover title", "Original hover title"] : [],
 }));
 
 afterEach(() => {
@@ -52,6 +52,12 @@ it("toggles previous titles and the sidebar hover preview top section from Setti
   await expect.element(previousTitlesSwitch).not.toBeChecked();
 
   await app.router.navigate({ to: "/$environmentId/$threadId", params: { environmentId: ENVIRONMENT_ID, threadId: open.id } });
+  const headerTitle = page.getByRole("button", { name: `Thread actions for ${open.title}` });
+  await headerTitle.hover();
+  await expect.element(page.getByText("Earlier hover title")).not.toBeInTheDocument();
+  updatePatchSettings({ showPreviousThreadTitles: true });
+  await expect.element(page.getByText("Earlier hover title")).toBeVisible();
+
   const hoveredKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, hovered.id));
   const row = page.elementLocator(
     await vi.waitFor(() => {
@@ -67,9 +73,6 @@ it("toggles previous titles and the sidebar hover preview top section from Setti
   const preview = page.getByTestId("sidebar-thread-hover-preview");
   const details = preview.getByTestId("sidebar-thread-preview-details");
   await expect.element(details).toBeVisible();
-  await expect
-    .element(details.getByRole("list", { name: "Previous titles" }))
-    .not.toBeInTheDocument();
 
   // Disable the top details section completely; the conversation and composer remain visible.
   updatePatchSettings({ showThreadPreviewDetails: false });

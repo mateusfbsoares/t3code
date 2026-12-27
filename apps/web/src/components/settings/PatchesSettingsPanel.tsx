@@ -46,7 +46,7 @@ export function PatchesSettingsPanel() {
         <SettingsRow
           {...searchableSetting("patch-show-previous-thread-titles")}
           devicePreference
-          description={gt`Show past titles in the chat header title card and in sidebar thread hover previews.`}
+          description={gt`Show past titles in the chat header title card.`}
           resetAction={
             settings.showPreviousThreadTitles !==
             DEFAULT_PATCH_SETTINGS.showPreviousThreadTitles ? (
