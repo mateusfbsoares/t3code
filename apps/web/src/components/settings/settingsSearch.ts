@@ -621,7 +621,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Previous thread titles"),
     to: "/settings/patches",
     searchTerms: [
-      msg("patches past old title history hover card header sidebar thread preview"),
+      msg("patches past old title history hover card chat header"),
     ],
   },
   {
