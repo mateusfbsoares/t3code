@@ -436,7 +436,7 @@ export function subscribeThreadWindowVisibility(listener: () => void): () => voi
       releases.delete(view);
     }
     for (const view of live) {
-      if (!view.closed && !releases.has(view))
+      if (view !== window && !view.closed && !releases.has(view))
         releases.set(view, subscribeWindowInView(listener, view));
     }
   };

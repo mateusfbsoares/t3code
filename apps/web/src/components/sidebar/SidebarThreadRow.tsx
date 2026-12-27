@@ -1435,9 +1435,13 @@ function observeTitleLines(container: HTMLSpanElement | null) {
   if (!container || !view || typeof ResizeObserver === "undefined") return;
   let observer = titleObservers.get(view);
   if (observer === undefined) {
-    observer = new ResizeObserver((entries) => {
+    const pending = new Set<Element>();
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
       const updates: Array<[HTMLElement, string]> = [];
-      for (const { target } of entries) {
+      for (const target of pending) {
+        if (!target.isConnected) continue;
         const title = target.querySelector("[data-thread-title-text]") ?? target.firstElementChild;
         const row = target.closest("[data-sidebar-row]");
         if (!isHTMLElementOfAnyWindow(title) || row?.matches(":hover, :has(:focus-visible)"))
@@ -1447,7 +1451,16 @@ function observeTitleLines(container: HTMLSpanElement | null) {
         );
         if (lines > 0) updates.push([target as HTMLElement, String(lines)]);
       }
-      for (const [target, lines] of updates) target.style.setProperty("--title-lines", lines);
+      pending.clear();
+      for (const [target, lines] of updates) {
+        if (target.style.getPropertyValue("--title-lines") !== lines) {
+          target.style.setProperty("--title-lines", lines);
+        }
+      }
+    };
+    observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) pending.add(target);
+      frame ||= view.requestAnimationFrame(measure);
     });
     titleObservers.set(view, observer);
   }

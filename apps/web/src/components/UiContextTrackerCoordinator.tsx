@@ -30,7 +30,7 @@ export function UiContextTrackerCoordinator() {
           popouts.delete(doc);
         }
         for (const doc of documents) {
-          if (!popouts.has(doc))
+          if (doc !== document && !popouts.has(doc))
             popouts.set(doc, attachGlobalUiContextListeners(uiContextTracker, doc));
         }
       };
