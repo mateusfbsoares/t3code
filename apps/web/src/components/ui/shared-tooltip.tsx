@@ -52,6 +52,8 @@ interface SharedTooltipContent {
   readonly className?: string;
   /** Its text is there to be copied: a press in the popup or a selection keeps it open. */
   readonly selectable?: boolean;
+  /** False closes it the moment the pointer leaves the trigger, even toward the popup. */
+  readonly hoverable?: boolean;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -255,6 +257,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         const active = current.current;
         const isOwnActive = active?.anchor === anchor && active.open;
         const isOwnPending = pending.current?.anchor === anchor;
+        if (isOwnActive && active.hoverable === false) {
+          closeNow(anchor);
+          return;
+        }
         if (isOwnActive && popupRef.current) {
           // A sidebar badge can move when the pointer enters its popup and the row loses hover.
           active.positionAnchor?.freeze();
@@ -412,7 +418,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
-            className={cn("pointer-events-auto", state.className)}
+            className={cn(
+              state.hoverable === false ? "pointer-events-none" : "pointer-events-auto",
+              state.className,
+            )}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
@@ -580,6 +589,7 @@ export function SharedTooltipTrigger({
   variant,
   className,
   selectable = false,
+  hoverable,
   disabled,
 }: {
   render: ReactElement;
@@ -594,6 +604,7 @@ export function SharedTooltipTrigger({
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   selectable?: boolean;
+  hoverable?: boolean;
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled ?? renderedDisabled(render);
@@ -605,6 +616,7 @@ export function SharedTooltipTrigger({
       collisionAvoidance,
       holdPositionOnExit,
       selectable,
+      ...(hoverable === undefined ? {} : { hoverable }),
       ...(align ? { align } : {}),
       ...(delay === undefined ? {} : { delay }),
       ...(sideOffset === undefined ? {} : { sideOffset }),

@@ -16,7 +16,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
-import { ArchiveIcon, CheckIcon, ChevronDownIcon, ClockIcon, LocateFixedIcon } from "lucide-react";
+import { ArchiveIcon, CheckIcon, ClockIcon, LocateFixedIcon } from "lucide-react";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   canSnooze,
@@ -343,7 +343,6 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
     closeMenu();
     startRename();
   };
@@ -515,6 +514,7 @@ export const ChatHeader = memo(function ChatHeader({
             <ThreadHoverCardTrigger
               side="bottom"
               delay={0}
+              hoverable={false}
               card={<ThreadHoverCard title={displayThreadTitle} threadRef={activeThreadRef} />}
               render={
                 <button
@@ -524,18 +524,13 @@ export const ChatHeader = memo(function ChatHeader({
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
             >
               <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
                 <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
-              <ChevronDownIcon
-                aria-hidden
-                data-thread-title-chevron
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
-              />
             </ThreadHoverCardTrigger>
           ) : (
             <SharedTooltipTrigger
