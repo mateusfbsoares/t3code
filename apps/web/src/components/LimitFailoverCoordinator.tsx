@@ -40,6 +40,15 @@ function markHandled(runId: string) {
 
 const handledThisSession = new Set<string>();
 
+function needsUsageLimitCheck(thread: EnvironmentThreadShell) {
+  return (
+    thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass === "usage_limit" &&
+    thread.latestRun !== null &&
+    !handledThisSession.has(thread.latestRun.runId)
+  );
+}
+
 /**
  * When a thread's run stops at a usage limit and the Default Model is another model with limit
  * left, continues that run on the Default Model, unless the thread is locked to its provider.
@@ -115,13 +124,7 @@ export function LimitFailoverCoordinator() {
   };
 
   const check = useEffectEvent((shells: ReadonlyArray<EnvironmentThreadShell>) => {
-    const stopped = shells.filter(
-      (thread) =>
-        thread.runtime?.status === "failed" &&
-        thread.runtime.lastErrorClass === "usage_limit" &&
-        thread.latestRun !== null &&
-        !handledThisSession.has(thread.latestRun.runId),
-    );
+    const stopped = shells.filter(needsUsageLimitCheck);
     if (stopped.length === 0) return;
     const run = async () => {
       for (const thread of stopped) await continueThread(thread);
@@ -134,14 +137,25 @@ export function LimitFailoverCoordinator() {
       if (lock !== null) await run();
     });
   });
-  const recheck = useEffectEvent(() => check(threads));
+  const recheck = useEffectEvent(() => {
+    if (!threads.some(needsUsageLimitCheck)) return false;
+    check(threads);
+    return true;
+  });
+  const stoppedRuns = threads
+    .filter(needsUsageLimitCheck)
+    .map((thread) => thread.latestRun!.runId)
+    .join("\0");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a run stopping at a limit starts a continuation on the server
   useEffect(() => check(threads), [threads]);
   // Settings and limits can arrive after the stop, so look again now and then.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer re-reads limits outside React
   useEffect(() => {
-    const timer = setInterval(() => recheck(), RECHECK_MS);
+    if (!stoppedRuns) return;
+    const timer = setInterval(() => {
+      if (!recheck()) clearInterval(timer);
+    }, RECHECK_MS);
     return () => clearInterval(timer);
-  }, []);
+  }, [stoppedRuns]);
   return null;
 }

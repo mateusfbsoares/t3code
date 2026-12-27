@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import * as Option from "effect/Option";
 import { T } from "gt-react";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { cn } from "~/lib/utils";
 import { useEnvironmentThread } from "~/state/threads";
@@ -70,17 +70,24 @@ function ThreadPreviewBody({ item, query }: { item: CommandPaletteActionItem; qu
         null)
       : null;
 
-  const messages = (projection?.messages ?? []).filter(
-    (message) =>
-      (message.role === "user" || message.role === "assistant") && message.text.trim().length > 0,
-  );
+  const sourceMessages = projection?.messages;
+  const { messages, positionById } = useMemo(() => {
+    const messages = (sourceMessages ?? []).filter(
+      (message) =>
+        (message.role === "user" || message.role === "assistant") && message.text.trim().length > 0,
+    );
+    return {
+      messages,
+      positionById: new Map<string, number>(messages.map((message, index) => [message.id, index])),
+    };
+  }, [sourceMessages]);
 
   const matchId = item.threadContentMatch?.id;
   const trimmedQuery = query.trim();
 
   let targetIndex = -1;
   if (matchId) {
-    targetIndex = messages.findIndex((message) => message.id === matchId);
+    targetIndex = positionById.get(matchId) ?? -1;
   }
   if (targetIndex === -1 && trimmedQuery.length > 0) {
     for (let index = messages.length - 1; index >= 0; index -= 1) {

@@ -85,7 +85,15 @@ let current: IdleState = EMPTY;
 
 function tick(): void {
   try {
-    const next = recordAwake(parseState(window.localStorage.getItem(STORAGE_KEY)), Date.now());
+    const stored = parseState(window.localStorage.getItem(STORAGE_KEY));
+    const now = Date.now();
+    const next =
+      stored.lastMark !== null && now - stored.lastMark > IDLE_GAP_MS
+        ? recordAwake(stored, now)
+        : {
+            lastMark: now,
+            spans: stored.spans.filter(([, end]) => end > now - KEEP_MS).slice(-MAX_SPANS),
+          };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     current = next;
   } catch {

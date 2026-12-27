@@ -1,7 +1,7 @@
 import { isAnyThreadWindowInView, subscribeThreadWindowVisibility } from "~/threadPopoutStore";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { useThreadSnippet } from "./threadSnippetStore";
 
@@ -95,7 +95,7 @@ let titleHistories: ReadonlyMap<string, readonly string[]> = new Map();
 export function useThreadTitleHistory(environmentId: EnvironmentId, threadId: ThreadId) {
   const key = `${environmentId}:${threadId}`;
   return useSyncExternalStore(
-    subscribe,
+    useThreadSubscription(key),
     () => titleHistories.get(key) ?? EMPTY_HISTORY,
     () => EMPTY_HISTORY,
   );
@@ -106,14 +106,27 @@ let manualTitleKeys: ReadonlySet<string> = new Set();
 let manualTitlesLoaded = false;
 let stateSnapshot = { summaries, manualTitleKeys };
 let loadedText = "";
+let loadedVersion: string | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let loading = false;
 let releaseVisibility: (() => void) | undefined;
 const listeners = new Set<() => void>();
+const threadListeners = new Map<string, Set<() => void>>();
+let readerCount = 0;
 
-function notifyListeners() {
+function notifyListeners(previousHistory = titleHistories) {
+  const previous = stateSnapshot;
   stateSnapshot = { summaries, manualTitleKeys };
   for (const listener of listeners) listener();
+  for (const [key, callbacks] of threadListeners) {
+    if (
+      previous.summaries.get(key) === summaries.get(key) &&
+      previous.manualTitleKeys.has(key) === manualTitleKeys.has(key) &&
+      previousHistory.get(key) === titleHistories.get(key)
+    )
+      continue;
+    for (const callback of callbacks) callback();
+  }
 }
 
 function readManualTitleKeysFromStorage(): ReadonlySet<string> {
@@ -152,6 +165,15 @@ function handleStorage(event: StorageEvent) {
   notifyListeners();
 }
 
+async function readVersion() {
+  const response = await fetch("/thread-summaries.version", { cache: "no-store" });
+  if (!response.ok) return null;
+  const size = Number(response.headers.get("content-length"));
+  if (size > 128) return null;
+  const version = (await response.text()).trim();
+  return /^[a-zA-Z0-9_-]{8,96}$/.test(version) ? version : null;
+}
+
 async function load() {
   clearTimeout(timer);
   timer = undefined;
@@ -159,47 +181,69 @@ async function load() {
   loading = true;
   let delay = MISSING_POLL_MS;
   try {
-    const response = await fetch("/thread-summaries.json", { cache: "no-cache" });
-    const text = response.ok ? await response.text() : "";
-    if (text !== "" && text === loadedText) {
-      delay = POLL_MS;
-    } else {
-      const file: unknown = text ? JSON.parse(text) : null;
-      const next = readThreadSummaries(file, summaries);
-      if (next !== null) {
+    const version = await readVersion().catch(() => null);
+    if (version === null || version !== loadedVersion) {
+      const response = await fetch("/thread-summaries.json", { cache: "no-cache" });
+      const text = response.ok ? await response.text() : "";
+      if (text !== "" && text === loadedText) {
         delay = POLL_MS;
-        loadedText = text;
-        summaries = next;
-        titleHistories = readTitleHistory(file);
-        notifyListeners();
+        loadedVersion = version;
+      } else {
+        const file: unknown = text ? JSON.parse(text) : null;
+        const next = readThreadSummaries(file, summaries);
+        if (next !== null) {
+          delay = POLL_MS;
+          loadedText = text;
+          loadedVersion = version;
+          const previousHistory = titleHistories;
+          summaries = next;
+          titleHistories = readTitleHistory(file);
+          notifyListeners(previousHistory);
+        }
       }
+    } else {
+      delay = POLL_MS;
     }
   } catch {
     // The service is optional: rows fall back to the latest message.
+  } finally {
+    loading = false;
+    if (readerCount > 0 && isAnyThreadWindowInView()) timer = setTimeout(() => void load(), delay);
   }
-  loading = false;
-  if (listeners.size > 0) timer = setTimeout(() => void load(), delay);
 }
 
 const loadWhenVisible = () => void load();
 
-function subscribe(listener: () => void) {
+function subscribe(listener: () => void, key?: string) {
   ensureManualTitlesLoaded();
-  if (listeners.size === 0) {
+  if (readerCount++ === 0) {
     releaseVisibility = subscribeThreadWindowVisibility(loadWhenVisible);
     window.addEventListener("storage", handleStorage);
     void load();
   }
-  listeners.add(listener);
+  let target = listeners;
+  if (key !== undefined) {
+    target = threadListeners.get(key) ?? new Set();
+    threadListeners.set(key, target);
+  }
+  target.add(listener);
   return () => {
-    listeners.delete(listener);
-    if (listeners.size > 0) return;
+    target.delete(listener);
+    if (key !== undefined && target.size === 0) threadListeners.delete(key);
+    if (--readerCount > 0) return;
     releaseVisibility?.();
     releaseVisibility = undefined;
     window.removeEventListener("storage", handleStorage);
     clearTimeout(timer);
     timer = undefined;
   };
+}
+
+function useThreadSubscription(key: string | null) {
+  return useCallback(
+    (listener: () => void) => (key === null ? () => {} : subscribe(listener, key)),
+    [key],
+  );
 }
 
 /** Whether the user manually renamed this thread and locked its title against generated titles. */
@@ -211,7 +255,7 @@ export function hasManualThreadTitle(environmentId: EnvironmentId, threadId: Thr
 export function useManualThreadTitle(environmentId: EnvironmentId, threadId: ThreadId): boolean {
   const key = `${environmentId}:${threadId}`;
   return useSyncExternalStore(
-    subscribe,
+    useThreadSubscription(key),
     () => ensureManualTitlesLoaded().has(key),
     () => false,
   );
@@ -304,7 +348,7 @@ export function useThreadSummaryTitle(
 ): string | null {
   const key = threadId === null ? null : `${environmentId}:${threadId}`;
   return useSyncExternalStore(
-    subscribe,
+    useThreadSubscription(key),
     () => {
       if (key === null || ensureManualTitlesLoaded().has(key)) return null;
       return summaries.get(key)?.title ?? null;
@@ -330,13 +374,14 @@ export function useThreadLines(
 ): { readonly title: string | null; readonly description: string | null } {
   const gt = useGT();
   const key = `${thread.environmentId}:${thread.id}`;
+  const subscribeToThread = useThreadSubscription(key);
   const summary = useSyncExternalStore(
-    subscribe,
+    subscribeToThread,
     () => summaries.get(key) ?? null,
     () => null,
   );
   const isManualTitle = useSyncExternalStore(
-    subscribe,
+    subscribeToThread,
     () => ensureManualTitlesLoaded().has(key),
     () => false,
   );

@@ -6,6 +6,9 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { attachGlobalUiContextListeners, uiContextTracker } from "../lib/uiContextTracker";
 import { subscribeGlobalVoiceInputSnapshot } from "../speech/voiceInputSession";
 
+// Long enough to look around before finishing a prompt; hidden windows pause sampling on their own.
+const SAMPLING_IDLE_MS = 30 * 60_000;
+
 /**
  * Coordinates global T3 UI context recording from the first keystroke in a composer
  * or the start of dictation until the prompt is sent or cleared.
@@ -43,39 +46,68 @@ export function UiContextTrackerCoordinator() {
         for (const release of popouts.values()) release();
       });
 
+      let draftKey: string | undefined;
+      let idle: ReturnType<typeof setTimeout> | undefined;
+      const resumeSampling = () => {
+        clearTimeout(idle);
+        uiContextTracker.setSamplingPaused(false);
+        if (uiContextTracker.isActive() && !uiContextTracker.isDictationActive()) {
+          idle = setTimeout(
+            () =>
+              optionalRecording("sampling", () => {
+                uiContextTracker.setSamplingPaused(true);
+              }),
+            SAMPLING_IDLE_MS,
+          );
+        }
+      };
+      ownListener(() => clearTimeout(idle));
+      ownListener(
+        uiContextTracker.subscribeActivity((active) => {
+          if (active) resumeSampling();
+          else {
+            draftKey = undefined;
+            clearTimeout(idle);
+          }
+        }),
+      );
       ownListener(
         subscribeGlobalVoiceInputSnapshot((snapshot) => {
           optionalRecording("dictation", () => {
+            const active = uiContextTracker.isDictationActive();
             uiContextTracker.recordDictationPhase(snapshot.state.phase);
+            if (active !== uiContextTracker.isDictationActive()) resumeSampling();
           });
         }),
       );
 
-      let draftKey: string | undefined;
-      ownListener(
-        uiContextTracker.subscribeActivity((active) => {
-          if (!active) draftKey = undefined;
-        }),
-      );
       ownListener(
         useComposerDraftStore.subscribe((next, previous) => {
           if (next.draftsByThreadKey === previous.draftsByThreadKey) return;
           optionalRecording("draft update", () => {
             if (draftKey !== undefined) {
+              const update = next.draftsByThreadKey[draftKey]?.prompt;
+              if (!update?.trim() && !uiContextTracker.isDictationActive()) {
+                uiContextTracker.reset();
+              } else if (update !== previous.draftsByThreadKey[draftKey]?.prompt) {
+                resumeSampling();
+                return;
+              }
+            }
+            for (const [key, draft] of Object.entries(next.draftsByThreadKey)) {
+              if (!draft.prompt.trim() || draft.prompt === previous.draftsByThreadKey[key]?.prompt)
+                continue;
               if (
-                !next.draftsByThreadKey[draftKey]?.prompt.trim() &&
+                draftKey !== undefined &&
+                draftKey !== key &&
                 !uiContextTracker.isDictationActive()
               ) {
                 uiContextTracker.reset();
               }
+              draftKey = key;
+              uiContextTracker.start("typing");
+              resumeSampling();
               return;
-            }
-            for (const [key, draft] of Object.entries(next.draftsByThreadKey)) {
-              if (draft.prompt.trim() && draft.prompt !== previous.draftsByThreadKey[key]?.prompt) {
-                draftKey = key;
-                uiContextTracker.start("typing");
-                return;
-              }
             }
           });
         }),

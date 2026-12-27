@@ -1,3 +1,4 @@
+import { isWindowInView, subscribeWindowInView } from "./documentActivity";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { guarded } from "./uiContextBoundary";
 import {
@@ -369,6 +370,28 @@ function describeOverlayNode(node: Element): { kind: string; summary: string } |
 export class UiContextSessionTracker {
   private active = false;
   private activityListeners = new Set<(active: boolean) => void>();
+  private samplingListeners = new Set<(active: boolean) => void>();
+  private samplingPaused = false;
+
+  isSampling(): boolean {
+    return this.active && !this.samplingPaused;
+  }
+
+  subscribeSampling(listener: (active: boolean) => void): () => void {
+    this.samplingListeners.add(listener);
+    listener(this.isSampling());
+    return () => this.samplingListeners.delete(listener);
+  }
+
+  setSamplingPaused(paused: boolean): void {
+    if (paused === this.samplingPaused) return;
+    this.samplingPaused = paused;
+    this.notifySampling();
+  }
+
+  private notifySampling(): void {
+    for (const listener of this.samplingListeners) listener(this.isSampling());
+  }
 
   subscribeActivity(listener: (active: boolean) => void): () => void {
     this.activityListeners.add(listener);
@@ -403,6 +426,7 @@ export class UiContextSessionTracker {
   start(trigger: UiContextTrigger, now = Date.now()): void {
     if (this.active) return;
     this.active = true;
+    this.samplingPaused = false;
     this.startedAt = now;
     this.trigger = trigger;
     this.hoverTrail = [];
@@ -417,6 +441,7 @@ export class UiContextSessionTracker {
         ? `${window.location.pathname}${window.location.search}`
         : "";
     for (const listener of this.activityListeners) listener(true);
+    this.notifySampling();
   }
 
   recordDictationPhase(phase: string, now = Date.now()): void {
@@ -623,6 +648,7 @@ export class UiContextSessionTracker {
   reset(): void {
     const wasActive = this.active;
     this.active = false;
+    this.samplingPaused = false;
     this.startedAt = 0;
     this.trigger = null;
     this.dictationActive = false;
@@ -634,7 +660,10 @@ export class UiContextSessionTracker {
     this.lastSelection = "";
     this.lastOverlaySignature = "";
     this.clearPointer();
-    if (wasActive) for (const listener of this.activityListeners) listener(false);
+    if (wasActive) {
+      for (const listener of this.activityListeners) listener(false);
+      this.notifySampling();
+    }
   }
 
   private clearPointer(): void {
@@ -968,9 +997,13 @@ export function attachGlobalUiContextListeners(
     session = undefined;
     mutationObserver?.disconnect();
   };
-  const unsubscribe = tracker.subscribeActivity((active) => {
-    stopSession();
-    if (!active) return;
+  const view = doc.defaultView;
+  const sync = () => {
+    if (!tracker.isSampling() || !view || !isWindowInView(view)) {
+      stopSession();
+      return;
+    }
+    if (session) return;
     session = new AbortController();
     const signal = session.signal;
     lastPointerSample = 0;
@@ -982,7 +1015,9 @@ export function attachGlobalUiContextListeners(
     });
     doc.addEventListener("click", guarded("click", onClick), { capture: true, signal });
     doc.addEventListener("selectionchange", guarded("selection", onSelectionChange), { signal });
-  });
+  };
+  const unsubscribe = tracker.subscribeSampling(sync);
+  const releaseVisibility = view && subscribeWindowInView(sync, view);
   doc.addEventListener("keydown", guarded("typing", onKeyDown), {
     capture: true,
     signal: controller.signal,
@@ -990,6 +1025,7 @@ export function attachGlobalUiContextListeners(
   return () => {
     controller.abort();
     unsubscribe();
+    releaseVisibility?.();
     stopSession();
   };
 }

@@ -441,7 +441,7 @@ export function HtmlRenderDocument(props: {
       "*",
     );
   };
-  useEffect(() => uiContextTracker.subscribeActivity(postRecording), [frameRef]);
+  useEffect(() => uiContextTracker.subscribeSampling(postRecording), [frameRef]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -640,7 +640,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
-          postRecording(uiContextTracker.isActive());
+          postRecording(uiContextTracker.isSampling());
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", reveal, props.className)}

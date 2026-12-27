@@ -16,7 +16,11 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
-import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
+import {
+  getShellArrayReplacementIndex,
+  replaceShellArrayAt,
+  retainShellRows,
+} from "./shellReducer.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest, WorkingSideChat } from "./models.ts";
 import {
@@ -435,7 +439,20 @@ function quietRows<Row>(
   const rows = Atom.make((get) => {
     const live = get(source);
     const previous = Option.getOrNull(get.self<{ live: typeof live; quiet: typeof live }>());
-    if (!previous?.live.length) return { live, quiet: live };
+    if (!previous) return { live, quiet: live };
+    if (previous.live === live) return previous;
+    const changed = getShellArrayReplacementIndex(previous.live, live);
+    if (changed !== undefined) {
+      const held = previous.quiet[changed]!;
+      const row = live[changed]!;
+      if (key(held) === key(row)) {
+        const quiet =
+          held === row || same(held, row)
+            ? previous.quiet
+            : replaceShellArrayAt(previous.quiet, changed, row);
+        return { live, quiet };
+      }
+    }
     let byKey: Map<string, Row> | undefined;
     const quiet = live.map((row, index) => {
       let held = previous.quiet[index];
@@ -448,9 +465,9 @@ function quietRows<Row>(
       }
       return held !== undefined && held !== row && same(held, row) ? held : row;
     });
-    return { live, quiet };
+    return { live, quiet: retainShellRows(previous.quiet, quiet, key) };
   });
-  return Atom.make((get) => get(rows).quiet).pipe(Atom.withEquality(arrayElementsEqual<Row>));
+  return Atom.make((get) => get(rows).quiet);
 }
 
 const shellKey = (thread: EnvironmentThreadShell) =>
@@ -1331,11 +1348,12 @@ export function createEnvironmentThreadShellAtoms(input: {
         );
       }
     }
-    return next;
-  }).pipe(
-    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
-    Atom.withLabel("environment-thread-shell-list"),
-  );
+    return retainShellRows(
+      Option.getOrUndefined(get.self<readonly EnvironmentThreadShell[]>()),
+      next,
+      shellKey,
+    );
+  }).pipe(Atom.withLabel("environment-thread-shell-list"));
 
   // Point reads and threadShellsAtom stay complete, so code that asks whether a thread
   // exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
@@ -1432,15 +1450,19 @@ export function createEnvironmentThreadShellAtoms(input: {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const movedCopies = get(movedCopyKeysAtom);
-    if (hidden.size === 0 && movedCopies.size === 0) return threads;
-    return threads.filter((thread) => {
-      const key = shellKey(thread);
-      return !hidden.has(key) && !movedCopies.has(key);
-    });
-  }).pipe(
-    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
-    Atom.withLabel("environment-visible-thread-shell-list"),
-  );
+    const next =
+      hidden.size === 0 && movedCopies.size === 0
+        ? threads
+        : threads.filter((thread) => {
+            const key = shellKey(thread);
+            return !hidden.has(key) && !movedCopies.has(key);
+          });
+    return retainShellRows(
+      Option.getOrUndefined(get.self<readonly EnvironmentThreadShell[]>()),
+      next,
+      shellKey,
+    );
+  }).pipe(Atom.withLabel("environment-visible-thread-shell-list"));
 
   const quietThreadShellsAtom = quietRows(
     visibleThreadShellsAtom,
@@ -1515,11 +1537,12 @@ export function createEnvironmentThreadShellAtoms(input: {
       next.length = 0;
       next.push(...listed);
     }
-    return next;
-  }).pipe(
-    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
-    Atom.withLabel("environment-live-navigation-thread-shells"),
-  );
+    return retainShellRows(
+      Option.getOrUndefined(get.self<readonly EnvironmentThreadShell[]>()),
+      next,
+      shellKey,
+    );
+  }).pipe(Atom.withLabel("environment-live-navigation-thread-shells"));
 
   const navigationThreadShellsAtom = quietRows(
     liveNavigationThreadShellsAtom,

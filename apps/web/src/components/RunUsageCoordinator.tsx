@@ -141,9 +141,18 @@ function ProviderLimitsWatcher({ environmentId }: { readonly environmentId: Envi
   useEffect(() => {
     const check = () => readDueLimits();
     const onOnline = () => readDueLimits(true);
-    check();
-    const timer = setInterval(check, LIMITS_CHECK_MS);
-    const release = subscribeThreadWindowVisibility(check);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const sync = () => {
+      if (!isAnyThreadWindowInView()) {
+        clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        check();
+        timer = setInterval(check, LIMITS_CHECK_MS);
+      }
+    };
+    const release = subscribeThreadWindowVisibility(sync);
+    sync();
     window.addEventListener("online", onOnline);
     return () => {
       clearInterval(timer);

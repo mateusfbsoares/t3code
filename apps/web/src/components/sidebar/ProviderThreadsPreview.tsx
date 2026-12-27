@@ -1,12 +1,11 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { ArchiveRestoreIcon } from "lucide-react";
 import { useState, type ReactElement } from "react";
-import { useShallow } from "zustand/react/shallow";
 
-import { resolveComposerDraftKey, useComposerDraftStore } from "../../composerDraftStore";
+import { selectQueuedDraftModels, useComposerDraftStore } from "../../composerDraftStore";
 import { getModelEffortLabel } from "../chat/modelEffortLabel";
 import { antigravityModelPool } from "../chat/runUsage.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
@@ -34,21 +33,11 @@ const EMPTY_ENTRIES: ProviderThreads["entriesByEnvironment"] extends ReadonlyMap
 /** The model each thread is on: the running one while it works, else the one picked next. */
 function useThreadSelection(value: ProviderThreads | null) {
   // Picking a model only writes a draft, so follow the drafts too.
-  const drafts = useComposerDraftStore(
-    useShallow(({ draftsByThreadKey, draftThreadsByThreadKey }) => ({
-      draftsByThreadKey,
-      draftThreadsByThreadKey,
-    })),
-  );
-  return (thread: EnvironmentThreadShell): ProviderThreadSelection | null => {
-    const draftKey = resolveComposerDraftKey(
-      drafts,
-      scopeThreadRef(thread.environmentId, thread.id),
-    );
-    const draft = draftKey === null ? undefined : drafts.draftsByThreadKey[draftKey];
+  const models = useComposerDraftStore(selectQueuedDraftModels);
+  return (thread: EnvironmentThreadShell, includeEffort = true): ProviderThreadSelection | null => {
     const queued =
-      !isThreadRunWorking(thread) && draft?.modelSelectionExplicit && draft.activeProvider
-        ? draft.modelSelectionByProvider[draft.activeProvider]
+      models.size && !isThreadRunWorking(thread)
+        ? models.get(scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }))
         : undefined;
     const selection = queued ?? thread.modelSelection;
     const instanceId =
@@ -62,7 +51,7 @@ function useThreadSelection(value: ProviderThreads | null) {
         entry.driverKind === "antigravity"
           ? (antigravityModelPool(selection.model) ?? "gemini")
           : undefined,
-      effort: getModelEffortLabel(selection, entry.models, entry.driverKind),
+      effort: includeEffort ? getModelEffortLabel(selection, entry.models, entry.driverKind) : null,
     };
   };
 }
@@ -88,7 +77,7 @@ export function useProviderThreads(): {
       const counts = targets.map(() => ({ working: 0, inbox: 0 }));
       for (const group of ["working", "inbox"] as const) {
         for (const thread of value.groups[group]) {
-          const selection = selectionOf(thread);
+          const selection = selectionOf(thread, false);
           if (!selection) continue;
           for (let index = 0; index < targets.length; index += 1) {
             if (isOnProvider(selection, targets[index]!)) counts[index]![group] += 1;

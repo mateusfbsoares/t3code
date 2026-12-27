@@ -6,8 +6,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
 import { use } from "react";
+import { useShallow } from "zustand/react/shallow";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { useComposerDraftModelState, useComposerDraftStore } from "../../composerDraftStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
@@ -320,12 +321,8 @@ export function SidebarUsage() {
     routeDraftRedirect,
   );
   const threadShell = useQuietThreadShell(routeThreadRef);
-  const composerDraft = useComposerDraftStore((store) =>
-    routeThreadRef !== null
-      ? store.getComposerDraft(routeThreadRef)
-      : routeTarget?.kind === "draft"
-        ? store.getComposerDraft(routeTarget.draftId)
-        : null,
+  const composerDraft = useComposerDraftModelState(
+    routeThreadRef ?? (routeTarget?.kind === "draft" ? routeTarget.draftId : null),
   );
   const stickyActiveProvider = useComposerDraftStore((store) => store.stickyActiveProvider);
   const stickyModelSelectionByProvider = useComposerDraftStore(
@@ -340,7 +337,7 @@ export function SidebarUsage() {
   let activeInstanceId: ProviderInstanceId | null = null;
   let activeModel = "";
   if (routeThreadRef !== null) {
-    if (composerDraft?.modelSelectionExplicit === true && composerDraft.activeProvider) {
+    if (composerDraft.modelSelectionExplicit === true && composerDraft.activeProvider) {
       activeInstanceId = composerDraft.activeProvider;
       activeModel = composerDraft.modelSelectionByProvider[activeInstanceId]?.model ?? "";
     } else if (threadShell) {
@@ -348,10 +345,10 @@ export function SidebarUsage() {
       activeModel = threadShell.modelSelection.model;
     }
   } else if (routeTarget?.kind === "draft") {
-    activeInstanceId = composerDraft?.activeProvider ?? stickyActiveProvider;
+    activeInstanceId = composerDraft.activeProvider ?? stickyActiveProvider;
     activeModel =
       (activeInstanceId
-        ? (composerDraft?.modelSelectionByProvider[activeInstanceId]?.model ??
+        ? (composerDraft.modelSelectionByProvider[activeInstanceId]?.model ??
           stickyModelSelectionByProvider[activeInstanceId]?.model)
         : undefined) ?? "";
   } else {
@@ -442,17 +439,57 @@ function RunUsage({
   readonly threadRef: ScopedThreadRef;
   readonly runId: RunId;
 }) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
   const thread = useQuietThreadProjection(threadRef);
-  const threadShell = useQuietThreadShell(threadRef);
-  // What is left describes the account now, so only the newest response follows model picks.
+  const stored = useRunLimits(runId);
+  const run = thread?.projection.runs.find(({ id }) => id === runId);
+  if (!thread || !run) return null;
   const newest =
-    thread?.projection.runs.findLast(
+    thread.projection.runs.findLast(
       ({ completedAt, status }) => completedAt !== null && status !== "rolled_back",
     )?.id === runId;
+  const readings = stored[runId];
+  const limits = splitLimitChanges(stored, runId) ?? runLimitChanges(readings);
+  // Even with tokens hidden, a token reading alone can enable the live plan grid.
+  const tokens =
+    SHOW_TOKENS || (newest && limits.length === 0) ? runTokens(thread.projection, runId) : null;
+  if (
+    !tokens &&
+    (newest
+      ? !limits.length
+      : !limits.some(({ change }) => change !== null && change >= NOTABLE_CHANGE))
+  ) {
+    return null;
+  }
+
+  const data = { threadRef, run, tokens, limits, shared: readings?.shared === true };
+  return newest ? <LiveRunUsage {...data} /> : <HistoricalRunUsage {...data} />;
+}
+
+type RunUsageData = {
+  threadRef: ScopedThreadRef;
+  run: NonNullable<ReturnType<typeof useQuietThreadProjection>>["projection"]["runs"][number];
+  tokens: ReturnType<typeof runTokens>;
+  limits: ReturnType<typeof runLimitChanges>;
+  shared: boolean;
+};
+
+function HistoricalRunUsage(data: RunUsageData) {
+  const provider = useAtomValue(
+    serverEnvironment.providersValueAtom(data.threadRef.environmentId),
+    useShallow((providers: ReadonlyArray<ServerProvider> | null | undefined) => {
+      const entry = providers?.find((item) => item.instanceId === data.run.providerInstanceId);
+      if (!entry) return undefined;
+      const { driver, displayName, models } = entry;
+      return { driver, displayName, models };
+    }),
+  );
+  return <RunUsageDetails {...data} provider={provider} />;
+}
+
+function LiveRunUsage(data: RunUsageData) {
+  const { threadRef, run } = data;
+  const threadShell = useQuietThreadShell(threadRef);
   const queuedSelection = useComposerDraftStore((store) => {
-    if (!newest) return undefined;
     const draft = store.getComposerDraft(threadRef);
     return draft?.modelSelectionExplicit && draft.activeProvider
       ? draft.modelSelectionByProvider[draft.activeProvider]
@@ -464,51 +501,82 @@ function RunUsage({
     (settings) => settings.providerInstances,
   );
   const defaultTarget = useDefaultTarget(threadRef.environmentId, providers);
-  const stored = useRunLimits(runId);
   const knownResets = useKnownResets(threadRef.environmentId);
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const text = usePlanText(now);
-  const run = thread?.projection.runs.find(({ id }) => id === runId);
-  if (!thread || !run) return null;
-
-  const tokens = runTokens(thread.projection, runId);
-  const readings = stored[runId];
-  const split = splitLimitChanges(stored, runId);
-  const limits = split ?? runLimitChanges(readings);
-  if (tokens === null && limits.length === 0) return null;
-
   const provider = providers?.find(({ instanceId }) => instanceId === run.providerInstanceId);
   const driver = provider?.driver ?? run.providerInstanceId;
-  const resets = newest ? usableResets(knownResets, now) : [];
   const selectedInstanceId =
     queuedSelection?.instanceId ?? threadShell?.modelSelection.instanceId ?? run.providerInstanceId;
   const selectedModel =
     queuedSelection?.model ?? threadShell?.modelSelection.model ?? run.modelSelection.model;
   const selectedProvider = providers?.find(({ instanceId }) => instanceId === selectedInstanceId);
   const selectedDriver = selectedProvider?.driver ?? driver;
-  // The newest response's row is what the next message uses; an older one, what its own run used.
-  const ownSelection = newest
-    ? (queuedSelection ?? threadShell?.modelSelection ?? run.modelSelection)
-    : run.modelSelection;
-  const ownProvider = newest ? selectedProvider : provider;
-  const ownEffort = getModelEffortLabel(ownSelection, ownProvider?.models, ownProvider?.driver);
-  const own = { driver, name: provider?.displayName ?? driver };
-  const rows: ReadonlyArray<ProviderRow> = newest
-    ? liveProviderRows(
-        providers ?? [],
-        {
-          driver: selectedDriver,
-          name: selectedProvider?.displayName ?? selectedDriver,
-          instanceId: selectedInstanceId,
-          model: selectedModel,
-        },
+  const rows = liveProviderRows(
+    providers ?? [],
+    {
+      driver: selectedDriver,
+      name: selectedProvider?.displayName ?? selectedDriver,
+      instanceId: selectedInstanceId,
+      model: selectedModel,
+    },
+    now,
+  ).map((row) => ({
+    ...row,
+    ...acpRegistryBranding(row.instanceId, providers, providerInstances),
+    isDefault: isDefaultRow(row, defaultTarget),
+  }));
+  return (
+    <RunUsageDetails
+      {...data}
+      provider={provider}
+      live={{
+        rows,
         now,
-      )
-    : [{ ...own, own: true }];
+        resets: usableResets(knownResets, now),
+        selectedDriver,
+        selection: queuedSelection ?? threadShell?.modelSelection ?? run.modelSelection,
+        selectedProvider,
+      }}
+    />
+  );
+}
 
+function RunUsageDetails({
+  threadRef,
+  run,
+  tokens,
+  limits,
+  shared,
+  provider,
+  live,
+}: RunUsageData & {
+  provider: Pick<ServerProvider, "driver" | "displayName" | "models"> | undefined;
+  live?: {
+    rows: ReadonlyArray<
+      ProviderRow & Pick<RunUsageGridRow, "acpRegistryAgentId" | "acpRegistryIconUrl" | "isDefault">
+    >;
+    now: number;
+    resets: ReadonlyArray<KnownResets>;
+    selectedDriver: string;
+    selection: RunUsageData["run"]["modelSelection"];
+    selectedProvider: ServerProvider | undefined;
+  };
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const text = usePlanText(live?.now ?? 0);
+  const driver = provider?.driver ?? run.providerInstanceId;
+  const ownProvider = live ? live.selectedProvider : provider;
+  const ownEffort = getModelEffortLabel(
+    live?.selection ?? run.modelSelection,
+    ownProvider?.models,
+    ownProvider?.driver,
+  );
+  const rows: ReadonlyArray<ProviderRow> = live?.rows ?? [
+    { driver, name: provider?.displayName ?? driver, own: true },
+  ];
   const short = (value: number) => formatContextWindowTokens(value, locale);
   const atLeast = tokens?.partial ? "≥" : "";
-  const shared = readings?.shared === true;
   const changes = limits.map((limit) => ({
     kind: limitKind(limit),
     pool: driver === "antigravity" ? antigravityPool(limit.id) : undefined,
@@ -545,13 +613,7 @@ function RunUsage({
       return text.cell(row, kind, used?.notable ? used.change : null);
     };
     return {
-      driver: row.driver,
-      name: row.name,
-      instanceId: row.instanceId,
-      ...acpRegistryBranding(row.instanceId, providers, providerInstances),
-      pool: row.pool,
-      own: row.own,
-      isDefault: newest && isDefaultRow(row, defaultTarget),
+      ...row,
       effort: row.own ? ownEffort : null,
       session: cell("session"),
       weekly: cell("weekly"),
@@ -559,7 +621,7 @@ function RunUsage({
         SHOW_TOKENS && isRunProvider && tokens
           ? { input: atLeast + short(tokens.input), output: atLeast + short(tokens.output) }
           : undefined,
-      resets: text.resetFigure(resets, row.driver),
+      resets: live && text.resetFigure(live.resets, row.driver),
     };
   });
 
@@ -568,11 +630,11 @@ function RunUsage({
 
   return (
     <UsageRows
-      threadId={newest ? threadRef.threadId : null}
+      threadId={live ? threadRef.threadId : null}
       environmentId={threadRef.environmentId}
       rows={gridRows}
       ownLabel={
-        newest && selectedDriver !== driver
+        live && live.selectedDriver !== driver
           ? gt`Selected for next message`
           : gt`Used for this response`
       }

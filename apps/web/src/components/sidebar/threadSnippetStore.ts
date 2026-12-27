@@ -135,7 +135,10 @@ function notifyKey(key: string) {
 function trimMemory() {
   for (const key of cache.keys()) {
     if (cache.size <= MAX_CACHED_SNIPPETS) break;
-    if (!listenersByKey.has(key)) cache.delete(key);
+    if (!listenersByKey.has(key)) {
+      cache.delete(key);
+      fetchedUpdatedAt.delete(key);
+    }
   }
   for (const key of fetchedUpdatedAt.keys()) {
     if (fetchedUpdatedAt.size <= MAX_CACHED_SNIPPETS) break;

@@ -70,9 +70,11 @@ const onStorage = (event: StorageEvent) => {
 };
 
 const subscribe = (listener: () => void) => {
-  if (listeners.size === 0) window.addEventListener("storage", onStorage);
+  if (listeners.size === 0) {
+    window.addEventListener("storage", onStorage);
+    read();
+  }
   listeners.add(listener);
-  refresh();
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) window.removeEventListener("storage", onStorage);

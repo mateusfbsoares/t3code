@@ -605,6 +605,92 @@ function useSidebarArchivedThreads(
   );
 }
 
+// These lists feed memos past later hooks, so each hook reads its own source for the compiler to cache them.
+function useSidebarConnectedEnvironmentIds(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
+  const connectedIds = useConnectedEnvironmentIds();
+  return connectedIds.filter((id) => !excludedEnvironmentIds.has(id));
+}
+
+function useSidebarListedThreads(
+  excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+  isSearching: boolean,
+) {
+  const allThreads = useQuietThreadShells(isSearching);
+  const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
+  const threads =
+    excludedEnvironmentIds.size === 0
+      ? allThreads
+      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+  const listedThreads =
+    promotingDraftThreadKeys.length === 0
+      ? threads
+      : threads.map((thread) =>
+          promotingDraftThreadKeys.includes(threadShellKey(thread))
+            ? asLaunchingThread(thread)
+            : thread,
+        );
+  return { allThreads, threads, listedThreads };
+}
+
+function useSidebarProjectScope(projectGroups: readonly SidebarProjectSnapshot[]) {
+  const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
+  const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
+  // An archived project's scope reads as all projects, matching the menu.
+  const scopeGroups = pickableProjectGroups(projectGroups);
+  // A scope whose project is gone reads as all projects once every snapshot has
+  // loaded. The stored keys are left alone, so the scope returns with its project.
+  const resolveProjectScope = (keys: readonly string[]) =>
+    resolveSidebarProjectScope({
+      groups: projectGroups,
+      keys,
+      settings: projectGroupingSettings,
+      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    });
+  const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
+  return { persistedProjectScopeKeys, scopeGroups, resolveProjectScope, chosenProjectScope };
+}
+
+function useSidebarFolderGroups(
+  projectGroups: readonly SidebarProjectSnapshot[],
+  scopeGroups: readonly SidebarProjectSnapshot[],
+  scopedProjectGroups: readonly SidebarProjectSnapshot[],
+): readonly SidebarProjectSnapshot[] | null {
+  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  if (!boringSidebarEnabled) return null;
+  return scopedProjectGroups.length === 0
+    ? // An archived project keeps a folder for its active threads, below the rest.
+      [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+    : scopedProjectGroups;
+}
+
+function useSidebarSectionThreads(partition: ReturnType<typeof partitionSidebarThreads>) {
+  const subgroups = useSubgroupStore((store) => store.byThread);
+  return {
+    // Keep grouped placeholders in the inbox structure so their group headings survive.
+    pinnedThreads: adjacentSubgroupMembers(
+      partition.pinnedThreads.filter((thread) => thread.group || isVisibleThread(thread)),
+      subgroups,
+    ),
+    activeThreads: adjacentSubgroupMembers(
+      partition.activeThreads.filter((thread) => thread.group || isVisibleThread(thread)),
+      subgroups,
+    ),
+    snoozedThreads: adjacentSubgroupMembers(
+      partition.snoozedThreads.filter(isVisibleThread),
+      subgroups,
+    ),
+    settledThreads: partition.settledThreads.filter(isVisibleThread),
+    // The Working tab lists every running thread, also those that keep their place in the inbox
+    // because they are pinned or in a group.
+    workingThreads: adjacentSubgroupMembers(
+      partition.workingTabThreads.filter(isVisibleThread),
+      subgroups,
+    ),
+  };
+}
+
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
 function useSidebarThreads(input: {
   readonly projectScopeKey: string | null;
@@ -694,27 +780,8 @@ function useSidebarThreads(input: {
     ],
   );
 
-  const subgroups = useSubgroupStore((store) => store.byThread);
-  // Keep grouped placeholders in the inbox structure so their group headings survive.
-  const pinnedThreads = adjacentSubgroupMembers(
-    partition.pinnedThreads.filter((thread) => thread.group || isVisibleThread(thread)),
-    subgroups,
-  );
-  const activeThreads = adjacentSubgroupMembers(
-    partition.activeThreads.filter((thread) => thread.group || isVisibleThread(thread)),
-    subgroups,
-  );
-  const snoozedThreads = adjacentSubgroupMembers(
-    partition.snoozedThreads.filter(isVisibleThread),
-    subgroups,
-  );
-  const settledThreads = partition.settledThreads.filter(isVisibleThread);
-  // The Working tab lists every running thread, also those that keep their place in the inbox
-  // because they are pinned or in a group.
-  const workingThreads = adjacentSubgroupMembers(
-    partition.workingTabThreads.filter(isVisibleThread),
-    subgroups,
-  );
+  const { pinnedThreads, activeThreads, snoozedThreads, settledThreads, workingThreads } =
+    useSidebarSectionThreads(partition);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -1490,7 +1557,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const manualProjectOrder = useClientSettings(
     (settings) => settings.sidebarProjectSortOrder === "manual",
   );
@@ -1520,10 +1586,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
-  const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
-  const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
-  const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
@@ -1538,9 +1601,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchHighlightMoved = useStore(searchHighlight, ({ key }) => key !== null);
   const [lostSearchHighlightKey, setLostSearchHighlightKey] = useState<string | null>(null);
   const clearSearchHighlight = () => searchHighlight.setState({ key: null, scrollIntoView: true });
-  const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
-    (id) => !excludedEnvironmentIds.has(id),
-  );
+  const connectedEnvironmentIds = useSidebarConnectedEnvironmentIds(excludedEnvironmentIds);
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -1616,35 +1677,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
-  // A scope whose project is gone reads as all projects once every snapshot has
-  // loaded. The stored keys are left alone, so the scope returns with its project.
-  // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
-  const resolveProjectScope = (keys: readonly string[]) =>
-    resolveSidebarProjectScope({
-      groups: projectGroups,
-      keys,
-      settings: projectGroupingSettings,
-      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
-    });
-  const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
+  const { persistedProjectScopeKeys, scopeGroups, resolveProjectScope, chosenProjectScope } =
+    useSidebarProjectScope(projectGroups);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
-  const allThreads = useQuietThreadShells(isSearchingThreads);
-  const threads =
-    excludedEnvironmentIds.size === 0
-      ? allThreads
-      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
-  const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
-  const listedThreads =
-    promotingDraftThreadKeys.length === 0
-      ? threads
-      : threads.map((thread) =>
-          promotingDraftThreadKeys.includes(threadShellKey(thread))
-            ? asLaunchingThread(thread)
-            : thread,
-        );
+  const { allThreads, threads, listedThreads } = useSidebarListedThreads(
+    excludedEnvironmentIds,
+    isSearchingThreads,
+  );
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1879,6 +1920,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const folderGroups = useSidebarFolderGroups(projectGroups, scopeGroups, scopedProjectGroups);
   const {
     pinnedThreads,
     draggableThreadKeys,
@@ -1923,12 +1965,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups: boringSidebarEnabled
-      ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups
-      : null,
+    folderGroups,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
   });

@@ -58,39 +58,69 @@ function boundedReadings(merged: Readings): Readings {
     : Object.fromEntries(entries.sort(([, a], [, b]) => b.at - a.at).slice(0, MAX_RUNS));
 }
 
+function sameReading(left: RunLimitReadings, right: RunLimitReadings): boolean {
+  const keys = Object.keys(right) as Array<keyof RunLimitReadings>;
+  return (
+    keys.length === Object.keys(left).length &&
+    keys.every(
+      (key) => left[key] === right[key] || JSON.stringify(left[key]) === JSON.stringify(right[key]),
+    )
+  );
+}
+
 function mergePending(latest: Readings): Readings {
   const merged = { ...latest };
   for (const [id, patch] of pending) {
     const previous = latest[id];
     const overlaps = new Set([...(previous?.overlaps ?? []), ...(patch.overlaps ?? [])]);
-    merged[id] = {
+    const record = {
       ...previous,
       ...patch,
       at: previous?.at ?? patch.at,
       ...(overlaps.size ? { overlaps: [...overlaps] } : {}),
     };
+    const optimistic = readings?.[id];
+    merged[id] = optimistic && sameReading(optimistic, record) ? optimistic : record;
   }
   return boundedReadings(merged);
+}
+
+function replaceReadings(next: Readings) {
+  const previous = readings;
+  readings = next;
+  const keys = Object.keys(next);
+  if (
+    previous &&
+    keys.length === Object.keys(previous).length &&
+    keys.every((id) => previous[id] === next[id])
+  ) {
+    readings = previous;
+    return false;
+  }
+  return true;
 }
 
 function flushReadings() {
   clearTimeout(writeTimer);
   writeTimer = undefined;
   if (pending.size === 0) return;
-  readings = mergePending(load());
+  const changed = replaceReadings(mergePending(load()));
   try {
-    const raw = JSON.stringify(readings);
+    const raw = JSON.stringify(current());
     window.localStorage.setItem(STORAGE_KEY, raw);
     loadedRaw = raw;
-    loadedReadings = readings;
+    loadedReadings = current();
     pending.clear();
   } catch {
     // Keep unsaved readings available in this session.
   }
-  for (const listener of listeners) listener();
+  if (changed) for (const listener of listeners) listener();
 }
 
-if (typeof window !== "undefined") window.addEventListener("pagehide", flushReadings);
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushReadings);
+  window.addEventListener("storage", handleStorage);
+}
 
 export function updateRunLimits(runId: RunId, patch: Partial<RunLimitReadings>): void {
   const latest = current();
@@ -103,20 +133,14 @@ export function updateRunLimits(runId: RunId, patch: Partial<RunLimitReadings>):
 
 function handleStorage(event: StorageEvent) {
   if (event.key !== null && event.key !== STORAGE_KEY) return;
-  readings = pending.size > 0 ? mergePending(load()) : load();
-  for (const listener of listeners) listener();
+  if (replaceReadings(pending.size > 0 ? mergePending(load()) : load())) {
+    for (const listener of listeners) listener();
+  }
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (listeners.size === 1) {
-    window.addEventListener("storage", handleStorage);
-    readings = pending.size > 0 ? mergePending(load()) : load();
-  }
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) window.removeEventListener("storage", handleStorage);
-  };
+  return () => listeners.delete(listener);
 }
 
 function createRunSnapshot(runId: RunId) {
