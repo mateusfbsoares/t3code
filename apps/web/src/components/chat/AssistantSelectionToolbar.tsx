@@ -35,6 +35,7 @@ import {
   type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { findSelectionActionsSlot, isInSelectionActionsSlot } from "~/lib/selectionActionsSlot";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
@@ -158,7 +159,7 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
+    if (!toolbar || !selection || isInSelectionActionsSlot(toolbar)) return;
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
@@ -322,9 +323,11 @@ export function AssistantSelectionToolbar({
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
     let { sourceAnchor } = selection;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger, and beside
+    // the text when Cite was clicked in the header.
     if (
       event.detail > 0 &&
+      !isInSelectionActionsSlot(event.currentTarget) &&
       !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
     ) {
       const source = sourceAnchor.source.getBoundingClientRect();
@@ -352,9 +355,11 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   if (!onCite && !onAskInSideChat && !readable) return null;
+  const slot = viewport && findSelectionActionsSlot(viewport);
   return createPortal(
     <AssistantSelectionMenu
       ref={toolbarRef}
+      headerSlot={slot}
       citeButtonRef={citeButtonRef}
       tooLong={tooLong}
       onCite={onCite && cite}
@@ -362,7 +367,7 @@ export function AssistantSelectionToolbar({
       onRead={readable ? read : undefined}
       dismiss={dismiss}
     />,
-    portalContainer ?? document.body,
+    slot ?? portalContainer ?? document.body,
   );
 }
 
