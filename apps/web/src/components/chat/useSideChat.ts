@@ -24,6 +24,8 @@ import {
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { optionalRecording } from "../../lib/uiContextBoundary";
+import { publishUiContext, uiContextTracker } from "../../lib/uiContextTracker";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -41,6 +43,7 @@ export type SideChatMessage = Pick<
 > & {
   readonly titleSeed: string;
   readonly draftAttachments: ReadonlyArray<{ readonly id: string }>;
+  readonly uiContext?: string | null;
 };
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
@@ -181,9 +184,20 @@ export function useSideChat(input: {
     }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, draftAttachments: _draftAttachments, ...turnMessage } = message;
+      const { titleSeed, draftAttachments: _draftAttachments, uiContext, ...turnMessage } = message;
       const turnId = CommandId.make(randomUUID());
       const messageId = newMessageId();
+      const contextForSideChat =
+        uiContext ??
+        optionalRecording("formatting", () => uiContextTracker.peekFormattedContext()) ??
+        null;
+      optionalRecording("formatting", () =>
+        publishUiContext({
+          threadId: targetThreadId,
+          prompt: turnMessage.text,
+          context: contextForSideChat,
+        }),
+      );
 
       unconfirmedForks.write(threadRef, { targetThreadId, commandId: turnId, messageId }, turnKey);
       const turn = await startThreadTurn({
@@ -209,6 +223,7 @@ export function useSideChat(input: {
         return false;
       }
       unconfirmedForks.clear(threadRef, turnId, turnKey);
+      optionalRecording("reset", () => uiContextTracker.reset());
     } else {
       const drafts = useComposerDraftStore.getState();
       if (modelSelection !== undefined) drafts.setModelSelection(targetRef, modelSelection);

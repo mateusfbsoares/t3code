@@ -77,6 +77,29 @@ export const lastUserMessageRowIndex = (rows: ReadonlyArray<MessagesTimelineRow>
   rows.findLastIndex((row) => row.kind === "message" && row.message.role === "user");
 
 /**
+ * Whether a thread opens at its latest prompt: one still held near the top, or
+ * (when enabled) one the reader has not been past. A reader who went to the end stays there.
+ */
+export function opensAtLastPrompt(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  position: RememberedTimelinePosition | undefined,
+  enabled: boolean,
+): boolean {
+  if (position?.atEnd === false) return false;
+  if (position?.anchored) return true;
+  return enabled && rows[lastUserMessageRowIndex(rows)]?.id !== (position?.lastPromptRowId ?? null);
+}
+
+/** The stored reading position's row is not among the loaded rows. */
+export const storedRowMissing = (
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  position: RememberedTimelinePosition | undefined,
+) =>
+  position?.fromStorage === true &&
+  position.atEnd === false &&
+  !rows.some((row) => row.id === position.rowId);
+
+/**
  * Where a thread opens: the remembered reading position, else (when enabled)
  * the last user message at the top, else the end.
  */
@@ -85,14 +108,16 @@ export function resolveTimelineOpeningTarget(
   position: RememberedTimelinePosition | undefined,
   anchorLastUserMessage: boolean,
 ): { readonly index: number; readonly rowId: string; readonly offsetWithinRow: number } | null {
-  if (position?.atEnd === false) {
+  const rowMissing = storedRowMissing(rows, position);
+  if (position?.atEnd === false && !rowMissing) {
     return {
       index: rows.findIndex((row) => row.id === position.rowId),
       rowId: position.rowId,
       offsetWithinRow: position.offsetWithinRow,
     };
   }
-  const index = anchorLastUserMessage ? lastUserMessageRowIndex(rows) : -1;
+  // A stored offset means nothing against a differently loaded list.
+  const index = anchorLastUserMessage || rowMissing ? lastUserMessageRowIndex(rows) : -1;
   const row = rows[index];
   return row ? { index, rowId: row.id, offsetWithinRow: -CHAT_LIST_ANCHOR_OFFSET } : null;
 }
