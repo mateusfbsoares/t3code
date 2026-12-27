@@ -22,7 +22,12 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatContextWindowTokens } from "~/lib/contextWindow";
-import { cn, isMacPlatform } from "~/lib/utils";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
+import { cn } from "~/lib/utils";
+import {
+  formatAlternateSendModifierLabel,
+  matchesAlternateSendModifiers,
+} from "../../keybindings";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
@@ -53,6 +58,7 @@ interface ComposerPrimaryActionsProps {
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
+  alternateShortcut?: KeybindingShortcut | null;
   alternateShortcutLabel?: string | null;
   stopShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
@@ -279,6 +285,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
+  alternateShortcut = null,
   alternateShortcutLabel = null,
   stopShortcutLabel = null,
   voiceInputActive = false,
@@ -315,14 +322,18 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     ? { onPointerDown: preventPointerFocus }
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
-  const isMac = isMacPlatform(navigator.platform);
-  const key = isMac ? "metaKey" : "ctrlKey";
-  const keyboard = useShortcutModifierState()[key];
+  const platform = navigator.platform;
+  const keyboard = matchesAlternateSendModifiers(
+    useShortcutModifierState(),
+    alternateShortcut,
+    platform,
+  );
   const [pointer, setPointer] = useState<boolean | null>(null);
 
   // Paste clears shortcut hints for dictation. Over Send, preview what a click would do.
   const syncPointer: PointerEventHandler<HTMLButtonElement> = (event) => {
-    const override = event[key] === keyboard ? null : event[key];
+    const active = matchesAlternateSendModifiers(event, alternateShortcut, platform);
+    const override = active === keyboard ? null : active;
     if (override !== pointer) setPointer(override);
   };
 
@@ -334,7 +345,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     const capture = { capture: true, signal: controller.signal };
     const clear = () => setPointer(null);
     const onKey = (event: KeyboardEvent) => {
-      setPointer((current) => (event[key] === current ? current : null));
+      const active = matchesAlternateSendModifiers(event, alternateShortcut, platform);
+      setPointer((current) => (active === current ? current : null));
     };
     view.addEventListener("keydown", onKey, capture);
     view.addEventListener("keyup", onKey, capture);
@@ -487,7 +499,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
               ? gt`Updating queued message`
               : gt`Submitting message`
             : null));
-  const modifier = isMac ? "⌘" : "Ctrl";
+  const modifier = formatAlternateSendModifierLabel(alternateShortcut, platform);
   const dispatchTooltip =
     alternateAction === "queue"
       ? alternateShortcutLabel

@@ -99,6 +99,7 @@ export function SubagentPaneHeader(props: {
       >
         {props.title}
       </h2>
+      <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
       {props.trailing}
       {props.onOpenInMainView ? (
         <SharedTooltipTrigger
@@ -211,8 +212,6 @@ export default function SideThreadPane(props: {
   if (liveKind !== null && liveKind !== shownKind) setShownKind(liveKind);
   const kind = liveKind ?? shownKind ?? "subagent";
   const isSideChat = kind === "side-chat";
-  // A focused pane stays focusable when its chat comes back, or focus would drop to the page then.
-  const [paneFocused, setPaneFocused] = useState(false);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -362,15 +361,8 @@ export default function SideThreadPane(props: {
     <div
       data-side-chat-pane={threadId}
       data-testid="side-thread-pane"
-      tabIndex={paneFocused || thread === null || renderState === "missing" ? -1 : undefined}
-      onFocus={(event) => {
-        if (event.target === event.currentTarget) setPaneFocused(true);
-      }}
-      onBlur={(event) => {
-        // Switching windows blurs the pane too, but it stays the active element.
-        if (event.currentTarget.ownerDocument.activeElement !== event.currentTarget)
-          setPaneFocused(false);
-      }}
+      // A click on the title or a gap focuses this pane, so keys go to this chat.
+      tabIndex={-1}
       className="flex h-full min-h-0 flex-col outline-none"
     >
       {isSideChat ? (
@@ -378,13 +370,21 @@ export default function SideThreadPane(props: {
           <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
             {title}
           </h2>
+          <div data-selection-actions-slot="icons" className="shrink-0 empty:hidden" />
           <SharedTooltipTrigger
             render={
               <Button
                 variant="ghost"
                 size="xs"
                 aria-disabled={!canAddToChat || undefined}
-                onClick={addToChat}
+                onClick={
+                  canAddToChat
+                    ? () => {
+                        addToChat();
+                        props.onClose();
+                      }
+                    : undefined
+                }
               >
                 <T>Add to chat</T>
               </Button>
@@ -513,6 +513,7 @@ export default function SideThreadPane(props: {
                 threadId={threadId}
                 routeKind="server"
                 embedded={props.parentPanel}
+                onCloseTab={props.onClose}
               />
             </div>
           </ComposerHandleContext>
