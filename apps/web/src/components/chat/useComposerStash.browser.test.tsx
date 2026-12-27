@@ -127,7 +127,7 @@ it("restores a stashed code fragment with its first-line indentation", async () 
   };
   const original = '    if ready:\n        print("go")';
   const promptRef = { current: original };
-  await using _screen = await render(<Harness input={queuedEditInput(target, promptRef)} />);
+  await using screen = await render(<RestoreHarness input={queuedEditInput(target, promptRef)} />);
 
   await act(pressStashShortcut);
   await vi.waitFor(() => {
@@ -135,7 +135,12 @@ it("restores a stashed code fragment with its first-line indentation", async () 
   });
   expect(promptRef.current).toBe("");
 
+  // Pressing Mod+S on an empty composer opens the stash instead of auto-pasting a single entry.
   await act(pressStashShortcut);
+  expect(usePromptStashStore.getState().entries).toHaveLength(1);
+  expect(promptRef.current).toBe("");
+
+  await screen.getByRole("button", { name: "Restore" }).click();
   await vi.waitFor(() => {
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
