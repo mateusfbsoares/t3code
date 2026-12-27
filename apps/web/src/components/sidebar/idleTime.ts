@@ -41,13 +41,22 @@ export function recordAwake(state: IdleState, now: number): IdleState {
 /** Idle milliseconds inside [from, to], counting a gap still open since `lastMark` as idle. */
 export function idleOverlapMs(state: IdleState, from: number, to: number): number {
   if (!(to > from)) return 0;
-  const spans =
+  const openStart =
     state.lastMark !== null && to - state.lastMark > IDLE_GAP_MS
-      ? [...state.spans, [state.lastMark, to] as const]
-      : state.spans;
-  let total = 0;
-  for (const [start, end] of mergeSpans(spans)) {
-    total += Math.max(0, Math.min(end, to) - Math.max(start, from));
+      ? Math.max(from, state.lastMark)
+      : to;
+  let total = to - openStart;
+  const spans = state.spans.some(
+    ([start], index) => index > 0 && start < state.spans[index - 1]![0],
+  )
+    ? mergeSpans(state.spans)
+    : state.spans;
+  let coveredUntil = from;
+  for (const [start, end] of spans) {
+    if (start >= openStart) break;
+    const clippedEnd = Math.min(end, openStart);
+    total += Math.max(0, clippedEnd - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, clippedEnd);
   }
   return total;
 }
@@ -60,11 +69,13 @@ function parseState(raw: string | null): IdleState {
   return {
     lastMark: typeof lastMark === "number" && Number.isFinite(lastMark) ? lastMark : null,
     spans: Array.isArray(spans)
-      ? spans.filter(
-          (span): span is IdleSpan =>
-            Array.isArray(span) &&
-            span.length === 2 &&
-            span.every((part) => typeof part === "number" && Number.isFinite(part)),
+      ? mergeSpans(
+          spans.filter(
+            (span): span is IdleSpan =>
+              Array.isArray(span) &&
+              span.length === 2 &&
+              span.every((part) => typeof part === "number" && Number.isFinite(part)),
+          ),
         )
       : [],
   };
@@ -74,7 +85,15 @@ let current: IdleState = EMPTY;
 
 function tick(): void {
   try {
-    const next = recordAwake(parseState(window.localStorage.getItem(STORAGE_KEY)), Date.now());
+    const stored = parseState(window.localStorage.getItem(STORAGE_KEY));
+    const now = Date.now();
+    const next =
+      stored.lastMark !== null && now - stored.lastMark > IDLE_GAP_MS
+        ? recordAwake(stored, now)
+        : {
+            lastMark: now,
+            spans: stored.spans.filter(([, end]) => end > now - KEEP_MS).slice(-MAX_SPANS),
+          };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     current = next;
   } catch {

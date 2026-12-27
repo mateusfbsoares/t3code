@@ -1,11 +1,14 @@
 import { useState } from "react";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import {
   addThreadHighlight,
   addThreadNote,
+  findMessageContainer,
   THREAD_HIGHLIGHTS_STORAGE_KEY,
+  type ThreadHighlightAnnotation,
+  trackHighlightRanges,
 } from "~/lib/threadHighlights";
 import { render } from "../../../test/render";
 import { ThreadHighlightsLayer } from "./ThreadHighlightsLayer";
@@ -132,6 +135,15 @@ describe("ThreadHighlightsLayer", () => {
     await expect.poll(() => tab().getBoundingClientRect().top).toBe(220);
 
     card.remove();
+    await expect.poll(() => tab().getBoundingClientRect().top).toBe(0);
+
+    // A wrapper that was not there when the layer started watching can still mount a card.
+    const wrapper = document.createElement("div");
+    document.body.append(wrapper);
+    await Promise.resolve();
+    wrapper.append(card);
+    await expect.poll(() => tab().getBoundingClientRect().top).toBe(220);
+    wrapper.remove();
     await expect.poll(() => tab().getBoundingClientRect().top).toBe(0);
     await screen.unmount();
   });
@@ -306,5 +318,73 @@ describe("ThreadHighlightsLayer", () => {
     await expect.poll(() => entry(plain.id)).toBeNull();
     await expect.poll(() => tab()?.textContent).toBe("2");
     await screen.unmount();
+  });
+});
+
+describe("trackHighlightRanges", () => {
+  const highlight = (id: string, messageId: string, text: string): ThreadHighlightAnnotation => ({
+    id,
+    threadKey: "env:thread",
+    kind: "highlight",
+    messageId,
+    text,
+    start: 0,
+    end: text.length,
+    prefix: "",
+    suffix: "",
+    comment: "",
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  // The iframe stands in for a thread pop-out, whose elements belong to another window.
+  it.each(["page", "pop-out"])("follows rows through reuse and moves in a %s", (kind) => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = kind === "page" ? document : frame.contentDocument!;
+    const viewport = doc.createElement("div");
+    viewport.innerHTML =
+      '<div data-message-id="a"><p>alpha one</p></div><div data-message-id="b"><p>beta</p></div>';
+    doc.body.append(viewport);
+    const [rowA, rowB] = viewport.children as unknown as [HTMLElement, HTMLElement];
+    expect(findMessageContainer(rowA.querySelector("p")!.firstChild, viewport)).toBe(rowA);
+
+    const walks = vi.spyOn(doc, "createTreeWalker");
+    const tracker = trackHighlightRanges(viewport, () => {});
+    const highlights = [
+      highlight("1", "a", "alpha"),
+      highlight("2", "a", "one"),
+      highlight("3", "b", "beta"),
+    ];
+    const texts = () => tracker.resolve(highlights).map(({ range }) => range.toString());
+    const first = tracker.resolve(highlights);
+    expect(texts()).toEqual(["alpha", "one", "beta"]);
+    expect(walks).toHaveBeenCalledTimes(2);
+
+    // Streaming into one message leaves the other message's ranges alone.
+    rowB.append(" more");
+    expect(tracker.resolve(highlights)).toBe(first);
+    expect(walks).toHaveBeenCalledTimes(3);
+
+    // A moved row collapses its live ranges although its text never changed.
+    viewport.append(rowA);
+    expect(texts()).toEqual(["alpha", "one", "beta"]);
+
+    // The list hands the same element to another message.
+    rowA.dataset.messageId = "c";
+    expect(texts()).toEqual(["beta"]);
+    rowA.dataset.messageId = "a";
+    rowA.querySelector("p")!.firstChild!.nodeValue = "now alpha one";
+    expect(texts()).toEqual(["alpha", "one", "beta"]);
+
+    rowA.remove();
+    expect(texts()).toEqual(["beta"]);
+    viewport.prepend(rowA);
+    expect(texts()).toEqual(["alpha", "one", "beta"]);
+
+    tracker.disconnect();
+    walks.mockRestore();
+    viewport.remove();
+    frame.remove();
   });
 });

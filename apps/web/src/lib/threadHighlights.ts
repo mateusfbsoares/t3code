@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow, isHTMLElementOfAnyWindow } from "./ownerWindow";
+
 export interface ThreadHighlightAnnotation {
   id: string;
   threadKey: string;
@@ -127,29 +129,30 @@ function generateId(): string {
   return `hl-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function onStorage(event: StorageEvent) {
+  if (event.key !== null && event.key !== THREAD_HIGHLIGHTS_STORAGE_KEY) return;
+  const before = cachedMap;
+  if (readStoreMap() !== before) notifyListeners();
+}
+
 export function subscribeThreadAnnotations(listener: () => void): () => void {
-  listeners.add(listener);
-  if (typeof window === "undefined") {
-    return () => {
-      listeners.delete(listener);
-    };
+  if (typeof window !== "undefined" && listeners.size === 0) {
+    window.addEventListener("storage", onStorage);
+    readStoreMap();
   }
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === THREAD_HIGHLIGHTS_STORAGE_KEY) {
-      cachedRaw = undefined;
-      notifyListeners();
-    }
-  };
-  window.addEventListener("storage", onStorage);
+  listeners.add(listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
+    if (typeof window !== "undefined" && listeners.size === 0) {
+      window.removeEventListener("storage", onStorage);
+    }
   };
 }
 
 export function getThreadAnnotations(threadKey: string | null): readonly ThreadAnnotation[] {
   if (!threadKey) return EMPTY_ANNOTATIONS;
-  return readStoreMap()[threadKey] ?? EMPTY_ANNOTATIONS;
+  const map = listeners.size === 0 ? readStoreMap() : cachedMap;
+  return map[threadKey] ?? EMPTY_ANNOTATIONS;
 }
 
 export function addThreadHighlight(
@@ -261,7 +264,7 @@ function rangeOffsetInRoot(root: Element, container: Node, offset: number): numb
 export function findMessageContainer(node: Node | null, viewport: Element): HTMLElement | null {
   let current: Node | null = node;
   while (current && current !== viewport) {
-    if (current instanceof HTMLElement && current.dataset.messageId) {
+    if (isHTMLElementOfAnyWindow(current) && current.dataset.messageId) {
       return current;
     }
     current = current.parentNode;
@@ -332,18 +335,11 @@ function buildRangeFromOffsets(
   return range;
 }
 
-export function resolveHighlightRange(
-  viewport: Element,
+function resolveRangeInContainer(
+  container: Element,
+  { text: fullText, segments }: ReturnType<typeof collectTextSegments>,
   highlight: ThreadHighlightAnnotation,
 ): Range | null {
-  const escapedId =
-    typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(highlight.messageId)
-      : highlight.messageId.replace(/["\\]/g, "\\$&");
-  const container = viewport.querySelector<HTMLElement>(`[data-message-id="${escapedId}"]`);
-  if (!container) return null;
-
-  const { text: fullText, segments } = collectTextSegments(container);
   if (segments.length === 0) return null;
 
   let matchStart = -1;
@@ -370,6 +366,183 @@ export function resolveHighlightRange(
     matchStart,
     matchStart + highlight.text.length,
   );
+}
+
+export function resolveHighlightRange(
+  viewport: Element,
+  highlight: ThreadHighlightAnnotation,
+): Range | null {
+  const container = viewport.querySelector(
+    `[data-message-id="${CSS.escape(highlight.messageId)}"]`,
+  );
+  return container && resolveRangeInContainer(container, collectTextSegments(container), highlight);
+}
+
+export interface ResolvedHighlight {
+  highlight: ThreadHighlightAnnotation;
+  range: Range;
+}
+
+export interface HighlightRangeTracker {
+  /** Returns the previous array and ranges wherever nothing they depend on changed. */
+  resolve(highlights: readonly ThreadHighlightAnnotation[]): readonly ResolvedHighlight[];
+  disconnect(): void;
+}
+
+interface TrackedHighlight {
+  highlight: ThreadHighlightAnnotation;
+  container: Element | undefined;
+  resolved: ResolvedHighlight | null;
+}
+
+function sameAnchor(a: ThreadHighlightAnnotation, b: ThreadHighlightAnnotation): boolean {
+  return (
+    a === b ||
+    (a.messageId === b.messageId &&
+      a.text === b.text &&
+      a.start === b.start &&
+      a.end === b.end &&
+      a.prefix === b.prefix &&
+      a.suffix === b.suffix)
+  );
+}
+
+function sameBoundaries(a: Range, b: Range): boolean {
+  return (
+    a.startContainer === b.startContainer &&
+    a.startOffset === b.startOffset &&
+    a.endContainer === b.endContainer &&
+    a.endOffset === b.endOffset
+  );
+}
+
+/**
+ * Keeps highlight ranges for the rendered messages, walking a message's text again only after that
+ * message changed. `onMutation` runs for any change that can move text, in any message.
+ */
+export function trackHighlightRanges(
+  viewport: Element,
+  onMutation: () => void,
+): HighlightRangeTracker {
+  let containers: Map<string, Element> | null = null;
+  let dirty = new WeakSet<Node>();
+  let tracked = new Map<string, TrackedHighlight>();
+  let last: readonly ResolvedHighlight[] = [];
+
+  const markMessages = (nodes: NodeList) => {
+    for (const node of nodes) {
+      if (!isElementOfAnyWindow(node)) continue;
+      const messages = [...node.querySelectorAll("[data-message-id]")];
+      if (node.hasAttribute("data-message-id")) messages.push(node);
+      if (messages.length === 0) continue;
+      containers = null;
+      // Moving a row collapses the ranges inside it, even when the row and its text stay the same.
+      for (const message of messages) dirty.add(message);
+    }
+  };
+
+  const invalidate = (records: readonly MutationRecord[]): boolean => {
+    let moved = false;
+    for (const record of records) {
+      const messages: Node[] = [];
+      let node: Node | null = record.target;
+      let ownInterface = false;
+      while (node && node !== viewport) {
+        if (isElementOfAnyWindow(node)) {
+          if (node.hasAttribute("data-thread-highlight-ui")) {
+            ownInterface = true;
+            break;
+          }
+          if (node.hasAttribute("data-message-id")) messages.push(node);
+        }
+        node = node.parentNode;
+      }
+      if (ownInterface) continue;
+      moved = true;
+      if (record.type === "attributes") {
+        if (record.attributeName === "data-message-id") containers = null;
+        continue;
+      }
+      for (const message of messages) dirty.add(message);
+      if (record.type === "childList") {
+        markMessages(record.addedNodes);
+        markMessages(record.removedNodes);
+      }
+    }
+    return moved;
+  };
+
+  const observer = new MutationObserver((records) => {
+    if (invalidate(records)) onMutation();
+  });
+  observer.observe(viewport, {
+    attributes: true,
+    attributeFilter: ["data-message-id", "data-timeline-row-id"],
+    childList: true,
+    subtree: true,
+    characterData: true,
+  });
+
+  return {
+    resolve(highlights) {
+      // A layout effect can run before the observer hears about the same commit.
+      invalidate(observer.takeRecords());
+      if (!containers) {
+        containers = new Map();
+        for (const element of viewport.querySelectorAll("[data-message-id]")) {
+          const id = element.getAttribute("data-message-id")!;
+          if (!containers.has(id)) containers.set(id, element);
+        }
+      }
+      const texts = new Map<Element, ReturnType<typeof collectTextSegments>>();
+      const next = new Map<string, TrackedHighlight>();
+      const result: ResolvedHighlight[] = [];
+      for (const highlight of highlights) {
+        const container = containers.get(highlight.messageId);
+        const previous = tracked.get(highlight.id);
+        const previousRange = previous?.resolved?.range;
+        let resolved: ResolvedHighlight | null = null;
+        if (
+          previous &&
+          previous.container === container &&
+          sameAnchor(previous.highlight, highlight) &&
+          (!container || !dirty.has(container)) &&
+          (!previousRange || container?.contains(previousRange.commonAncestorContainer))
+        ) {
+          resolved =
+            previous.highlight === highlight || !previousRange
+              ? previous.resolved
+              : { highlight, range: previousRange };
+        } else if (container) {
+          let text = texts.get(container);
+          if (!text) {
+            text = collectTextSegments(container);
+            texts.set(container, text);
+          }
+          const range = resolveRangeInContainer(container, text, highlight);
+          if (range) {
+            resolved =
+              previousRange && sameBoundaries(previousRange, range)
+                ? previous.highlight === highlight
+                  ? previous.resolved
+                  : { highlight, range: previousRange }
+                : { highlight, range };
+          }
+        }
+        next.set(highlight.id, { highlight, container, resolved });
+        if (resolved) result.push(resolved);
+      }
+      tracked = next;
+      dirty = new WeakSet();
+      if (result.length !== last.length || result.some((item, index) => item !== last[index])) {
+        last = result;
+      }
+      return last;
+    },
+    disconnect() {
+      observer.disconnect();
+    },
+  };
 }
 
 export function isPointInsideRange(range: Range, clientX: number, clientY: number): boolean {

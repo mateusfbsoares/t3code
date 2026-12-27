@@ -12,15 +12,49 @@ export type StoredOpenCitationComment = {
   readonly removeOnCancel?: { before: boolean; after: boolean } | undefined;
 };
 
-function readAll(): Record<string, StoredOpenCitationComment> {
+type StoredComments = Record<string, StoredOpenCitationComment>;
+let raw: string | null | undefined;
+let cached: StoredComments = {};
+const pending = new Map<string, StoredOpenCitationComment | null>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function readAll(): StoredComments {
   try {
-    return JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
+    const latest = window.localStorage.getItem(STORAGE_KEY);
+    if (latest !== raw) {
+      cached = JSON.parse(latest ?? "{}") ?? {};
+      raw = latest;
+    }
   } catch {
-    return {};
+    // A blocked store does not prevent editing this session.
+  }
+  return cached;
+}
+
+function flush() {
+  clearTimeout(timer);
+  timer = undefined;
+  if (pending.size === 0) return;
+  const next = { ...readAll() };
+  for (const [key, record] of pending) {
+    if (record) next[key] = record;
+    else delete next[key];
+  }
+  try {
+    const serialized = JSON.stringify(next);
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+    raw = serialized;
+    cached = next;
+    pending.clear();
+  } catch {
+    // Full or blocked storage only costs the recovery, never the typing.
   }
 }
 
+if (typeof window !== "undefined") window.addEventListener("pagehide", flush);
+
 export function readOpenCitationComment(draftKey: string): StoredOpenCitationComment | null {
+  if (pending.has(draftKey)) return pending.get(draftKey) ?? null;
   return readAll()[draftKey] ?? null;
 }
 
@@ -28,13 +62,17 @@ export function writeOpenCitationComment(
   draftKey: string,
   record: StoredOpenCitationComment | null,
 ): void {
-  const all = readAll();
-  if (record) all[draftKey] = record;
-  else if (draftKey in all) delete all[draftKey];
-  else return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-  } catch {
-    // Full or blocked storage only costs the recovery, never the typing.
+  const previous = readOpenCitationComment(draftKey);
+  if (!previous && !record) return;
+  pending.set(draftKey, record);
+  if (
+    previous &&
+    record &&
+    previous.citation === record.citation &&
+    previous.removeOnCancel === record.removeOnCancel
+  ) {
+    timer ??= setTimeout(flush, 250);
+  } else {
+    flush();
   }
 }

@@ -1,15 +1,16 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import { ArchiveRestoreIcon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { selectQueuedDraftModels, useComposerDraftStore } from "../../composerDraftStore";
 import { getModelEffortLabel } from "../chat/modelEffortLabel";
 import { antigravityModelPool } from "../chat/runUsage.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
+  isOnProvider,
   threadsOnProvider,
   type ProviderTarget,
   type ProviderThreadSelection,
@@ -23,6 +24,8 @@ import {
 import { PreviewThread } from "./SidebarThreadTabs";
 import { closeSidebarThreadHoverPreview } from "./SidebarThreadHoverPreview";
 
+const PREVIEW_THREAD_COUNT = 10;
+
 const EMPTY_ENTRIES: ProviderThreads["entriesByEnvironment"] extends ReadonlyMap<string, infer V>
   ? V
   : never = new Map();
@@ -30,20 +33,15 @@ const EMPTY_ENTRIES: ProviderThreads["entriesByEnvironment"] extends ReadonlyMap
 /** The model each thread is on: the running one while it works, else the one picked next. */
 function useThreadSelection(value: ProviderThreads | null) {
   // Picking a model only writes a draft, so follow the drafts too.
-  useComposerDraftStore((store) => store.draftsByThreadKey);
-  return (thread: EnvironmentThreadShell): ProviderThreadSelection | null => {
-    const draft = useComposerDraftStore
-      .getState()
-      .getComposerDraft(scopeThreadRef(thread.environmentId, thread.id));
+  const models = useComposerDraftStore(selectQueuedDraftModels);
+  return (thread: EnvironmentThreadShell, includeEffort = true): ProviderThreadSelection | null => {
     const queued =
-      !isThreadRunWorking(thread) && draft?.modelSelectionExplicit && draft.activeProvider
-        ? draft.modelSelectionByProvider[draft.activeProvider]
+      models.size && !isThreadRunWorking(thread)
+        ? models.get(scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id }))
         : undefined;
     const selection = queued ?? thread.modelSelection;
     const instanceId =
-      queued?.instanceId ??
-      thread.runtime?.providerInstanceId ??
-      thread.modelSelection.instanceId;
+      queued?.instanceId ?? thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
     const entry = value?.entriesByEnvironment.get(thread.environmentId)?.get(instanceId);
     if (!entry) return null;
     return {
@@ -53,7 +51,7 @@ function useThreadSelection(value: ProviderThreads | null) {
         entry.driverKind === "antigravity"
           ? (antigravityModelPool(selection.model) ?? "gemini")
           : undefined,
-      effort: getModelEffortLabel(selection, entry.models, entry.driverKind),
+      effort: includeEffort ? getModelEffortLabel(selection, entry.models, entry.driverKind) : null,
     };
   };
 }
@@ -66,11 +64,28 @@ export type ProviderThreadsOf = (
 export function useProviderThreads(): {
   readonly value: ProviderThreads | null;
   readonly threadsOf: ProviderThreadsOf;
+  readonly countsOf: (
+    targets: readonly ProviderTarget[],
+  ) => ReadonlyArray<{ working: number; inbox: number }> | null;
 } {
   const value = useProviderThreadsStore((store) => store.value);
   const selectionOf = useThreadSelection(value);
   return {
     value,
+    countsOf: (targets) => {
+      if (!value) return null;
+      const counts = targets.map(() => ({ working: 0, inbox: 0 }));
+      for (const group of ["working", "inbox"] as const) {
+        for (const thread of value.groups[group]) {
+          const selection = selectionOf(thread, false);
+          if (!selection) continue;
+          for (let index = 0; index < targets.length; index += 1) {
+            if (isOnProvider(selection, targets[index]!)) counts[index]![group] += 1;
+          }
+        }
+      }
+      return counts;
+    },
     threadsOf: (target) => {
       if (!value) return null;
       const on = (group: ProviderThreadGroup) =>
@@ -104,6 +119,7 @@ export function ProviderThreadsPreview({
   // A picker opened from a row lives outside the card, which must stay under it.
   const [pickerOpen, setPickerOpen] = useState(false);
   const [threadPreviewOpen, setThreadPreviewOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Partial<Record<ProviderThreadGroup, number>>>({});
   const open = hovered || pickerOpen || threadPreviewOpen;
   const groups = open ? threadsOf(target) : null;
   const labels: Record<ProviderThreadGroup, string> = {
@@ -132,55 +148,70 @@ export function ProviderThreadsPreview({
           {shown.length === 0 ? (
             <p className="px-2 py-1 text-xs text-muted-foreground">{gt`No threads on ${{ name }}`}</p>
           ) : null}
-          {shown.map((group) => (
-            <section key={group}>
-              <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                {labels[group]} <span className="tabular-nums">{groups![group].length}</span>
-              </p>
-              <ul aria-label={labels[group]}>
-                {groups![group].map((thread) => (
-                  <li
-                    key={`${thread.environmentId}:${thread.id}`}
-                    className="flex items-start gap-1 [content-visibility:auto] [contain-intrinsic-size:auto_3rem]"
+          {shown.map((group) => {
+            const threads = groups![group];
+            const limit = expanded[group] ?? PREVIEW_THREAD_COUNT;
+            return (
+              <section key={group}>
+                <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                  {labels[group]} <span className="tabular-nums">{groups![group].length}</span>
+                </p>
+                <ul aria-label={labels[group]}>
+                  {threads.slice(0, limit).map((thread) => (
+                    <li
+                      key={`${thread.environmentId}:${thread.id}`}
+                      className="flex items-start gap-1 [content-visibility:auto] [contain-intrinsic-size:auto_3rem]"
+                    >
+                      <PreviewThread
+                        thread={thread}
+                        projectName={actions.projectNameOf(thread)}
+                        environmentLabel={actions.environmentLabelOf(thread)}
+                        providerEntryByInstanceId={
+                          value.entriesByEnvironment.get(thread.environmentId) ?? EMPTY_ENTRIES
+                        }
+                        timestampFormat={value.timestampFormat}
+                        onSnooze={(preset) => actions.onSnoozeThread(thread, preset)}
+                        onUnsnooze={() => actions.onUnsnoozeThread(thread)}
+                        onSnoozePickerOpenChange={group === "snoozed" ? setPickerOpen : undefined}
+                        onModelPickerOpenChange={setPickerOpen}
+                        onHoverPreviewOpenChange={setThreadPreviewOpen}
+                        onOpen={() => {
+                          close();
+                          actions.onOpenThread(thread);
+                        }}
+                        onOpenSideChat={(sideChatId) => {
+                          close();
+                          actions.onOpenSideChat(thread, sideChatId);
+                        }}
+                      />
+                      {group === "archived" ? (
+                        <button
+                          type="button"
+                          aria-label={gt`Unarchive`}
+                          title={gt`Unarchive without opening`}
+                          onClick={() => actions.onUnarchiveThread(thread)}
+                          className="mt-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-hidden ring-ring hover:bg-accent hover:text-foreground focus-visible:ring-2"
+                        >
+                          <ArchiveRestoreIcon aria-hidden className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                {threads.length > limit ? (
+                  <button
+                    type="button"
+                    className="cursor-pointer px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      setExpanded({ ...expanded, [group]: limit + PREVIEW_THREAD_COUNT })
+                    }
                   >
-                    <PreviewThread
-                      thread={thread}
-                      projectName={actions.projectNameOf(thread)}
-                      environmentLabel={actions.environmentLabelOf(thread)}
-                      providerEntryByInstanceId={
-                        value.entriesByEnvironment.get(thread.environmentId) ?? EMPTY_ENTRIES
-                      }
-                      timestampFormat={value.timestampFormat}
-                      onSnooze={(preset) => actions.onSnoozeThread(thread, preset)}
-                      onUnsnooze={() => actions.onUnsnoozeThread(thread)}
-                      onSnoozePickerOpenChange={group === "snoozed" ? setPickerOpen : undefined}
-                      onModelPickerOpenChange={setPickerOpen}
-                      onHoverPreviewOpenChange={setThreadPreviewOpen}
-                      onOpen={() => {
-                        close();
-                        actions.onOpenThread(thread);
-                      }}
-                      onOpenSideChat={(sideChatId) => {
-                        close();
-                        actions.onOpenSideChat(thread, sideChatId);
-                      }}
-                    />
-                    {group === "archived" ? (
-                      <button
-                        type="button"
-                        aria-label={gt`Unarchive`}
-                        title={gt`Unarchive without opening`}
-                        onClick={() => actions.onUnarchiveThread(thread)}
-                        className="mt-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-hidden ring-ring hover:bg-accent hover:text-foreground focus-visible:ring-2"
-                      >
-                        <ArchiveRestoreIcon aria-hidden className="size-3.5" />
-                      </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+                    {gt`${{ count: threads.length - limit }} more`}
+                  </button>
+                ) : null}
+              </section>
+            );
+          })}
         </div>
       </PreviewCardPopup>
     </PreviewCard>

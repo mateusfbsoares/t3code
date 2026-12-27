@@ -1,3 +1,4 @@
+import { isWindowInView, subscribeWindowInView } from "./lib/documentActivity";
 import { useEffect } from "react";
 import { create } from "zustand";
 
@@ -82,15 +83,30 @@ export function changeNowThread(action: "add" | "remove" | "done", threadId: str
 export function useNowThreadsPolling(): void {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the local Now Threads service while mounted
   useEffect(() => {
-    void request();
-    const timer = setInterval(() => void request(), POLL_MS);
-    const deskTimer = window.desktopBridge
-      ? setInterval(() => void refreshDeskNowItems(), DESK_POLL_MS)
-      : undefined;
-    if (deskTimer !== undefined) void refreshDeskNowItems();
-    return () => {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let deskTimer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
       clearInterval(timer);
       clearInterval(deskTimer);
+      timer = deskTimer = undefined;
+    };
+    const sync = () => {
+      if (!isWindowInView(window)) {
+        stop();
+      } else if (timer === undefined) {
+        void request();
+        timer = setInterval(() => void request(), POLL_MS);
+        if (window.desktopBridge) {
+          void refreshDeskNowItems();
+          deskTimer = setInterval(() => void refreshDeskNowItems(), DESK_POLL_MS);
+        }
+      }
+    };
+    const unsubscribe = subscribeWindowInView(sync, window);
+    sync();
+    return () => {
+      stop();
+      unsubscribe();
     };
   }, []);
 }

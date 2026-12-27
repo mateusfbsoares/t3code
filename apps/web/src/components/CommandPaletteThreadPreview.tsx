@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import * as Option from "effect/Option";
 import { T } from "gt-react";
-import { useEffect, useRef } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { cn } from "~/lib/utils";
 import { useEnvironmentThread } from "~/state/threads";
@@ -20,6 +20,8 @@ import {
 } from "./CommandPalette.logic";
 import type { createPaletteHighlight } from "./CommandPaletteResults";
 import { readThreadSummaryTitle, useThreadSummaryTitle } from "./sidebar/threadSummaryStore";
+
+const PREVIEW_MESSAGES = 10;
 
 type PaletteHighlight = ReturnType<typeof createPaletteHighlight>;
 
@@ -68,17 +70,24 @@ function ThreadPreviewBody({ item, query }: { item: CommandPaletteActionItem; qu
         null)
       : null;
 
-  const messages = (projection?.messages ?? []).filter(
-    (message) =>
-      (message.role === "user" || message.role === "assistant") && message.text.trim().length > 0,
-  );
+  const sourceMessages = projection?.messages;
+  const { messages, positionById } = useMemo(() => {
+    const messages = (sourceMessages ?? []).filter(
+      (message) =>
+        (message.role === "user" || message.role === "assistant") && message.text.trim().length > 0,
+    );
+    return {
+      messages,
+      positionById: new Map<string, number>(messages.map((message, index) => [message.id, index])),
+    };
+  }, [sourceMessages]);
 
   const matchId = item.threadContentMatch?.id;
   const trimmedQuery = query.trim();
 
   let targetIndex = -1;
   if (matchId) {
-    targetIndex = messages.findIndex((message) => message.id === matchId);
+    targetIndex = positionById.get(matchId) ?? -1;
   }
   if (targetIndex === -1 && trimmedQuery.length > 0) {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -102,6 +111,13 @@ function ThreadPreviewBody({ item, query }: { item: CommandPaletteActionItem; qu
 
   const scrollKey = `${threadRef.environmentId}:${threadRef.threadId}:${scrollIndex}:${messages.length}`;
   const scrollTargetRef = useRef<HTMLDivElement | null>(null);
+  const [expansion, setExpansion] = useState({ key: "", before: 0, after: 0 });
+  const expansionKey = `${scrollKey}:${trimmedQuery}`;
+  const before = expansion.key === expansionKey ? expansion.before : 0;
+  const after = expansion.key === expansionKey ? expansion.after : 0;
+  const initialStart = Math.max(0, Math.min(scrollIndex - 3, messages.length - PREVIEW_MESSAGES));
+  const start = Math.max(0, initialStart - before);
+  const end = Math.min(messages.length, initialStart + PREVIEW_MESSAGES + after);
 
   useEffect(() => {
     scrollTargetRef.current?.scrollIntoView({
@@ -151,39 +167,64 @@ function ThreadPreviewBody({ item, query }: { item: CommandPaletteActionItem; qu
             <T>No messages to preview.</T>
           </div>
         ) : (
-          messages.map((message, index) => {
-            const isTarget = index === targetIndex;
-            const isPairedPrompt = index === scrollIndex && scrollIndex !== targetIndex;
-            const ranges =
-              trimmedQuery.length > 0 ? findSearchTokenRanges(message.text, trimmedQuery) : [];
-            const isUser = message.role === "user";
-            return (
-              <div
-                key={message.id}
-                ref={index === scrollIndex ? scrollTargetRef : undefined}
-                className={cn(
-                  "flex flex-col gap-1 rounded-md px-2.5 py-2",
-                  isUser ? "bg-muted/45 border border-border/50" : "bg-transparent",
-                  (isTarget || isPairedPrompt) && "ring-1 ring-primary/35 bg-primary/5",
-                )}
+          <>
+            {start > 0 ? (
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  setExpansion({ key: expansionKey, before: before + PREVIEW_MESSAGES, after })
+                }
               >
-                <span
+                <T>Show earlier messages</T>
+              </button>
+            ) : null}
+            {messages.slice(start, end).map((message, offset) => {
+              const index = start + offset;
+              const isTarget = index === targetIndex;
+              const isPairedPrompt = index === scrollIndex && scrollIndex !== targetIndex;
+              const ranges =
+                trimmedQuery.length > 0 ? findSearchTokenRanges(message.text, trimmedQuery) : [];
+              const isUser = message.role === "user";
+              return (
+                <div
+                  key={message.id}
+                  ref={index === scrollIndex ? scrollTargetRef : undefined}
                   className={cn(
-                    "text-3xs font-medium",
-                    isUser ? "text-info-foreground" : "text-muted-foreground/70",
+                    "flex flex-col gap-1 rounded-md px-2.5 py-2",
+                    isUser ? "bg-muted/45 border border-border/50" : "bg-transparent",
+                    (isTarget || isPairedPrompt) && "ring-1 ring-primary/35 bg-primary/5",
                   )}
                 >
-                  {isUser ? <T>You</T> : <T>Agent</T>}
-                </span>
-                <div
-                  className="wrap-break-word whitespace-pre-wrap text-foreground/90"
-                  dir={markdownProseDirection(message.text)}
-                >
-                  <HighlightedPreviewText text={message.text} ranges={ranges} />
+                  <span
+                    className={cn(
+                      "text-3xs font-medium",
+                      isUser ? "text-info-foreground" : "text-muted-foreground/70",
+                    )}
+                  >
+                    {isUser ? <T>You</T> : <T>Agent</T>}
+                  </span>
+                  <div
+                    className="wrap-break-word whitespace-pre-wrap text-foreground/90"
+                    dir={markdownProseDirection(message.text)}
+                  >
+                    <HighlightedPreviewText text={message.text} ranges={ranges} />
+                  </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+            {end < messages.length ? (
+              <button
+                type="button"
+                className="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
+                onClick={() =>
+                  setExpansion({ key: expansionKey, before, after: after + PREVIEW_MESSAGES })
+                }
+              >
+                <T>Show later messages</T>
+              </button>
+            ) : null}
+          </>
         )}
       </div>
     </div>
@@ -206,7 +247,8 @@ export function CommandPaletteThreadPreview({
   const highlightedValue = useStore(highlight, ({ value }) =>
     value === null && highlightsFirstRow ? (firstItemValue ?? null) : value,
   );
-  const item = findHighlightedCommandPaletteItem(groups, highlightedValue);
+  const previewValue = useDeferredValue(highlightedValue);
+  const item = findHighlightedCommandPaletteItem(groups, previewValue);
   if (!item || item.kind !== "action" || !item.threadRef) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
