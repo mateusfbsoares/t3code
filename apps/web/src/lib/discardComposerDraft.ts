@@ -31,7 +31,11 @@ export function discardComposerDraftContent(target: ComposerThreadTarget): void 
   store.clearComposerContent(target);
 }
 
-export function discardComposerDraft(target: ComposerThreadTarget): void {
+export function discardComposerDraft(
+  target: ComposerThreadTarget,
+  /** Reopens the draft after Undo; pass it only when the draft was open. */
+  reveal?: () => void,
+): void {
   const store = useComposerDraftStore.getState();
   const key = resolveComposerDraftKey(store, target);
   const draft = key === null ? undefined : store.draftsByThreadKey[key];
@@ -68,6 +72,8 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
 
   showThreadUndoNotice({
     action: "Discarded",
+    // A draft has no name; its first line is what the user would recognize.
+    title: draft?.prompt.trim().split("\n")[0] || undefined,
     claim,
     failureTitle: msg("Failed to restore draft"),
     undo: async () => {
@@ -111,5 +117,6 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
       return AsyncResult.success(undefined);
     },
     commit: releaseDiscardedDraft,
+    ...(reveal ? { reveal } : {}),
   });
 }

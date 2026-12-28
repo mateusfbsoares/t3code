@@ -14,7 +14,8 @@ import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import {
-  releaseThreadUndoShortcut,
+  forgetThreadUndoFieldEdits,
+  noteThreadUndoFieldEdit,
   threadUndoClaimsShortcut,
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
@@ -239,10 +240,7 @@ let heldUndoKey: string | null = null;
 // Undoes the thread actions in the sidebar's notice. Settings and Usage own
 // mod+z while open. Captured so mod+z reaches it before the composer's own
 // undo handler consumes the key.
-function registerThreadUndoCommands(
-  router: AnyRouter,
-  readSidebarVisible: () => boolean,
-): () => void {
+function registerThreadUndoCommands(router: AnyRouter): () => void {
   const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
   const unregister = registerCommands(
     {},
@@ -269,16 +267,20 @@ function registerThreadUndoCommands(
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
               ...readRoutePanelsOpen(router),
-              // A collapsed sidebar hides the notice, so text fields keep their own undo.
               editableFocus:
-                isEditableFocused(event.target) &&
-                !(readSidebarVisible() && threadUndoClaimsShortcut()),
+                isEditableFocused(event.target) && !threadUndoClaimsShortcut(event.target),
               modelPickerOpen: isModelPickerOpen(),
             }),
           },
         );
         if (command !== "thread.undo") {
-          if (!MODIFIER_KEYS.has(event.key)) releaseThreadUndoShortcut();
+          const types =
+            event.ctrlKey || event.metaKey
+              ? ["v", "x"].includes(event.key.toLowerCase())
+              : event.key.length === 1 || ["Backspace", "Delete", "Enter"].includes(event.key);
+          if (types && event.target && isEditableFocused(event.target)) {
+            noteThreadUndoFieldEdit(event.target);
+          }
           return false;
         }
         if (isCommandPaletteOpen() || isModelPickerOpen()) return false;
@@ -291,12 +293,14 @@ function registerThreadUndoCommands(
     },
   );
   // Pastes from a menu, dictation and drops edit text without a keypress.
-  const onInput = () => {
-    if (threadSidebarShown()) releaseThreadUndoShortcut();
+  const onInput = (event: Event) => {
+    if (threadSidebarShown() && event.target) noteThreadUndoFieldEdit(event.target);
   };
+  const unwatchHistory = router.history.subscribe(forgetThreadUndoFieldEdits);
   window.addEventListener("input", onInput, true);
   return () => {
     unregister();
+    unwatchHistory();
     window.removeEventListener("input", onInput, true);
   };
 }
@@ -309,7 +313,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
   const disposers = [
-    registerThreadUndoCommands(router, readSidebarVisible),
+    registerThreadUndoCommands(router),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
