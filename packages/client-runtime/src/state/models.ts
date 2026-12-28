@@ -204,12 +204,21 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
   );
 }
 
+/** A side chat at work, as its parent's row lists it. */
+export interface WorkingSideChat {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly startedAt: string | null;
+}
+
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
   /** A task it delegated to a linked environment is at work while it has no state of its own. */
   readonly remoteWorking?: boolean | undefined;
+  /** Its side chats at work now, which have no row of their own. Absent when none is. */
+  readonly workingSideChats?: ReadonlyArray<WorkingSideChat> | undefined;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
