@@ -75,14 +75,17 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+  const hasText = customAnswer !== null && customAnswer.length > 0;
+  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
+  // An edited initial answer replaces the options. Any other text goes along with them.
+  const note = hasText && question.initialAnswer === undefined ? customAnswer : null;
+  if (hasText && !selectionsRequired && (note === null || selectedOptionValues.length === 0)) {
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
     return "";
   }
 
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const fallback =
     customAnswer ??
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
@@ -91,11 +94,12 @@ export function resolvePendingUserInputAnswer(
     if (selectedOptionValues.length === 0) {
       return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
     }
-    return selectedOptionValues.length >= (question.minSelections ?? 1)
-      ? selectedOptionValues
-      : null;
+    if (selectedOptionValues.length < (question.minSelections ?? 1)) return null;
+    return note === null ? selectedOptionValues : [...selectedOptionValues, note];
   }
-  return selectedOptionValues[0] ?? fallback;
+  const selected = selectedOptionValues[0];
+  if (selected === undefined) return fallback;
+  return note === null ? selected : `${selected}\n\n${note}`;
 }
 
 export function setPendingUserInputCustomAnswer(
@@ -108,7 +112,7 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    question.initialAnswer !== undefined
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
@@ -122,7 +126,7 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (question.initialAnswer !== undefined && normalizeDraftAnswer(draft?.customAnswer)) {
     return false;
   }
 
@@ -146,6 +150,9 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
+  // Typed text stays beside the choice, except where it was an edit of the initial answer.
+  const customAnswer = question.initialAnswer === undefined ? (draft?.customAnswer ?? "") : "";
+
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(
       question,
@@ -156,7 +163,7 @@ export function togglePendingUserInputOptionSelection(
       : [...selectedOptionValues, resolvedOptionValue];
 
     return {
-      customAnswer: "",
+      customAnswer,
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),
@@ -164,7 +171,7 @@ export function togglePendingUserInputOptionSelection(
   }
 
   return {
-    customAnswer: "",
+    customAnswer,
     selectedOptionValues: [resolvedOptionValue],
   };
 }
