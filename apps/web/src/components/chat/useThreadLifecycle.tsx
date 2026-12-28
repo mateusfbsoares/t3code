@@ -56,6 +56,7 @@ import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
 import { AlarmClockIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
+import { unlockManualThreadTitle } from "../sidebar/threadSummaryStore";
 import { newMessageId } from "~/lib/utils";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { getClientSettings } from "../../hooks/useSettings";
@@ -156,6 +157,8 @@ interface ThreadLifecycleInput {
   readonly beginLocalDispatch: LocalDispatchState["beginLocalDispatch"];
   readonly resetLocalDispatch: LocalDispatchState["resetLocalDispatch"];
   readonly scrollToEnd: (animated?: boolean) => void;
+  /** Set while the thread shows as a right panel tab. */
+  readonly closeThreadTab?: (() => void) | undefined;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -206,6 +209,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     beginLocalDispatch,
     resetLocalDispatch,
     scrollToEnd,
+    closeThreadTab,
     persistThreadSettingsForNextTurn,
   } = input;
   const gt = useGT();
@@ -242,6 +246,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const activeThreadSnoozed =
     activeThreadShell !== null &&
     serverConfigLoaded &&
+    activeThreadShell.archivedAt == null &&
     effectiveSnoozed(activeThreadShell, { now: snoozeClock });
   const activeThreadWokeAt =
     activeThreadShell !== null && serverConfigLoaded
@@ -793,14 +798,26 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     "thread.settle": ({ event }) => {
       if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
         return false;
-      if (!threadTriagePermitted(environmentId)) return false;
-      // A held key would toggle back on every repeat; act on the first press only.
-      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
-      if (activeThreadSettled) {
-        void handleUnsettleActiveThread();
+      if (closeThreadTab) {
+        // A subagent shown as a tab belongs to its parent's work.
+        if (activeThreadShell?.lineage.sideChat !== true || !threadTriagePermitted(environmentId))
+          return false;
+        if (event.repeat || !activeThreadRef || !serverConfigLoaded) return;
+        // Closing a side chat that was never used deletes it, so there is nothing to settle.
+        if (activeThreadSettled || activeThreadShell.latestUserMessageAt === null) {
+          closeThreadTab();
+          return;
+        }
+        void settleThread(activeThreadRef).then((result) => {
+          if (result._tag === "Success") closeThreadTab();
+          else toastThreadActionFailure(messages(msg("Failed to settle thread")))(result);
+        });
         return;
       }
-      if (settleAndAdvance(activeThreadRef)) return;
+      if (!threadTriagePermitted(environmentId)) return false;
+      // A held key would go on to settle the thread it opens; act on the first press only.
+      if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (settleAndAdvance(activeThreadRef) || activeThreadSettled) return;
       void settleThread(activeThreadRef).then(
         toastThreadActionFailure(messages(msg("Failed to settle thread"))),
       );
@@ -844,6 +861,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         return false;
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      unlockManualThreadTitle(activeThreadRef.environmentId, activeThreadRef.threadId);
       if (activeThreadShell.titleRegeneration != null) return;
       void regenerateThreadTitle({
         environmentId: activeThreadRef.environmentId,
