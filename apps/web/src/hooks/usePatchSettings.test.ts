@@ -48,10 +48,7 @@ describe("usePatchSettings", () => {
 
   it("persists partial updates and preserves untouched defaults", () => {
     const updated = updatePatchSettings({ showPreviousThreadTitles: false });
-    expect(updated).toEqual({
-      showPreviousThreadTitles: false,
-      showThreadPreviewDetails: true,
-    });
+    expect(updated).toEqual({ showPreviousThreadTitles: false });
     expect(readPatchSettings()).toEqual(updated);
     expect(JSON.parse(mockStorage.getItem(PATCH_SETTINGS_STORAGE_KEY) ?? "{}")).toEqual(updated);
   });
@@ -62,10 +59,7 @@ describe("usePatchSettings", () => {
   });
 
   it("resets to defaults and clears storage", () => {
-    updatePatchSettings({
-      showPreviousThreadTitles: false,
-      showThreadPreviewDetails: false,
-    });
+    updatePatchSettings({ showPreviousThreadTitles: false });
     expect(resetPatchSettings()).toEqual(DEFAULT_PATCH_SETTINGS);
     expect(mockStorage.getItem(PATCH_SETTINGS_STORAGE_KEY)).toBeNull();
   });

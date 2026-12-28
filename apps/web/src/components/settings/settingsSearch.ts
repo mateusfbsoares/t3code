@@ -624,14 +624,6 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("patches past old title history hover card chat header"),
     ],
   },
-  {
-    id: "patch-show-thread-preview-details",
-    title: msg("Sidebar hover preview details"),
-    to: "/settings/patches",
-    searchTerms: [
-      msg("patches top section metadata header bar sidebar thread hover preview conversation"),
-    ],
-  },
 
   {
     id: "open-threads-at-last-user-message",
@@ -1100,6 +1092,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
     searchTerms: [
+      msg("Updates"),
       msg(
         "installed cli versions newer available codex claude cursor grok fx kiro opencode copilot",
       ),
@@ -1112,6 +1105,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     scope: "project-defaults",
     searchTerms: [
+      msg("Updates"),
       msg(
         "resume running active interrupted work restart reboot machine crash desktop update automatically",
       ),

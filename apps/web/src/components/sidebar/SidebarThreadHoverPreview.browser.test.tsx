@@ -23,13 +23,7 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("./threadSummaryStore"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useThreadTitleHistory: (_environmentId, threadId) =>
-    threadId === "hover-preview" ? ["Earlier hover title", "Original hover title"] : [],
-}));
-
-it("shows the real conversation and composer below details in a sidebar hover", async () => {
+it("shows the real conversation and composer in a sidebar hover", async () => {
   await page.viewport(1400, 900);
   const open = threadWithHistory("hover-current", 1);
   const hovered = threadWithHistory("hover-preview", 3);
@@ -48,17 +42,11 @@ it("shows the real conversation and composer below details in a sidebar hover", 
 
   await row.hover();
   const preview = page.getByTestId("sidebar-thread-hover-preview");
-  const details = preview.getByTestId("sidebar-thread-preview-details");
   const editor = preview.getByTestId("composer-editor");
-  await expect.element(details).toBeVisible();
-  const chat = preview.element().querySelector("[data-side-chat-pane]")!;
+  await expect.element(preview).toBeVisible();
   await expect.element(preview.getByText(`${hovered.id}: question 2`)).toBeVisible();
   await expect.element(preview.getByText(`Answer 2 for ${hovered.id}.`)).toBeVisible();
   await expect.element(editor).toBeVisible();
-
-  await expect.element(details.getByText(hovered.title, { exact: true })).toBeVisible();
-  await expect.element(details.getByText("Previous titles", { exact: true })).not.toBeInTheDocument();
-  await expect.element(details.getByText("Earlier hover title")).not.toBeInTheDocument();
 
   const mainAnswer = page.getByText(`Answer 0 for ${open.id}.`);
   const previewAnswer = preview.getByText(`Answer 2 for ${hovered.id}.`);
@@ -66,10 +54,9 @@ it("shows the real conversation and composer below details in a sidebar hover", 
     parseFloat(getComputedStyle(mainAnswer.element()).fontSize),
   );
 
-  expect(details.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    chat.getBoundingClientRect().top,
-  );
-  expect(chat.getBoundingClientRect().width).toBe(details.element().getBoundingClientRect().width);
+  const chat = preview.element().querySelector("[data-side-chat-pane]")!;
+  // The conversation starts at the top of the card, with no title or details above it.
+  expect(preview.element().firstElementChild).toBe(chat);
   expect(chat.querySelector("code")?.textContent).toBe("Sidebar.tsx");
 
   await editor.click();
@@ -90,4 +77,3 @@ it("shows the real conversation and composer below details in a sidebar hover", 
   await userEvent.keyboard("{Escape}");
   await expect.element(preview).not.toBeInTheDocument();
 });
-
