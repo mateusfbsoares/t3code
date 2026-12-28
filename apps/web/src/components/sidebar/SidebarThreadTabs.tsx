@@ -21,7 +21,6 @@ import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
 import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
-import { ThreadHoverCard } from "../ThreadHoverCard";
 import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
@@ -398,17 +397,6 @@ export function PreviewThread({
           anchorTop: rowRect.top,
           onOpenThread: onOpen,
           keepTabOpen: onHoverPreviewOpenChange,
-          metadataCard: (
-            <ThreadHoverCard title={displayTitle} threadRef={threadRef}>
-              {projectName ? <span>{projectName}</span> : null}
-              {environmentLabel ? <span>{environmentLabel}</span> : null}
-              {lines.description ? (
-                <span data-thread-preview-description className="text-muted-foreground">
-                  {lines.description}
-                </span>
-              ) : null}
-            </ThreadHoverCard>
-          ),
         });
       }}
       onPointerLeave={leaveSidebarThreadHoverPreview}

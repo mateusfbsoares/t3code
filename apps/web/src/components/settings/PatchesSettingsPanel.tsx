@@ -23,14 +23,13 @@ export function PatchesSettingsPanel() {
   const settings = usePatchSettings();
 
   const hasChanges =
-    settings.showPreviousThreadTitles !== DEFAULT_PATCH_SETTINGS.showPreviousThreadTitles ||
-    settings.showThreadPreviewDetails !== DEFAULT_PATCH_SETTINGS.showThreadPreviewDetails;
+    settings.showPreviousThreadTitles !== DEFAULT_PATCH_SETTINGS.showPreviousThreadTitles;
 
   return (
     <SettingsPageContainer>
       <SettingsSection
-        id="patches-thread-previews"
-        title={gt`Thread previews & titles`}
+        id="patches-thread-titles"
+        title={gt`Thread titles`}
         description={gt`Configure local t3-patches behavior on this device.`}
         headerAction={
           hasChanges ? (
@@ -67,33 +66,6 @@ export function PatchesSettingsPanel() {
                 updatePatchSettings({ showPreviousThreadTitles: Boolean(checked) })
               }
               aria-label={gt`Previous thread titles`}
-            />
-          }
-        />
-        <SettingsRow
-          {...searchableSetting("patch-show-thread-preview-details")}
-          devicePreference
-          description={gt`Show the top title and details section above the conversation in sidebar thread hover previews. Turn off to show only the conversation and composer.`}
-          resetAction={
-            settings.showThreadPreviewDetails !==
-            DEFAULT_PATCH_SETTINGS.showThreadPreviewDetails ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset Sidebar hover preview details to default`}
-                onClick={() =>
-                  updatePatchSettings({
-                    showThreadPreviewDetails: DEFAULT_PATCH_SETTINGS.showThreadPreviewDetails,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.showThreadPreviewDetails}
-              onCheckedChange={(checked) =>
-                updatePatchSettings({ showThreadPreviewDetails: Boolean(checked) })
-              }
-              aria-label={gt`Sidebar hover preview details`}
             />
           }
         />

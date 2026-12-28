@@ -5,12 +5,10 @@ const PATCH_SETTINGS_CHANGE_EVENT = "t3code:patch_settings_change";
 
 export interface PatchSettings {
   readonly showPreviousThreadTitles: boolean;
-  readonly showThreadPreviewDetails: boolean;
 }
 
 export const DEFAULT_PATCH_SETTINGS: PatchSettings = {
   showPreviousThreadTitles: true,
-  showThreadPreviewDetails: true,
 };
 
 let cachedRaw: string | null | undefined;
@@ -27,10 +25,6 @@ function parsePatchSettings(raw: string | null): PatchSettings {
         typeof record.showPreviousThreadTitles === "boolean"
           ? record.showPreviousThreadTitles
           : DEFAULT_PATCH_SETTINGS.showPreviousThreadTitles,
-      showThreadPreviewDetails:
-        typeof record.showThreadPreviewDetails === "boolean"
-          ? record.showThreadPreviewDetails
-          : DEFAULT_PATCH_SETTINGS.showThreadPreviewDetails,
     };
   } catch {
     return DEFAULT_PATCH_SETTINGS;

@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { createContext, use, type ComponentProps, type ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { ThreadTitleHistory } from "./ThreadTitleHistory";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { TooltipPopup } from "./ui/tooltip";
@@ -40,9 +40,6 @@ export function ThreadHoverCardTrigger({
   );
 }
 
-/** The sidebar hover preview leaves previous titles out, so the conversation keeps the room. */
-export const HideThreadTitleHistoryContext = createContext(false);
-
 export function ThreadHoverCard({
   path,
   title,
@@ -57,9 +54,8 @@ export function ThreadHoverCard({
   threadRef?: ScopedThreadRef;
   footer?: ReactNode;
 }) {
-  const hideHistory = use(HideThreadTitleHistoryContext);
   return (
-    <div data-thread-hover-card className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
+    <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div className="min-w-0">
         {path}
         <div
@@ -70,13 +66,9 @@ export function ThreadHoverCard({
         </div>
       </div>
       {children ? (
-        <div data-thread-hover-metadata className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
-          {children}
-        </div>
+        <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">{children}</div>
       ) : null}
-      {threadRef && !hideHistory ? (
-        <ThreadTitleHistory threadRef={threadRef} currentTitle={title} />
-      ) : null}
+      {threadRef ? <ThreadTitleHistory threadRef={threadRef} currentTitle={title} /> : null}
       {footer}
     </div>
   );

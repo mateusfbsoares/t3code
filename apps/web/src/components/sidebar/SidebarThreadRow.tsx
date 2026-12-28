@@ -603,7 +603,6 @@ function SidebarThreadTooltip({
       >
         {lines.description ? (
           <div
-            data-thread-preview-description
             data-testid="sidebar-hover-description"
             className="text-xs wrap-break-word text-muted-foreground"
             dir={textDirection(lines.description) ?? "auto"}
@@ -2500,7 +2499,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       anchorRight: rect.right,
       anchorTop: rect.top,
       onOpenThread: () => onThreadActivate(threadRef),
-      metadataCard: detailsTooltip,
     });
   };
   const handleRowPointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
