@@ -17,6 +17,7 @@ import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
 import { isMacPlatform } from "../../lib/utils";
 import {
+  type FileRevealDetail,
   nextFileRevealRequestId,
   rightPanelHostRef,
   useRightPanelStore,
@@ -41,6 +42,7 @@ const FilePreviewPanel = lazyPanel(() => import("./FilePreviewPanel"));
 const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly relativePath: string;
   readonly line: number | undefined;
+  readonly detail?: FileRevealDetail | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
 
@@ -96,6 +98,7 @@ export function openFileLinkFromChat(
   threadRef: ScopedThreadRef,
   relativePath: string,
   line: number | undefined,
+  detail?: FileRevealDetail,
 ): void {
   const panels = useRightPanelStore.getState();
   if (
@@ -103,7 +106,7 @@ export function openFileLinkFromChat(
     relativePath === "." ||
     /[\\/]$/.test(relativePath)
   ) {
-    panels.openFile(threadRef, relativePath, line);
+    panels.openFile(threadRef, relativePath, line, undefined, detail);
     return;
   }
   // A side chat's links open over the thread whose panel holds it.
@@ -112,7 +115,7 @@ export function openFileLinkFromChat(
   panels.markUserAction(hostRef);
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey: scopedThreadKey(hostRef),
-    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
+    value: { relativePath, line, detail, revealRequestId: nextFileRevealRequestId() },
   });
 }
 
@@ -126,14 +129,14 @@ function settleDialogFileReveal(
     entry === null ||
     entry.threadKey !== threadKey ||
     entry.value.relativePath !== relativePath ||
-    entry.value.line === undefined ||
+    (entry.value.line === undefined && entry.value.detail === undefined) ||
     entry.value.revealRequestId !== revealRequestId
   ) {
     return;
   }
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey: entry.threadKey,
-    value: { ...entry.value, line: undefined },
+    value: { ...entry.value, line: undefined, detail: undefined },
   });
 }
 
@@ -178,10 +181,14 @@ export function FilePreviewDialogHost(props: {
     setWasOpen(open);
     if (open) setOpener(readOpener(doc));
   }
-  const openPanelFile = (relativePath: string, line?: number) => {
-    useRightPanelStore.getState().openFile(threadRef, relativePath, line);
+  const openPanelFile = (relativePath: string, line?: number, detail?: FileRevealDetail) => {
+    useRightPanelStore.getState().openFile(threadRef, relativePath, line, undefined, detail);
   };
-  const openInPanel = (relativePath: string, line: number | undefined) => {
+  const openInPanel = (
+    relativePath: string,
+    line: number | undefined,
+    detail: FileRevealDetail | undefined,
+  ) => {
     // The panel remembers its own Markdown view; keep the one being read.
     if (line === undefined && isMarkdownPreviewFile(relativePath)) {
       writeLocalStorageValue(
@@ -191,7 +198,7 @@ export function FilePreviewDialogHost(props: {
         Schema.Boolean,
       );
     }
-    openPanelFile(relativePath, line);
+    openPanelFile(relativePath, line, detail);
   };
   return (
     <Dialog
@@ -225,7 +232,7 @@ export function FilePreviewDialogHost(props: {
               <Button
                 variant="ghost"
                 size="xs"
-                onClick={() => openInPanel(file.relativePath, file.line)}
+                onClick={() => openInPanel(file.relativePath, file.line, file.detail)}
               >
                 <PanelRightIcon />
                 <T>Open in panel</T>
@@ -246,6 +253,7 @@ export function FilePreviewDialogHost(props: {
                   openInShortcutEnabled
                   relativePath={file.relativePath}
                   revealLine={file.line ?? null}
+                  revealDetail={file.detail}
                   revealRequestId={file.revealRequestId}
                   onSettleReveal={(relativePath, revealRequestId) =>
                     settleDialogFileReveal(threadKey, relativePath, revealRequestId)
