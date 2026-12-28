@@ -229,6 +229,7 @@ export function AssistantCitationChip({
   commentEditor?: {
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+    initialDraft?: string | undefined;
     speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
@@ -261,6 +262,8 @@ export function AssistantCitationChip({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
     if (!commentOpen) return;
+    // A comment reopened after a reload has unsaved text that closing it must still save.
+    draftCommentRef.current ??= commentEditor?.initialDraft ?? null;
     return () => {
       draftCommentRef.current = null;
       setScrolledSource(undefined);
@@ -510,6 +513,7 @@ export function AssistantCitationChip({
               <AssistantCitationCommentEditor
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
+                initialDraft={commentEditor.initialDraft}
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
