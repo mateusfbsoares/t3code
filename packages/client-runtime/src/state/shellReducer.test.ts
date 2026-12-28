@@ -172,6 +172,18 @@ describe("applyShellStreamEvents", () => {
     threadId: thread.id,
   });
 
+  it("records repeated writes to one row but never a second changed row or reorder", () => {
+    const seed = { ...v2ShellSnapshot, snapshotSequence: 4, threads: [a, b, unchanged] };
+    const writes = [update(5, { ...b, title: "first" }), update(6, { ...b, title: "second" })];
+    const next = applyShellStreamEvents(seed, writes);
+    expect(next).toEqual(writes.reduce(applyShellStreamEvent, seed));
+    expect(getShellArrayReplacementIndex(seed.threads, next.threads)).toBe(1);
+    for (const extra of [[update(7, { ...a, title: "other" })], [remove(7, a), update(8, a)]]) {
+      const mixed = applyShellStreamEvents(seed, [...writes, ...extra]);
+      expect(getShellArrayReplacementIndex(seed.threads, mixed.threads)).toBeUndefined();
+    }
+  });
+
   it("matches sequential mixed deltas, including remove/reinsert order and stale events", () => {
     const otherProject = { ...v2Project, id: ProjectId.make("other-project") };
     const seed = {

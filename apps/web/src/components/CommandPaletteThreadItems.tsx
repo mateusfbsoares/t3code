@@ -353,7 +353,6 @@ export function useCommandPaletteThreadItems(input: {
       if (!hit) continue;
       hits.push({ item, value, title, threadId, hit, activity: row.activity, row });
     }
-    hits.sort((a, b) => b.activity.localeCompare(a.activity));
     for (const { item, value, title, threadId, hit, activity, row } of hits) {
       const ref = scopeThreadRef(environmentId, threadId);
       historyItems.push({

@@ -143,7 +143,10 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-  const environmentThreadShells = useThreadSummaryShells(useVisibleThreadShells(isPathTrigger));
+  const environmentThreadShells = useThreadSummaryShells(
+    useVisibleThreadShells(isPathTrigger),
+    isPathTrigger,
+  );
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.

@@ -11,7 +11,7 @@ const { openMenu, readMenu, readLocalApi, threadShell } = vi.hoisted(() => ({
 }));
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadShell: () => threadShell() as never,
+  useQuietThreadShell: () => threadShell() as never,
   useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
 }));
 vi.mock(import("~/localApi"), async (importOriginal) => ({
