@@ -10,9 +10,11 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -36,6 +38,13 @@ import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 
+/** Reads the highlighted reply text on demand, also while the toolbar itself is not showing. */
+export type CitableSelectionHandle = {
+  /** The highlighted text, or null when nothing citable is highlighted on screen. */
+  read: () => { citation: AssistantCitation; sourceAnchor: AssistantCitationSourceAnchor } | null;
+  clear: () => void;
+};
+
 export function AssistantSelectionToolbar({
   viewport,
   isWorking,
@@ -44,6 +53,7 @@ export function AssistantSelectionToolbar({
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
+  citableSelectionRef,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
@@ -57,6 +67,7 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
+  citableSelectionRef?: Ref<CitableSelectionHandle> | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -74,6 +85,36 @@ export function AssistantSelectionToolbar({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
+  useImperativeHandle(citableSelectionRef, () => ({
+    read: () => {
+      if (!viewport || hiddenThread) return null;
+      const captured = captureAssistantTextSelection(viewport, view.getSelection());
+      const messageId = captured?.source.dataset.assistantCitationSource;
+      if (
+        !captured ||
+        !messageId ||
+        !isSelectionRectVisible(captured.range.getBoundingClientRect(), [
+          viewport.getBoundingClientRect(),
+        ])
+      ) {
+        return null;
+      }
+      return {
+        citation: {
+          version: 1,
+          ...threadRef,
+          messageId: MessageId.make(messageId),
+          ...captured.selector,
+        },
+        sourceAnchor: { source: captured.source, range: captured.range, viewport },
+      };
+    },
+    clear: () => {
+      view.getSelection()?.removeAllRanges();
+      actionsRef.current?.cancel();
+      setSelection(null);
+    },
+  }));
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;

@@ -50,6 +50,7 @@ export function AssistantCitationCommentEditor({
   citation,
   inputRef,
   speechTarget,
+  dictation,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -60,6 +61,7 @@ export function AssistantCitationCommentEditor({
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  dictation?: Parameters<typeof useTextFieldSpeech>[0]["handedOver"];
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -88,6 +90,7 @@ export function AssistantCitationCommentEditor({
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
+    handedOver: dictation,
     environmentId: environmentId ?? citation.environmentId,
     projectId,
     ownerKey:
