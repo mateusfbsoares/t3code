@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -609,10 +610,18 @@ function useSidebarThreads(input: {
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, snoozedThreads, settledThreads } = partition;
+  // Keep grouped placeholders in the inbox structure so their group headings survive.
+  const pinnedThreads = partition.pinnedThreads.filter(
+    (thread) => thread.group || isVisibleThread(thread),
+  );
+  const activeThreads = partition.activeThreads.filter(
+    (thread) => thread.group || isVisibleThread(thread),
+  );
+  const snoozedThreads = partition.snoozedThreads.filter(isVisibleThread);
+  const settledThreads = partition.settledThreads.filter(isVisibleThread);
   // The Working tab lists every running thread, also those that keep their place in the inbox
   // because they are pinned or in a group.
-  const workingThreads = partition.workingTabThreads;
+  const workingThreads = partition.workingTabThreads.filter(isVisibleThread);
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
@@ -650,7 +659,7 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, activeThreads.filter(isVisibleThread), keepEmpty).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -701,14 +710,18 @@ function useSidebarThreads(input: {
     threads,
     searchableThreads:
       optimisticDrop === null
-        ? partition.searchableThreads
+        ? partition.searchableThreads.filter(isVisibleThread)
         : [
             ...pinnedThreads,
             ...activeThreads,
             ...partition.workingThreads,
             ...snoozedThreads,
             ...settledThreads,
-          ],
+          ].filter(isVisibleThread),
+    pinnedThreads,
+    activeThreads,
+    snoozedThreads,
+    settledThreads,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -737,7 +750,7 @@ function useSidebarThreads(input: {
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
-    orderedThreadKeys: orderedThreads.map(threadShellKey),
+    orderedThreadKeys: orderedThreads.filter(isVisibleThread).map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
@@ -1383,8 +1396,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       snapshot.threads
         .filter(
           (thread) =>
-            scopedProjectKeys === null ||
-            scopedProjectKeys.has(`${environmentId}:${thread.projectId}`),
+            isVisibleThread(thread) &&
+            (scopedProjectKeys === null ||
+              scopedProjectKeys.has(`${environmentId}:${thread.projectId}`)),
         )
         // An archived thread has no snooze, even if it was snoozed when archived.
         .map((thread) => ({
@@ -2610,6 +2624,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
+  const inboxThreads = [...pinnedThreads, ...activeThreads].filter(isVisibleThread);
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
@@ -2669,7 +2684,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             section,
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            ...(!isVisibleThread(thread) || (outline.collapsed && key !== routeRowThreadKey)
+              ? { hidden: true }
+              : {}),
           },
         ];
       });
@@ -3987,8 +4004,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 tab={tab}
                 tabs={{
                   inbox: {
-                    count: pinnedThreads.length + activeThreads.length,
-                    threads: [...pinnedThreads, ...activeThreads],
+                    count: inboxThreads.length,
+                    threads: inboxThreads,
                   },
                   working: { count: workingThreads.length, threads: workingThreads },
                   snoozed: { count: snoozedThreads.length, threads: snoozedThreads },
@@ -4405,20 +4422,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                            onSnooze={(choice) =>
+                              void snoozeThreads(outline.members.filter(isVisibleThread), choice)
+                            }
                             onWake={() => {
-                              if (!checkThreadOperations(outline.members, true, messages)) return;
-                              for (const member of outline.members)
+                              const visibleMembers = outline.members.filter(isVisibleThread);
+                              if (!checkThreadOperations(visibleMembers, true, messages)) return;
+                              for (const member of visibleMembers)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
                             onToggle={() => toggleGroup(outline.section, outline.group.id)}
                             onSettle={() => {
-                              if (!checkThreadOperations(outline.members, true, messages)) return;
+                              const visibleMembers = outline.members.filter(isVisibleThread);
+                              if (!checkThreadOperations(visibleMembers, true, messages)) return;
                               if (outline.section === "settled") {
-                                for (const member of outline.members)
+                                for (const member of visibleMembers)
                                   attemptUnsettle(scopeThreadRef(member.environmentId, member.id));
                               } else {
-                                settleThreads(outline.members.map(threadShellKey));
+                                settleThreads(visibleMembers.map(threadShellKey));
                               }
                             }}
                             newThreadDestinations={() =>
