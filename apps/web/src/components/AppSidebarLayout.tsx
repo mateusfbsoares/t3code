@@ -44,6 +44,10 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import {
+  NavigationHistoryList,
+  stepHistoryShortcut,
+} from "./navigationHistory/NavigationHistoryList";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
 import {
@@ -168,12 +172,12 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
       "navigation.back": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        navigateHistory("back");
+        if (!stepHistoryShortcut("back", event)) navigateHistory("back");
       },
       "navigation.forward": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        navigateHistory("forward");
+        if (!stepHistoryShortcut("forward", event)) navigateHistory("forward");
       },
     },
     {
@@ -556,6 +560,7 @@ export function AppSidebarLayout({
         {children}
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
+        <NavigationHistoryList />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
