@@ -131,6 +131,8 @@ import {
   sendAndNextChordMeanings,
   composerStateAtPromptEnd,
   detectComposerTrigger,
+  enterFinishesDictation,
+  enterSendsDictation,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isComposerMenuShown,
@@ -3200,9 +3202,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  // Like Claude and Codex, plain Enter while recording only finishes the recording into the
+  // composer; a second Enter sends, queued until transcription settles if it is still running.
+  // Every key path checks this first: the window listener, and the editor before its own Enter
+  // handling, which would otherwise keep recording in a code block or under a Mod+Enter shortcut.
+  const finishDictationOnEnter = (event: KeyboardEvent) => {
+    if (voiceInputActive && enterSendsDictation(event)) {
+      event.preventDefault();
+      const running = phase === "running" || phase === "connecting";
+      submitComposer(
+        undefined,
+        resolveComposerDispatchMode({
+          running,
+          alternateModifier: event.shiftKey,
+          canSteer,
+          activeTurnDefault: followUpBehavior,
+        }),
+        running && event.shiftKey ? "alternate" : "foreground",
+      );
+      return true;
+    }
+    if (
+      !voiceInputActive ||
+      !enterFinishesDictation({
+        event,
+        phase: speechInput.state.phase,
+        isSoftwareKeyboardOpen,
+        hasSoftwareKeyboard,
+      })
+    ) {
+      return false;
+    }
+    event.preventDefault();
+    void speechInput.stop();
+    return true;
+  };
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
+      if (finishDictationOnEnter(event)) {
+        event.stopImmediatePropagation();
+        return;
+      }
       const intent = composerSubmissionIntentForKey({
         event,
         keybindings,
@@ -3226,6 +3267,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent === "next" && readSendAndNextChord(event).staysInThread ? "foreground" : intent,
+        { fromShortcut: true },
       );
     },
   });
@@ -3363,6 +3405,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    if (finishDictationOnEnter(event)) return true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
@@ -3981,6 +4024,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
+  const finishDictationOnEnterStable = useStableCallback(finishDictationOnEnter);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
   );
@@ -5424,6 +5468,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
+                    onEnterBeforeEdit={finishDictationOnEnterStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
                     onPageScrollKeyUp={onPageScrollKeyUp}
                     onPageScrollRelease={onPageScrollRelease}
