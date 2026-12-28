@@ -1,5 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -196,49 +197,43 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
-  const [openMenuAnchor, setOpenMenuAnchor] = useState<{
-    readonly scope: PromptStashScope;
-    readonly prompt: string;
-    readonly composerMenuOpen: boolean;
-  } | null>(null);
+  const stashQueue = usePromptStashStore((state) => state.entries);
+  const currentThreadKey = composerTargetKey(composerDraftTarget);
+  const threadStashQueue = stashQueue.filter((entry) =>
+    isThreadStashEntry(entry, currentThreadKey),
+  );
+  const globalStashQueue = stashQueue.filter(isGlobalStashEntry);
+  const menuAnchor = { prompt, composerMenuOpen, threadKey: scopedThreadKey(routeThreadRef) };
+  const [openMenuAnchor, setOpenMenuAnchor] = useState<
+    (typeof menuAnchor & { readonly scope: PromptStashScope }) | null
+  >(null);
+  const openStashScope = openMenuAnchor?.scope ?? null;
+  const visibleStashQueue = openStashScope === "global" ? globalStashQueue : threadStashQueue;
   const closeStashMenu = () => setOpenMenuAnchor(null);
   const toggleScopeOpen = (scope: PromptStashScope) =>
     setOpenMenuAnchor((current) =>
-      current !== null && current.scope === scope
-        ? null
-        : { scope, prompt, composerMenuOpen },
+      current?.scope === scope ? null : { ...menuAnchor, scope },
     );
   const setStashMenuScope = (scope: PromptStashScope) =>
-    setOpenMenuAnchor((current) =>
-      current === null ? { scope, prompt, composerMenuOpen } : { ...current, scope },
-    );
+    setOpenMenuAnchor((current) => ({ ...(current ?? menuAnchor), scope }));
   if (openMenuAnchor !== null) {
-    if (openMenuAnchor.prompt !== prompt) {
+    if (
+      openMenuAnchor.prompt !== prompt ||
+      (visibleStashQueue.length === 0 && openMenuAnchor.threadKey !== menuAnchor.threadKey)
+    ) {
       setOpenMenuAnchor(null);
     } else if (openMenuAnchor.composerMenuOpen !== composerMenuOpen) {
-      setOpenMenuAnchor(
-        composerMenuOpen ? null : { scope: openMenuAnchor.scope, prompt, composerMenuOpen },
-      );
+      setOpenMenuAnchor(composerMenuOpen ? null : { ...menuAnchor, scope: openMenuAnchor.scope });
     }
   }
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
   const [stashPulseKey, setStashPulseKey] = useState(0);
   const stashInFlightRef = useRef<Set<string>>(new Set());
 
-  const stashQueue = usePromptStashStore((state) => state.entries);
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
   const updateStashEntryCommentInStore = usePromptStashStore((state) => state.updateEntryComment);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
-
-  const currentThreadKey = composerTargetKey(composerDraftTarget);
-  const threadStashQueue = stashQueue.filter((entry) =>
-    isThreadStashEntry(entry, currentThreadKey),
-  );
-  const globalStashQueue = stashQueue.filter(isGlobalStashEntry);
-  const openStashScope: PromptStashScope | null = openMenuAnchor?.scope ?? null;
-  const visibleStashQueue =
-    openStashScope === "global" ? globalStashQueue : threadStashQueue;
 
   const pulseStashBadge = () => {
     setStashPulseKey((key) => key + 1);
@@ -744,7 +739,7 @@ export function useComposerStash(input: {
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
       if (isComposerCollapsedMobile) {
         expandMobileComposer();
-        setOpenMenuAnchor({ scope, prompt, composerMenuOpen });
+        setOpenMenuAnchor({ ...menuAnchor, scope });
       } else {
         toggleScopeOpen(scope);
       }
@@ -986,7 +981,7 @@ export function useComposerStash(input: {
       (threadStashQueue.length > 0 ? "thread" : "global");
     if (isComposerCollapsedMobile) {
       expandMobileComposer();
-      setOpenMenuAnchor({ scope: targetScope, prompt, composerMenuOpen });
+      setOpenMenuAnchor({ ...menuAnchor, scope: targetScope });
       return;
     }
     toggleScopeOpen(targetScope);
