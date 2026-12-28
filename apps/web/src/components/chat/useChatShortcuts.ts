@@ -20,6 +20,7 @@ import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/termin
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { stashDrawerTakesThreadShortcut } from "./ComposerStashMenu";
 import { setThreadFindSelection } from "./threadFindStore";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
@@ -60,6 +61,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   "thread.nextTurn",
   "thread.scrollDown",
   "thread.scrollUp",
+  "thread.addNote",
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
@@ -392,8 +394,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       embeddedPanes.add(pane);
       trackPopupOwner(paneWindow.document.activeElement);
     }
-    const onKeyDownCapture = (event: KeyboardEvent) =>
-      pane ? handleSideChatShortcut(event, pane) : handleShortcut(event);
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (stashDrawerTakesThreadShortcut(event, paneWindow.document)) return;
+      if (pane) handleSideChatShortcut(event, pane);
+      else handleShortcut(event);
+    };
     const onKeyDown = (event: KeyboardEvent) => handleEscape(event);
     paneWindow.addEventListener("keydown", onKeyDownCapture, true);
     target.addEventListener("keydown", onKeyDown);

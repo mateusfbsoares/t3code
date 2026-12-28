@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import {
   type Ref,
+  use,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -17,9 +18,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
+import { registerCommands } from "~/shortcuts/dispatcher";
 
 import { Button } from "../ui/button";
+import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { isSideChatShortcutTarget } from "./useChatShortcuts";
 import { placeNoteTab, type NoteTabPlacement } from "./noteTabPlacement";
 import {
   addThreadHighlight,
@@ -204,6 +209,31 @@ export function ThreadHighlightsLayer({
   const [notesOpen, setNotesOpen] = useState(false);
   useEffect(() => setNotesOpen(false), [threadKey]);
   const [draftNote, setDraftNote] = useState("");
+
+  const view = useOwnerWindow();
+  const embedded = use(BackgroundThreadContext);
+  const hiddenThread = use(HiddenThreadContext);
+
+  useEffect(() => {
+    if (hiddenThread || !threadKey) return;
+    return registerCommands(
+      {
+        "thread.addNote": (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          setNotesOpen(true);
+          setAddingNote(true);
+          setEditingNoteId(null);
+          setDraftNote("");
+        },
+      },
+      {
+        view,
+        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+      },
+    );
+  }, [embedded, hiddenThread, threadKey, view]);
 
   const geometriesRef = useRef<HighlightGeometry[]>([]);
   geometriesRef.current = geometries;
