@@ -414,7 +414,9 @@ it("shows working group indicators in the inbox without listing working members"
   await expect.element(screen.getByText("Working member", { exact: true })).not.toBeInTheDocument();
   await expect.element(screen.getByText("Only member", { exact: true })).not.toBeInTheDocument();
   const heading = (id: string) =>
-    screen.container.querySelector<HTMLButtonElement>(`button[data-sidebar-row="group:active:${id}"]`);
+    screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="group:active:${id}"]`,
+    );
   const spinner = (element: Element | null | undefined) =>
     element?.querySelector(".lucide-circle-dashed") ?? null;
   expect(spinner(heading(mixed.id))).not.toBeNull();
@@ -429,10 +431,14 @@ it("shows working group indicators in the inbox without listing working members"
   await expect.element(screen.getByText("Working member", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Only member", { exact: true })).toBeVisible();
 
-  vi.mocked(useQuietThreadShells).mockReturnValue([idleMember, workingMember, {
-    ...onlyMember,
-    runtime: null,
-  }]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    idleMember,
+    workingMember,
+    {
+      ...onlyMember,
+      runtime: null,
+    },
+  ]);
   await screen.rerender(ui(304));
   await screen.getByRole("tab", { name: "Inbox 2" }).click();
   await expect.element(screen.getByText("Only member", { exact: true })).toBeVisible();
@@ -477,4 +483,21 @@ it("counts only listed threads beside status icons on group headings", async () 
   failedHeading()!.click();
   await expect.poll(() => failedHeading()?.getAttribute("aria-expanded")).toBe("false");
   expect(failedHeading()?.textContent).toMatch(/Failed.*1$/);
+});
+
+it("also lists the waiting group's working threads in the inbox", async () => {
+  setup();
+  const group = { id: "waiting-trigger", name: "Waiting trigger to continue" };
+  const member = thread("Waiting member", { group, ...running });
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread("Idle"), member]);
+  await using screen = await render(ui(304));
+
+  await expect.element(screen.getByRole("tab", { name: "Inbox 1" })).toBeVisible();
+  await expect.element(screen.getByText("Waiting member", { exact: true })).toBeVisible();
+  const heading = screen.container.querySelector(
+    `button[data-sidebar-row="group:active:${group.id}"]`,
+  );
+  expect(heading?.textContent).toMatch(/1$/);
+  await screen.getByRole("tab", { name: "Working 1" }).click();
+  await expect.element(screen.getByText("Waiting member", { exact: true })).toBeVisible();
 });
