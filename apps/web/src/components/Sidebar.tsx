@@ -480,6 +480,12 @@ type SidebarOptimisticDrop = {
   readonly group?: { readonly from: string | null; readonly to: ThreadGroup | null };
 };
 
+/** Stays in the section its rename began in, so a run or a settle does not take the typed title. */
+interface SidebarRenamingRow {
+  readonly key: string;
+  readonly section: SidebarSection;
+}
+
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -488,6 +494,7 @@ interface SidebarThreadPartitionInput {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
@@ -698,6 +705,7 @@ function useSidebarThreads(input: {
   readonly serverConfigs: ReadonlySet<EnvironmentId>;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
+  readonly renamingRow: SidebarRenamingRow | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly routeRowThreadKey: string | null;
@@ -713,6 +721,7 @@ function useSidebarThreads(input: {
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow,
     threads,
     delegatedUnderParent,
     routeRowThreadKey,
@@ -762,6 +771,7 @@ function useSidebarThreads(input: {
         serverConfigs,
         connectedEnvironmentIds,
         optimisticDrop,
+        renamingRow,
         workingShelfEnabled,
         sortActiveBySend: folderGroups !== null,
         clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
@@ -773,6 +783,7 @@ function useSidebarThreads(input: {
       serverConfigs,
       connectedEnvironmentIds,
       optimisticDrop,
+      renamingRow,
       workingShelfEnabled,
       folderGroups,
       snoozeWakeClock,
@@ -936,6 +947,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     serverConfigs,
     optimisticDrop,
+    renamingRow,
     workingShelfEnabled,
     sortActiveBySend,
   } = input;
@@ -952,6 +964,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     sortSettled,
+    heldRow: renamingRow,
     overrideThread:
       optimisticDrop === null
         ? undefined
@@ -1002,7 +1015,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     connectedEnvironmentIds: input.connectedEnvironmentIds,
   });
-  const isWorking = workingShelfEnabled ? inboxObservation.isWorking : isThreadWorking;
+  const isWorkingThread = workingShelfEnabled ? inboxObservation.isWorking : isThreadWorking;
+  // The shared partition keeps the rename in its original section. Skip the Working tab's extra promotion.
+  const isWorking = (thread: EnvironmentThreadShell) =>
+    renamingRow?.key !== threadShellKey(thread) && isWorkingThread(thread);
   // With the Working shelf off, running threads stay in the inbox as before.
   const inInbox = (thread: EnvironmentThreadShell) =>
     !workingShelfEnabled || thread.group?.name === INBOX_WAITING_GROUP_NAME || !isWorking(thread);
@@ -1616,6 +1632,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     renamingThreadRef !== null && canOperateRenamingThread
       ? scopedThreadKey(renamingThreadRef)
       : null;
+  const [renamingSection, setRenamingSection] = useState<SidebarSection>("active");
   const [renamingTitle, setRenamingTitle] = useState("");
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
@@ -1961,6 +1978,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
+    renamingRow:
+      renamingThreadKey === null ? null : { key: renamingThreadKey, section: renamingSection },
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
@@ -2035,6 +2054,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     outline.section === "snoozed" || outline.section === "settled"
       ? outline.members.filter(isVisibleThread)
       : openGroupThreads(outline.group.id);
+  // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
+  // the editor would take focus when the row returns.
+  if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
+    setRenamingThreadRef(null);
+  }
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
@@ -2613,6 +2637,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const initialTitle =
       readThreadSummaryTitle(threadRef.environmentId, threadRef.threadId) ?? title;
     setRenamingThreadRef(threadRef);
+    setRenamingSection(sectionByThreadKey.get(scopedThreadKey(threadRef)) ?? "active");
     setRenamingTitle(initialTitle);
     renamingOriginalTitleRef.current = initialTitle;
   });
