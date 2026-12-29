@@ -21,7 +21,6 @@ import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
 import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
-import { ThreadHoverCard } from "../ThreadHoverCard";
 import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
@@ -387,7 +386,7 @@ export function PreviewThread({
       onClick={onOpen}
       onPointerEnter={(event) => {
         const popup = event.currentTarget.closest<HTMLElement>(
-          "[data-testid='sidebar-tab-preview'], [data-testid='sidebar-group-preview']",
+          "[data-testid='sidebar-tab-preview'], [data-testid='sidebar-group-preview'], [data-testid='provider-threads-preview']",
         );
         const anchorRect = (popup ?? event.currentTarget).getBoundingClientRect();
         const rowRect = event.currentTarget.getBoundingClientRect();
@@ -396,16 +395,8 @@ export function PreviewThread({
           threadRef,
           anchorRight: anchorRect.right,
           anchorTop: rowRect.top,
+          onOpenThread: onOpen,
           keepTabOpen: onHoverPreviewOpenChange,
-          metadataCard: (
-            <ThreadHoverCard title={displayTitle} threadRef={threadRef}>
-              {projectName ? <span>{projectName}</span> : null}
-              {environmentLabel ? <span>{environmentLabel}</span> : null}
-              {lines.description ? (
-                <span className="text-muted-foreground">{lines.description}</span>
-              ) : null}
-            </ThreadHoverCard>
-          ),
         });
       }}
       onPointerLeave={leaveSidebarThreadHoverPreview}
