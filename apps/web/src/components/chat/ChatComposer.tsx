@@ -177,6 +177,8 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { useThreadSummaryTitle } from "../sidebar/threadSummaryStore";
+import { useThreadTitle } from "../../state/threadTitles";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -3527,13 +3529,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     })(key, event, isTaskItem);
   };
 
+  const summaryThreadTitle = useThreadSummaryTitle(environmentId, activeThreadId ?? null);
+  const liveThreadTitle = useThreadTitle(
+    activeThreadId ? routeThreadRef : null,
+    environmentId,
+  );
+  const currentThreadDisplayTitle =
+    summaryThreadTitle ?? liveThreadTitle ?? activeThread?.title ?? null;
+
   const {
-    stashQueue,
+    visibleStashQueue,
+    threadStashQueue,
+    globalStashQueue,
+    openStashScope,
+    setStashMenuScope,
     isStashMenuOpen,
     closeStashMenu,
     stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,
+    updateStashEntryCommentStable,
     toggleStashMenuStable,
   } = useComposerStash({
     environmentId,
@@ -3556,6 +3571,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments,
     composerThreadContexts,
     attachmentTargetKey,
+    sourceThreadTitle: currentThreadDisplayTitle,
     hasPendingKeys: keys.length > 0,
     isComposerDraftTargetOpen: (key) =>
       composerMountedRef.current && composerDraftTargetKeyRef.current === key,
@@ -5318,10 +5334,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onOpenCitation={(cited) => composerEditorRef.current?.openCitationComment(cited) ?? false}
         />
         <ComposerStashBadge
-          count={stashQueue.length}
+          threadCount={threadStashQueue.length}
+          globalCount={globalStashQueue.length}
           menuOpen={isStashMenuOpen}
           pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
+          onToggleMenu={() => toggleStashMenuStable()}
         />
       </ComposerBanner.Dock>
       {showComposerAttachAction && !speechInput.freezesEditor ? (
@@ -5454,16 +5471,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerStashMenu
                     environmentId={environmentId}
                     composerFormRef={composerFormRef}
-                    entries={stashQueue}
-                    stashShortcutLabel={shortcutLabelForCommand(keybindings, "composer.stash", {
-                      context: {
-                        terminalFocus: false,
-                        terminalOpen,
-                        modelPickerOpen: false,
+                    entries={visibleStashQueue}
+                    scope={openStashScope ?? "thread"}
+                    threadCount={threadStashQueue.length}
+                    globalCount={globalStashQueue.length}
+                    onChangeScope={setStashMenuScope}
+                    stashShortcutLabel={shortcutLabelForCommand(
+                      keybindings,
+                      openStashScope === "global" ? "composer.stashGlobal" : "composer.stash",
+                      {
+                        context: {
+                          terminalFocus: false,
+                          terminalOpen,
+                          modelPickerOpen: false,
+                        },
                       },
-                    })}
+                    )}
                     onRestore={restoreStashEntryStable}
                     onDelete={deleteStashEntryStable}
+                    onUpdateComment={updateStashEntryCommentStable}
+                    onOpenThread={(targetThreadId, targetEnvironmentId) => {
+                      closeStashMenu();
+                      void navigate({
+                        to: "/$environmentId/$threadId",
+                        params: buildThreadRouteParams({
+                          environmentId: targetEnvironmentId,
+                          threadId: targetThreadId,
+                        }),
+                      });
+                    }}
                     onClose={closeStashMenu}
                   />
                 </ComposerCommandMenuLayer>

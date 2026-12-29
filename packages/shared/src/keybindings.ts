@@ -187,6 +187,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
+  // Listed after thread.settle and chat.askInSideChat, so global stash wins Mod+Shift+S.
+  { key: "mod+shift+s", command: "composer.stashGlobal", when: "!terminalFocus" },
+  // Listed after modelPicker.toggle, so adding a thread note wins Mod+Shift+M.
+  { key: "mod+shift+m", command: "thread.addNote", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
   { key: "mod+z", command: "thread.undo", when: "!terminalFocus && !editableFocus" },
   // Listed after preview.toggle and pullRequest.copyNumber, so these win Mod+Shift+J/K.

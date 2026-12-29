@@ -88,6 +88,7 @@ function Chat(props: {
   contextReads?: string[];
   copied?: string[];
   settled?: string[];
+  scrolled?: string[];
   previewFocus?: boolean;
 }) {
   useChatShortcuts({
@@ -101,6 +102,9 @@ function Chat(props: {
       ctrl("c", "thread.copyReference", true),
       ctrl("s", "thread.settle", true),
       ...compileResolvedKeybindingsConfig([
+        { key: "ctrl+shift+backspace", command: "thread.settle" },
+        { key: "ctrl+shift+j", command: "thread.scrollDown" },
+        { key: "ctrl+shift+k", command: "thread.scrollUp" },
         { key: "mod+e", command: "chat.find", when: "composerFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
@@ -139,6 +143,8 @@ function Chat(props: {
       "chat.find": () => void props.finds?.push("main"),
       "thread.copyReference": () => void props.copied?.push("main"),
       "thread.settle": () => void props.settled?.push("main"),
+      "thread.scrollDown": () => void props.scrolled?.push("down"),
+      "thread.scrollUp": () => void props.scrolled?.push("up"),
       "thread.stop": () => void props.stops?.push("main"),
       "thread.steerQueuedMessage": () => void props.queued?.push("main steer"),
       "thread.editQueuedMessage": () => void props.queued?.push("main edit"),
@@ -151,6 +157,76 @@ function Chat(props: {
 
 // router: false because the chat shortcuts and the launcher stand-in never navigate.
 const options = { router: false } as const;
+
+it("gives the open stash navigation and delete chords before the chat capture listener", async () => {
+  const settled: string[] = [];
+  const scrolled: string[] = [];
+  const deleted: string[] = [];
+
+  function ChatWithStash() {
+    const composerFormRef = useRef<HTMLFormElement>(null);
+    const [open, setOpen] = useState(false);
+    const [entries, setEntries] = useState(
+      ["first", "second"].map((id) => ({
+        id,
+        createdAt: "2026-10-01T00:00:00.000Z",
+        prompt: id,
+        attachments: [],
+        droppedImageNames: [],
+      })),
+    );
+    return (
+      <>
+        <Chat composerKeys={[]} settled={settled} scrolled={scrolled} />
+        <form ref={composerFormRef}>
+          <textarea aria-label="Composer" />
+        </form>
+        <button type="button" onClick={() => setOpen(true)}>
+          Open stash
+        </button>
+        {open && (
+          <ComposerStashMenu
+            composerFormRef={composerFormRef}
+            entries={entries}
+            stashShortcutLabel={null}
+            onRestore={() => {}}
+            onDelete={(entry) => {
+              deleted.push(entry.id);
+              setEntries((current) => current.filter(({ id }) => id !== entry.id));
+              if (entries.length === 1) setOpen(false);
+            }}
+            onClose={() => setOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  await using screen = await render(<ChatWithStash />, options);
+  await userEvent.click(screen.getByRole("button", { name: "Open stash" }));
+  const highlighted = () =>
+    screen
+      .getByRole("list", { name: "Stashed prompts" })
+      .element()
+      .querySelector("[data-highlighted]")
+      ?.getAttribute("data-stash-entry");
+
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  expect(highlighted()).toBe("second");
+  await userEvent.keyboard("{Control>}{Shift>}K{/Shift}{/Control}");
+  expect(highlighted()).toBe("first");
+  await userEvent.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+  expect(deleted).toEqual(["first"]);
+  expect(settled).toEqual([]);
+  expect(scrolled).toEqual([]);
+
+  await userEvent.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+  expect(deleted).toEqual(["first", "second"]);
+  expect(settled).toEqual([]);
+  await userEvent.keyboard("{Control>}{Shift>}JK{Backspace}{/Shift}{/Control}");
+  expect(settled).toEqual(["main"]);
+  expect(scrolled).toEqual(["down", "up"]);
+});
 
 it("leaves the launcher's letters to the launcher, in either case", async () => {
   const composerKeys: string[] = [];
