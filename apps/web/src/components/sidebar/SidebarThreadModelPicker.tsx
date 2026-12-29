@@ -114,7 +114,6 @@ function SidebarThreadModelPickerPopup({
   readonly trigger: ReactElement;
   readonly onClose: () => void;
 }) {
-  const gt = useGT();
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const providerStatuses =
     useAtomValue(serverEnvironment.providersValueAtom(thread.environmentId)) ?? NO_PROVIDERS;
@@ -238,7 +237,6 @@ function SidebarThreadModelPickerPopup({
       instanceEntries={providerInstanceEntries}
       keybindings={keybindings}
       modelOptionsByInstance={modelOptionsByInstance}
-      triggerAriaLabel={gt`Choose model`}
       open
       popupSide="right"
       popupAlign="start"
