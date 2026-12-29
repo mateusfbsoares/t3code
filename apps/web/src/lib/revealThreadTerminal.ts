@@ -1,12 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
-import {
-  selectThreadRightPanelState,
-  useRightPanelStore,
-  withoutConversationSurfaces,
-} from "../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { isThreadPoppedOut } from "../threadPopoutStore";
 import { closeRightPanel } from "./closeRightPanel";
 import { focusTerminalOnNavigation } from "./terminalFocus";
 
@@ -21,17 +16,15 @@ export function uncoverTerminalDrawer(
 ): boolean {
   const panels = useRightPanelStore.getState();
   const stored = selectThreadRightPanelState(panels.byThreadKey, threadRef);
-  // A pop-out draws no conversation tabs, so a stored panel that holds only those is not in the way.
-  const shown = isThreadPoppedOut(threadRef) ? withoutConversationSurfaces(stored) : stored;
-  if (!shown.isOpen) return false;
+  if (!stored.isOpen) return false;
   if (options.sheetLayout) {
     closeRightPanel(
       threadRef,
-      shown.surfaces.find((surface) => surface.id === shown.activeSurfaceId) ?? null,
+      stored.surfaces.find((surface) => surface.id === stored.activeSurfaceId) ?? null,
     );
     return true;
   }
-  if (!shown.maximized) return false;
+  if (!stored.maximized) return false;
   panels.setMaximized(threadRef, false);
   return true;
 }

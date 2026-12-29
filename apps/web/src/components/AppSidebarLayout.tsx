@@ -14,7 +14,8 @@ import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import {
-  releaseThreadUndoShortcut,
+  forgetThreadUndoFieldEdits,
+  noteThreadUndoFieldEdit,
   threadUndoClaimsShortcut,
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
@@ -43,8 +44,17 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import {
+  NavigationHistoryList,
+  stepHistoryShortcut,
+} from "./navigationHistory/NavigationHistoryList";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import {
+  LOCATE_SIDEBAR_THREAD_EVENT,
+  markSidebarOpenedByLocate,
+  RESTORE_SIDEBAR_VISIBILITY_EVENT,
+} from "./sidebar/locateThread";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -162,12 +172,12 @@ function registerNavigationHistoryCommands(router: AnyRouter): () => void {
       "navigation.back": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        navigateHistory("back");
+        if (!stepHistoryShortcut("back", event)) navigateHistory("back");
       },
       "navigation.forward": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        navigateHistory("forward");
+        if (!stepHistoryShortcut("forward", event)) navigateHistory("forward");
       },
     },
     {
@@ -239,10 +249,7 @@ let heldUndoKey: string | null = null;
 // Undoes the thread actions in the sidebar's notice. Settings and Usage own
 // mod+z while open. Captured so mod+z reaches it before the composer's own
 // undo handler consumes the key.
-function registerThreadUndoCommands(
-  router: AnyRouter,
-  readSidebarVisible: () => boolean,
-): () => void {
+function registerThreadUndoCommands(router: AnyRouter): () => void {
   const threadSidebarShown = () => !isAppModalPage(router.state.location.pathname);
   const unregister = registerCommands(
     {},
@@ -269,16 +276,20 @@ function registerThreadUndoCommands(
               terminalFocus: isTerminalFocused(),
               previewFocus: isPreviewFocused(),
               ...readRoutePanelsOpen(router),
-              // A collapsed sidebar hides the notice, so text fields keep their own undo.
               editableFocus:
-                isEditableFocused(event.target) &&
-                !(readSidebarVisible() && threadUndoClaimsShortcut()),
+                isEditableFocused(event.target) && !threadUndoClaimsShortcut(event.target),
               modelPickerOpen: isModelPickerOpen(),
             }),
           },
         );
         if (command !== "thread.undo") {
-          if (!MODIFIER_KEYS.has(event.key)) releaseThreadUndoShortcut();
+          const types =
+            event.ctrlKey || event.metaKey
+              ? ["v", "x"].includes(event.key.toLowerCase())
+              : event.key.length === 1 || ["Backspace", "Delete", "Enter"].includes(event.key);
+          if (types && event.target && isEditableFocused(event.target)) {
+            noteThreadUndoFieldEdit(event.target);
+          }
           return false;
         }
         if (isCommandPaletteOpen() || isModelPickerOpen()) return false;
@@ -291,12 +302,14 @@ function registerThreadUndoCommands(
     },
   );
   // Pastes from a menu, dictation and drops edit text without a keypress.
-  const onInput = () => {
-    if (threadSidebarShown()) releaseThreadUndoShortcut();
+  const onInput = (event: Event) => {
+    if (threadSidebarShown() && event.target) noteThreadUndoFieldEdit(event.target);
   };
+  const unwatchHistory = router.history.subscribe(forgetThreadUndoFieldEdits);
   window.addEventListener("input", onInput, true);
   return () => {
     unregister();
+    unwatchHistory();
     window.removeEventListener("input", onInput, true);
   };
 }
@@ -309,7 +322,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
     shellElement.closest('[data-slot="sidebar-wrapper"]')?.getAttribute("data-sidebar-state") ===
     "expanded";
   const disposers = [
-    registerThreadUndoCommands(router, readSidebarVisible),
+    registerThreadUndoCommands(router),
     registerNavigationHistoryCommands(router),
     registerWorkspaceFocusCommands(router),
     registerPullRequestsEscapeCommand(router),
@@ -330,7 +343,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   // Wrapped fills the window under the dialogs, where this control would sit on top of it.
   const wrappedOpen = useLocation({ select: (location) => location.pathname === "/wrapped" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { isMobile, open, openMobile, setOpen, setOpenMobile, toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -386,6 +399,31 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       unsubscribe?.();
     };
   }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+
+  useEffect(() => {
+    if (!showSidebar) return;
+    const revealSidebar = () => {
+      if (isMobile) {
+        if (!openMobile) {
+          markSidebarOpenedByLocate(true);
+          setOpenMobile(true);
+        }
+      } else if (!open) {
+        markSidebarOpenedByLocate(true);
+        setOpen(true);
+      }
+    };
+    const restoreSidebar = () => {
+      if (isMobile) setOpenMobile(false);
+      else setOpen(false);
+    };
+    window.addEventListener(LOCATE_SIDEBAR_THREAD_EVENT, revealSidebar);
+    window.addEventListener(RESTORE_SIDEBAR_VISIBILITY_EVENT, restoreSidebar);
+    return () => {
+      window.removeEventListener(LOCATE_SIDEBAR_THREAD_EVENT, revealSidebar);
+      window.removeEventListener(RESTORE_SIDEBAR_VISIBILITY_EVENT, restoreSidebar);
+    };
+  }, [isMobile, open, openMobile, setOpen, setOpenMobile, showSidebar]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -522,6 +560,7 @@ export function AppSidebarLayout({
         {children}
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
+        <NavigationHistoryList />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

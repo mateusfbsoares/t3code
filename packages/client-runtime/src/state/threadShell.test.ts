@@ -288,6 +288,54 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps an idle parent in Working while a side chat runs, whatever its own state", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("root-run"),
+      status: "interrupted" as const,
+    };
+    const sideChat = {
+      ...v2ThreadShell,
+      id: ThreadId.make("side-chat"),
+      title: "Check the logs",
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      latestRunId: RunId.make("side-chat-run"),
+      activeRunId: RunId.make("side-chat-run"),
+      lineage: { ...v2ThreadShell.lineage, parentThreadId: root.id, sideChat: true },
+    };
+    const parent = () => registry.get(threads.navigationThreadShellsAtom)[0]!;
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const publish = (...list: ReadonlyArray<typeof v2ThreadShell>) =>
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: list });
+
+    publish(root, sideChat);
+    expect(parent().workingSideChats).toMatchObject([{ id: sideChat.id, title: "Check the logs" }]);
+    expect(isThreadWorking(parent())).toBe(true);
+    const held = parent();
+    publish(root, { ...sideChat, itemCount: sideChat.itemCount + 1 });
+    expect(parent()).toBe(held);
+
+    publish({ ...root, status: "failed" as const }, sideChat);
+    expect(isThreadWorking(parent())).toBe(true);
+    publish({ ...root, pendingGuestMessageCount: 1 }, sideChat);
+    expect(isThreadWorking(parent())).toBe(false);
+
+    publish(root, { ...sideChat, archivedAt: root.createdAt });
+    expect(isThreadWorking(parent())).toBe(false);
+    publish(root, {
+      ...sideChat,
+      status: "completed" as const,
+      activityRunStatus: null,
+      activeRunId: null,
+    });
+    expect(parent().workingSideChats).toBeUndefined();
+    expect(isThreadWorking(parent())).toBe(false);
+    dispose();
+    registry.dispose();
+  });
+
   it("publishes whole families and keeps only the parent and forks in navigation", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
