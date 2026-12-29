@@ -618,11 +618,19 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
   },
   {
+    id: "patch-hover-previews-need-ctrl",
+    title: msg("Hold Ctrl for hover previews"),
+    to: "/settings/patches",
+    searchTerms: [
+      msg("patches control key modifier sidebar thread group inbox tab provider hover modal popup"),
+    ],
+  },
+  {
     id: "patch-show-previous-thread-titles",
     title: msg("Previous thread titles"),
     to: "/settings/patches",
     searchTerms: [
-      msg("patches past old title history hover card chat header"),
+      msg("patches past old title history hover card sidebar details"),
     ],
   },
 

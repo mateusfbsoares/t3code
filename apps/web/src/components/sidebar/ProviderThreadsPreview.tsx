@@ -6,6 +6,7 @@ import { ArchiveRestoreIcon } from "lucide-react";
 import { useState, type ReactElement } from "react";
 
 import { selectQueuedDraftModels, useComposerDraftStore } from "../../composerDraftStore";
+import { useHoverPreviewGate } from "~/lib/hoverModals";
 import { getModelEffortLabel } from "../chat/modelEffortLabel";
 import { antigravityModelPool } from "../chat/runUsage.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
@@ -120,8 +121,11 @@ export function ProviderThreadsPreview({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [threadPreviewOpen, setThreadPreviewOpen] = useState(false);
   const [expanded, setExpanded] = useState<Partial<Record<ProviderThreadGroup, number>>>({});
-  const open = hovered || pickerOpen || threadPreviewOpen;
-  const groups = open ? threadsOf(target) : null;
+  const pinned = pickerOpen || threadPreviewOpen;
+  const open = hovered || pinned;
+  const gate = useHoverPreviewGate(open);
+  const visible = gate.allowed || pinned;
+  const groups = visible ? threadsOf(target) : null;
   const labels: Record<ProviderThreadGroup, string> = {
     working: gt({ context: "sidebar section" })`Working`,
     inbox: gt({ context: "sidebar section" })`Inbox`,
@@ -131,17 +135,23 @@ export function ProviderThreadsPreview({
   const close = () => {
     closeSidebarThreadHoverPreview();
     setPickerOpen(false);
+    setThreadPreviewOpen(false);
     setHovered(false);
   };
   const shown = groups ? PROVIDER_THREAD_GROUPS.filter((group) => groups[group].length > 0) : [];
   const { actions } = value;
   return (
-    <PreviewCard open={open} onOpenChange={setHovered}>
+    <PreviewCard open={open} onOpenChange={setHovered} onDismiss={close}>
       <PreviewCardTrigger delay={0} render={trigger} />
       <PreviewCardPopup
+        shown={visible}
         side="right"
         align="start"
-        onPointerEnter={() => setHovered(true)}
+        onPointerEnter={() => {
+          setHovered(true);
+          gate.onPopupEnter();
+        }}
+        onPointerLeave={gate.onPopupLeave}
         className="max-h-(--available-height) w-max max-w-[min(42rem,calc(100vw-2rem))] min-w-72 overflow-y-auto transition-none"
       >
         <div className="p-1 font-normal" data-testid="provider-threads-preview">

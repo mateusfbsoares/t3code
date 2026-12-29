@@ -8,6 +8,7 @@ import { T, useGT } from "gt-react";
 import { CheckCheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { useHoverPreviewGate } from "~/lib/hoverModals";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
@@ -117,6 +118,8 @@ export function SidebarDoneHoverPreview({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
   const isOpen = threads.length > 0 && (open || modelPickerOpen);
+  const gate = useHoverPreviewGate(isOpen);
+  const shown = isOpen && (gate.allowed || modelPickerOpen);
   const close = () => {
     setModelPickerOpen(false);
     setOpen(false);
@@ -126,6 +129,7 @@ export function SidebarDoneHoverPreview({
   return (
     <PreviewCard
       open={isOpen}
+      onDismiss={close}
       onOpenChange={(next) => {
         if (!next && modelPickerOpen) return;
         setOpen(next);
@@ -145,10 +149,15 @@ export function SidebarDoneHoverPreview({
         {children}
       </PreviewCardTrigger>
       <PreviewCardPopup
+        shown={shown}
         side="right"
         align="start"
         sideOffset={8}
-        onPointerEnter={() => setOpen(true)}
+        onPointerEnter={() => {
+          setOpen(true);
+          gate.onPopupEnter();
+        }}
+        onPointerLeave={gate.onPopupLeave}
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}

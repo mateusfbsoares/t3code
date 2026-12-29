@@ -3862,7 +3862,8 @@ function OpenCommandPaletteDialog(props: {
                 highlight={highlight}
                 highlightsFirstRow={autoHighlightsFirstRow}
                 firstItemValue={resultRows.itemValues[0]}
-                query={threadSearchQuery}
+                onOpenItem={executeItem}
+                onClose={() => setOpen(false)}
               />
             </div>
           ) : null}

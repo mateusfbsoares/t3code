@@ -5,6 +5,7 @@ import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
+import { useHoverModal } from "~/lib/hoverModals";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { textDirection } from "~/textDirection";
@@ -277,6 +278,7 @@ export function AssistantCitationHoverPreview({
       ownerDocument.documentElement.removeEventListener("pointerleave", onLeave);
     };
   }, [box, onLeave, trigger]);
+  useHoverModal(trigger !== null && preview !== null, onLeave);
   if (!trigger || !preview) return null;
   if (preview.kind === "inline") {
     const { innerHeight } = trigger.ownerDocument.defaultView ?? window;

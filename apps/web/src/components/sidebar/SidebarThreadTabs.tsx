@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useHoverPreviewGate } from "~/lib/hoverModals";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
@@ -99,6 +100,14 @@ export function SidebarThreadTabs({
   const [inboxMenuPoint, setInboxMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const [modelPickerTab, setModelPickerTab] = useState<SidebarTab | null>(null);
   const [hoverPreviewTab, setHoverPreviewTab] = useState<SidebarTab | null>(null);
+  const gate = useHoverPreviewGate(previewed !== null);
+  const dismissPreview = () => {
+    closeSidebarThreadHoverPreview();
+    setSnoozePickerOpen(false);
+    setModelPickerTab(null);
+    setHoverPreviewTab(null);
+    setPreviewed(null);
+  };
   // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
   const entries = [
     {
@@ -155,10 +164,12 @@ export function SidebarThreadTabs({
             (value === "snoozed" && snoozePickerOpen) ||
             modelPickerTab === value ||
             hoverPreviewTab === value;
+          const open = canPreview && (previewed === value || keepOpenForPicker);
           return (
             <PreviewCard
               key={value}
-              open={canPreview && (previewed === value || keepOpenForPicker)}
+              open={open}
+              onDismiss={dismissPreview}
               onOpenChange={(open) =>
                 setPreviewed((current) => (open ? value : current === value ? null : current))
               }
@@ -219,8 +230,13 @@ export function SidebarThreadTabs({
                 </span>
               </PreviewCardTrigger>
               <PreviewCardPopup
+                shown={open && (gate.allowed || keepOpenForPicker)}
                 side="bottom"
-                onPointerEnter={() => setPreviewed(value)}
+                onPointerEnter={() => {
+                  setPreviewed(value);
+                  gate.onPopupEnter();
+                }}
+                onPointerLeave={gate.onPopupLeave}
                 className="max-h-(--available-height) w-max max-w-[min(42rem,calc(100vw-2rem))] min-w-72 overflow-y-auto"
               >
                 <div className="p-1">
@@ -259,11 +275,7 @@ export function SidebarThreadTabs({
                             )
                           }
                           onOpen={() => {
-                            closeSidebarThreadHoverPreview();
-                            setSnoozePickerOpen(false);
-                            setModelPickerTab(null);
-                            setHoverPreviewTab(null);
-                            setPreviewed(null);
+                            dismissPreview();
                             onOpenThread(thread);
                           }}
                           onOpenSideChat={
@@ -393,6 +405,7 @@ export function PreviewThread({
         const threadRef = scopeThreadRef(thread.environmentId, thread.id);
         openSidebarThreadHoverPreview({
           threadRef,
+          row: event.currentTarget,
           anchorRight: anchorRect.right,
           anchorTop: rowRect.top,
           onOpenThread: onOpen,
