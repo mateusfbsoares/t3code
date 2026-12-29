@@ -11,7 +11,7 @@ export function registerSettleAndAdvance(handler: SettleAndAdvance): () => void 
   };
 }
 
-/** False means no sidebar is mounted; settle in place. */
+/** Leaves an already settled thread for an active one. False means no sidebar is mounted. */
 export function settleAndAdvance(threadRef: ScopedThreadRef): boolean {
   if (!registeredSettleAndAdvance) return false;
   registeredSettleAndAdvance(threadRef);

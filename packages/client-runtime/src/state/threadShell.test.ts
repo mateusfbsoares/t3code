@@ -22,7 +22,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
-import { applyShellStreamEvent } from "./shellReducer.ts";
+import { applyShellStreamEvent, getShellArrayReplacementIndex } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
@@ -284,6 +284,54 @@ describe("v2 thread shell lists", () => {
       }),
     );
     expect(registry.get(threads.threadRefsAtom)).toBe(before);
+    dispose();
+    registry.dispose();
+  });
+
+  it("keeps an idle parent in Working while a side chat runs, whatever its own state", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const root = {
+      ...v2ThreadShell,
+      latestRunId: RunId.make("root-run"),
+      status: "interrupted" as const,
+    };
+    const sideChat = {
+      ...v2ThreadShell,
+      id: ThreadId.make("side-chat"),
+      title: "Check the logs",
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      latestRunId: RunId.make("side-chat-run"),
+      activeRunId: RunId.make("side-chat-run"),
+      lineage: { ...v2ThreadShell.lineage, parentThreadId: root.id, sideChat: true },
+    };
+    const parent = () => registry.get(threads.navigationThreadShellsAtom)[0]!;
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const publish = (...list: ReadonlyArray<typeof v2ThreadShell>) =>
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: list });
+
+    publish(root, sideChat);
+    expect(parent().workingSideChats).toMatchObject([{ id: sideChat.id, title: "Check the logs" }]);
+    expect(isThreadWorking(parent())).toBe(true);
+    const held = parent();
+    publish(root, { ...sideChat, itemCount: sideChat.itemCount + 1 });
+    expect(parent()).toBe(held);
+
+    publish({ ...root, status: "failed" as const }, sideChat);
+    expect(isThreadWorking(parent())).toBe(true);
+    publish({ ...root, pendingGuestMessageCount: 1 }, sideChat);
+    expect(isThreadWorking(parent())).toBe(false);
+
+    publish(root, { ...sideChat, archivedAt: root.createdAt });
+    expect(isThreadWorking(parent())).toBe(false);
+    publish(root, {
+      ...sideChat,
+      status: "completed" as const,
+      activityRunStatus: null,
+      activeRunId: null,
+    });
+    expect(parent().workingSideChats).toBeUndefined();
+    expect(isThreadWorking(parent())).toBe(false);
     dispose();
     registry.dispose();
   });
@@ -1230,6 +1278,7 @@ describe("v2 thread shell lists", () => {
       setThreads({ ...running, updatedAt: at(2), title: "Renamed" }, 3);
       const renamed = harness.registry.get(listAtom);
       expect(renamed).not.toBe(first);
+      expect(getShellArrayReplacementIndex(first, renamed)).toBe(1);
       expect(renamed[0]).toBe(first[0]);
       expect(renamed[1]?.title).toBe("Renamed");
 

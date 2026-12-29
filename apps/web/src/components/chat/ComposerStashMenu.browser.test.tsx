@@ -1,12 +1,13 @@
 import { RegistryProvider } from "@effect/atom-react";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
+import type { PromptStashEntry } from "../../promptStashStore";
 import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
 import { modelMentionKey, modelMentionKeysAtom } from "./ModelMentionChip";
 
@@ -120,20 +121,26 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(editor()).toHaveValue("second prompt");
 });
 
-it("ignores Shift and Alt on Mod+Backspace while plain Mod+Backspace deletes on from the highlighted row", async () => {
+it("ignores Alt and deletes the highlighted stash entry with Mod+Shift+Backspace", async () => {
   await using _screen = await render(<Composer entryIds={["first", "second", "third"]} />);
   await focus(editor().element());
 
-  for (const chord of [
-    "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",
-    "{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}",
-  ]) {
-    await press(chord);
-    await expect.element(stash().getByText("first prompt")).toBeVisible();
-    await expect.element(stash().getByText("second prompt")).toBeVisible();
-  }
+  await press("{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}");
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
 
-  await press("{ArrowDown}{Control>}{Backspace}{/Control}");
+  await press("{ArrowDown}");
+  let bubbledShiftBackspace = false;
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Backspace") bubbledShiftBackspace = true;
+  };
+  window.addEventListener("keydown", onKeyDown);
+  try {
+    await press("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+  } finally {
+    window.removeEventListener("keydown", onKeyDown);
+  }
+  expect(bubbledShiftBackspace).toBe(false);
   await expect.element(stash().getByText("second prompt")).not.toBeInTheDocument();
 
   await press("{Meta>}{Backspace}{/Meta}");
@@ -193,4 +200,69 @@ it("shows a listed model mention in a stashed prompt as its slug and leaves othe
   await expect
     .element(stash().getByRole("button", { name: /Compare/ }))
     .toHaveTextContent("Compare gpt-6.1 with (anthropic/opus). on data model:a/b");
+});
+
+it("navigates with Ctrl+Shift+J/K, edits comments with Ctrl+Shift+M, and opens source thread", async () => {
+  const environmentId = EnvironmentId.make("stash-nav-env");
+  const threadId = ThreadId.make("stash-nav-thread");
+  const restored: string[] = [];
+  const opened: Array<{ threadId: string; environmentId: string }> = [];
+  const comments: Array<{ id: string; comment: string }> = [];
+  const first: PromptStashEntry = {
+    id: "first",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    prompt: "first prompt",
+    sourceEnvironmentId: environmentId,
+    sourceThreadId: threadId,
+    sourceThreadTitle: "Old Thread Title",
+    attachments: [],
+    droppedImageNames: [],
+  };
+  const second: PromptStashEntry = {
+    id: "second",
+    createdAt: "2026-10-01T00:00:01.000Z",
+    prompt: "second prompt",
+    sourceEnvironmentId: environmentId,
+    sourceThreadId: threadId,
+    sourceThreadTitle: "Second Thread",
+    comment: "existing note",
+    attachments: [],
+    droppedImageNames: [],
+  };
+
+  await using _screen = await render(
+    <ComposerStashMenu
+      environmentId={environmentId}
+      composerFormRef={{ current: null }}
+      entries={[first, second]}
+      scope="thread"
+      stashShortcutLabel="Ctrl+S"
+      onRestore={(entry) => restored.push(entry.id)}
+      onDelete={() => {}}
+      onUpdateComment={(id, comment) => comments.push({ id, comment })}
+      onOpenThread={(tid, eid) => opened.push({ threadId: tid, environmentId: eid })}
+      onClose={() => {}}
+    />,
+  );
+
+  // Clicking source thread name opens that thread.
+  await page.getByRole("button", { name: "Old Thread Title" }).click();
+  expect(opened).toEqual([{ threadId, environmentId }]);
+
+  // Ctrl+Shift+J moves down to the second entry, which shows its comment in the top modal.
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  await expect.element(page.getByText("existing note")).toBeVisible();
+
+  // Ctrl+Shift+M opens the comment editor prefilled with the existing comment; Enter saves.
+  await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
+  const input = page.getByPlaceholder("Add a comment for this stash…");
+  await expect.element(input).toBeVisible();
+  await expect.element(input).toHaveValue("existing note");
+  await userEvent.keyboard(" updated{Enter}");
+  expect(comments).toEqual([{ id: "second", comment: "existing note updated" }]);
+
+  // Ctrl+Shift+K moves back up to first, Enter restores it.
+  await userEvent.keyboard("{Control>}{Shift>}K{/Shift}{/Control}");
+  await userEvent.keyboard("{Enter}");
+  expect(restored).toEqual(["first"]);
 });
