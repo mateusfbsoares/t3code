@@ -319,6 +319,22 @@ const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
+async function withProjectOpen<Resource extends Disposable, Value>(
+  resource: Resource,
+  run: (resource: Resource) => Promise<Value>,
+): Promise<Value> {
+  using open = resource;
+  return await run(open);
+}
+
+async function withSubmissionCleanup(run: () => Promise<void>, cleanup: () => void) {
+  try {
+    await run();
+  } finally {
+    cleanup();
+  }
+}
+
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
   intent: CommandPaletteOpenIntent | null,
@@ -488,7 +504,9 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
-  const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
+  const setHighlightedItemValue = (value: string | null) => {
+    if (highlight.getState().value !== value) highlight.setState({ value });
+  };
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
@@ -500,6 +518,7 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   function highlightItem(value: string | null): void {
+    if (highlight.getState().value === value) return;
     setHighlightedItemValue(value);
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
   }
@@ -2336,22 +2355,23 @@ function OpenCommandPaletteDialog(props: {
     pendingAddProjects.current.set(key, submission);
     addProjectSubmission.current = submission;
     const isLatest = () => addProjectSubmission.current === submission;
-    try {
-      await addProjectForEnvironment(
-        input,
-        () => {
-          if (isLatest()) closeProjectView();
-        },
-        (claimOpen) => {
-          submission.claimOpen = claimOpen;
-        },
-      );
-    } finally {
-      if (pendingAddProjects.current.get(key) === submission) {
-        pendingAddProjects.current.delete(key);
-      }
-      if (isLatest()) addProjectSubmission.current = null;
-    }
+    await withSubmissionCleanup(
+      () =>
+        addProjectForEnvironment(
+          input,
+          () => {
+            if (isLatest()) closeProjectView();
+          },
+          (claimOpen) => {
+            submission.claimOpen = claimOpen;
+          },
+        ),
+      () => {
+        if (pendingAddProjects.current.get(key) === submission)
+          pendingAddProjects.current.delete(key);
+        if (isLatest()) addProjectSubmission.current = null;
+      },
+    );
   };
   const addProjectForEnvironment = async (
     input: AddProjectInput,
@@ -2462,22 +2482,42 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    using projectOpen = captureProjectOpen();
-    onProjectOpen(projectOpen.claim);
-    const projectId = newProjectId();
-    const createResult = await createProject({
-      environmentId: input.environmentId,
-      input: {
-        projectId,
-        title: inferProjectTitleFromPath(cwd),
-        workspaceRoot: cwd,
-        createWorkspaceRootIfMissing: true,
-        defaultModelSelection: null,
-      },
-    });
-    if (createResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(createResult)) {
-        const error = squashAtomCommandFailure(createResult);
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      onProjectOpen(projectOpen.claim);
+      const projectId = newProjectId();
+      const createResult = await createProject({
+        environmentId: input.environmentId,
+        input: {
+          projectId,
+          title: inferProjectTitleFromPath(cwd),
+          workspaceRoot: cwd,
+          createWorkspaceRootIfMissing: true,
+          defaultModelSelection: null,
+        },
+      });
+      if (createResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(createResult)) {
+          const error = squashAtomCommandFailure(createResult);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to add project`,
+              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+        return;
+      }
+
+      const navigationResult = await settlePromise(() =>
+        openAddedProject(
+          scopeProjectRef(input.environmentId, projectId),
+          createResult.value,
+          projectOpen,
+        ),
+      );
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -2485,29 +2525,10 @@ function OpenCommandPaletteDialog(props: {
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
+        return;
       }
-      return;
-    }
-
-    const navigationResult = await settlePromise(() =>
-      openAddedProject(
-        scopeProjectRef(input.environmentId, projectId),
-        createResult.value,
-        projectOpen,
-      ),
-    );
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to add project`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-      return;
-    }
-    closeProjectView();
+      closeProjectView();
+    });
   };
 
   const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
@@ -2605,23 +2626,24 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     const closeProjectView = captureProjectViewClose();
-    using projectOpen = captureProjectOpen();
-    newProjectSubmittingRef.current = true;
-    setIsCreatingNewProject(true);
-    const created = await settlePromise(() =>
-      createNewProject(
-        {
-          environmentId: newProjectFlow.environmentId,
-          name: newProjectName,
-          publishTo: newProjectPublishes ? newProjectPublishTarget : null,
-        },
-        (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
-      ),
-    );
-    newProjectSubmittingRef.current = false;
-    setIsCreatingNewProject(false);
-    if (created._tag === "Failure") throw squashAtomCommandFailure(created);
-    if (created.value) closeProjectView();
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      newProjectSubmittingRef.current = true;
+      setIsCreatingNewProject(true);
+      const created = await settlePromise(() =>
+        createNewProject(
+          {
+            environmentId: newProjectFlow.environmentId,
+            name: newProjectName,
+            publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+          },
+          (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
+        ),
+      );
+      newProjectSubmittingRef.current = false;
+      setIsCreatingNewProject(false);
+      if (created._tag === "Failure") throw squashAtomCommandFailure(created);
+      if (created.value) closeProjectView();
+    });
   }
 
   function getDefaultCloneDestination(
@@ -2815,67 +2837,68 @@ function OpenCommandPaletteDialog(props: {
 
     const paletteAtStart = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
-    using projectOpen = captureProjectOpen();
-    setIsRemoteProjectCloning(true);
-    const startResult = await startProjectClone({
-      environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId: newProjectId(),
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
-    });
-    setIsRemoteProjectCloning(false);
-    if (startResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(startResult)) {
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      setIsRemoteProjectCloning(true);
+      const startResult = await startProjectClone({
+        environmentId: addProjectCloneFlow.environmentId,
+        input: {
+          projectId: newProjectId(),
+          title: inferProjectTitleFromPath(destinationPath),
+          createdAt: new Date().toISOString(),
+          remoteUrl: addProjectCloneFlow.remoteUrl,
+          destinationPath,
+        },
+      });
+      setIsRemoteProjectCloning(false);
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Clone failed`,
+              description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            }),
+          );
+        }
+        return;
+      }
+      void suggestAppAccessForRemote(
+        addProjectCloneFlow.environmentId,
+        addProjectCloneFlow.remoteUrl,
+      );
+      const palette = useCommandPaletteStore.getState();
+      if (
+        palette.session !== paletteAtStart.session ||
+        (palette.open &&
+          (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
+      ) {
+        return;
+      }
+      if (palette.open) setOpen(false);
+      const projectRef = scopeProjectRef(
+        addProjectCloneFlow.environmentId,
+        startResult.value.projectId,
+      );
+      const project = await waitForProject(
+        projectRef,
+        addProjectDraftId === null ? 3_000 : 6_000,
+      ).catch(() => null);
+      const paletteAfterSync = useCommandPaletteStore.getState();
+      if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
+      const navigationResult = await settlePromise(() =>
+        openSyncedProject(projectRef, project, projectOpen),
+      );
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Clone failed`,
-            description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            title: gt`Failed to open project`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
       }
-      return;
-    }
-    void suggestAppAccessForRemote(
-      addProjectCloneFlow.environmentId,
-      addProjectCloneFlow.remoteUrl,
-    );
-    const palette = useCommandPaletteStore.getState();
-    if (
-      palette.session !== paletteAtStart.session ||
-      (palette.open &&
-        (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
-    ) {
-      return;
-    }
-    if (palette.open) setOpen(false);
-    const projectRef = scopeProjectRef(
-      addProjectCloneFlow.environmentId,
-      startResult.value.projectId,
-    );
-    const project = await waitForProject(
-      projectRef,
-      addProjectDraftId === null ? 3_000 : 6_000,
-    ).catch(() => null);
-    const paletteAfterSync = useCommandPaletteStore.getState();
-    if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
-    const navigationResult = await settlePromise(() =>
-      openSyncedProject(projectRef, project, projectOpen),
-    );
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to open project`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    }
+    });
   }
 
   const browseTo = async (name: string): Promise<void> => {

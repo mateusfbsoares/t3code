@@ -52,23 +52,39 @@ export const headerNoticeHistory = {
       // History is a convenience; a full or blocked storage must not break the notification.
       return;
     }
-    for (const listener of listeners) listener();
+    refresh();
   },
   clear() {
     window.localStorage.removeItem(STORAGE_KEY);
-    for (const listener of listeners) listener();
+    refresh();
   },
 };
 
+const refresh = () => {
+  const previous = cached;
+  if (read() !== previous) for (const listener of listeners) listener();
+};
+
+const onStorage = (event: StorageEvent) => {
+  if (event.key === STORAGE_KEY || event.key === null) refresh();
+};
+
 const subscribe = (listener: () => void) => {
+  if (listeners.size === 0) {
+    window.addEventListener("storage", onStorage);
+    read();
+  }
   listeners.add(listener);
-  window.addEventListener("storage", listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("storage", listener);
+    if (listeners.size === 0) window.removeEventListener("storage", onStorage);
   };
 };
 
 export function useHeaderNoticeHistory(): ReadonlyArray<NoticeHistoryEntry> {
-  return useSyncExternalStore(subscribe, read, () => EMPTY);
+  return useSyncExternalStore(
+    subscribe,
+    () => cached,
+    () => EMPTY,
+  );
 }

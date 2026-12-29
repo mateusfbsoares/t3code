@@ -73,9 +73,10 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { optionalRecording } from "~/lib/uiContextBoundary";
 import {
   readHtmlRenderPointerEvent,
+  HTML_RENDER_RECORDING_METHOD,
   useHtmlRenderPointerBridgeSrc,
 } from "~/lib/uiContextHtmlRender";
-import { recordHtmlRenderPointerEvent } from "~/lib/uiContextTracker";
+import { recordHtmlRenderPointerEvent, uiContextTracker } from "~/lib/uiContextTracker";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -449,6 +450,13 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const postRecording = (active: boolean) => {
+    frameRef.current?.contentWindow?.postMessage(
+      { method: HTML_RENDER_RECORDING_METHOD, active },
+      "*",
+    );
+  };
+  useEffect(() => uiContextTracker.subscribeSampling(postRecording), [frameRef]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -556,9 +564,7 @@ export function HtmlRenderDocument(props: {
     }
     const pointer = readHtmlRenderPointerEvent(event.data);
     if (pointer !== undefined) {
-      optionalRecording("hover", () =>
-        recordHtmlRenderPointerEvent(frame, props.title, pointer),
-      );
+      optionalRecording("hover", () => recordHtmlRenderPointerEvent(frame, props.title, pointer));
       return;
     }
     const active = frame.ownerDocument.activeElement;
@@ -649,6 +655,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          postRecording(uiContextTracker.isSampling());
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", reveal, props.className)}

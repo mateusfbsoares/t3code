@@ -1,3 +1,4 @@
+import { isAnyThreadWindowInView, subscribeThreadWindowVisibility } from "~/threadPopoutStore";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { UsageDay } from "@t3tools/contracts/usage";
@@ -119,7 +120,7 @@ function ProviderLimitsWatcher({ environmentId }: { readonly environmentId: Envi
 
   const [asked] = useState(() => new Map<string, number>());
   const readDueLimits = useEffectEvent((forceMissing = false) => {
-    if (document.visibilityState !== "visible") return;
+    if (!isAnyThreadWindowInView()) return;
     const list = providers ?? [];
     if (forceMissing) {
       for (const { instanceId, usageLimits } of list) {
@@ -140,13 +141,22 @@ function ProviderLimitsWatcher({ environmentId }: { readonly environmentId: Envi
   useEffect(() => {
     const check = () => readDueLimits();
     const onOnline = () => readDueLimits(true);
-    check();
-    const timer = setInterval(check, LIMITS_CHECK_MS);
-    document.addEventListener("visibilitychange", check);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const sync = () => {
+      if (!isAnyThreadWindowInView()) {
+        clearInterval(timer);
+        timer = undefined;
+      } else if (timer === undefined) {
+        check();
+        timer = setInterval(check, LIMITS_CHECK_MS);
+      }
+    };
+    const release = subscribeThreadWindowVisibility(sync);
+    sync();
     window.addEventListener("online", onOnline);
     return () => {
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", check);
+      release();
       window.removeEventListener("online", onOnline);
     };
   }, []);
