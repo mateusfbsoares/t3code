@@ -143,6 +143,8 @@ interface ChatShortcutsInput {
   readonly commands: ChatShortcutCommands;
   /** Handles commands not in `commands`, such as project scripts. */
   readonly fallback: (command: KeybindingCommand) => ChatShortcutHandler | undefined;
+  /** Takes an Escape that would stop the thread when there is nothing to stop. */
+  readonly leaveOnEscape?: (event: KeyboardEvent) => boolean;
 }
 
 /**
@@ -332,7 +334,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!pendingStops.current.delete(event) || owner.querySelector(ESCAPE_LAYER_SELECTOR)) return;
     const run = input.commands["thread.stop"];
     const terminalFocusOwner = getTerminalFocusOwner(owner);
-    if (!run || run({ event, terminalFocusOwner }) === false) return;
+    if (!run || run({ event, terminalFocusOwner }) === false) {
+      if (!input.leaveOnEscape?.(event)) return;
+    }
     popupOwners.delete(owner);
     event.preventDefault();
     event.stopPropagation();

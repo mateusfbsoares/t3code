@@ -270,6 +270,8 @@ import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
+import { runMainWindowCommand } from "../shortcuts/dispatcher";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
@@ -3483,6 +3485,8 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
+        // Escape leaves the thread instead (leaveOnEscape), even while it works.
+        if (event.key === "Escape") return false;
         if (!canInterruptRunningThread) return false;
         // Leave Escape to dictation while it runs.
         if (
@@ -3496,6 +3500,19 @@ export default function ChatView(props: ChatViewProps) {
         if (!event.repeat && composerRef.current?.requestStop() !== true) void onInterruptStable();
       },
     },
+    // Escape opens a new thread without a project, as Chat: New Without Project.
+    leaveOnEscape: (event) =>
+      !embedded &&
+      !poppedOut &&
+      routeKind === "server" &&
+      event.isTrusted &&
+      !event.repeat &&
+      !composerRef.current?.isVoiceInputActive() &&
+      !hasPresentedActiveVoiceInput() &&
+      !backgroundVoiceInput() &&
+      // Escape clears a sidebar thread selection first.
+      useThreadSelectionStore.getState().selectedThreadKeys.size === 0 &&
+      runMainWindowCommand("chat.newWithoutProject", event),
     fallback: (command) => {
       const scriptId = projectScriptIdFromCommand(command);
       if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
