@@ -117,12 +117,16 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   const tracker = useTooltipScrollTracker();
   const actionsRef = use(TooltipHoverContext);
   if (!tracker || !actionsRef) {
-    return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+    return (
+      <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} delay={0} closeDelay={0} />
+    );
   }
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
       {...props}
+      delay={0}
+      closeDelay={0}
       onMouseEnter={(event) => {
         props.onMouseEnter?.(event);
         // Base UI also cancels delayed hover opens through this action.

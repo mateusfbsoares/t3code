@@ -57,13 +57,20 @@ const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const NO_MESSAGE_MATCHES: ThreadListMessageMatches = new Map();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
-function sortSnoozedThreads<T extends { readonly snoozedUntil?: string | null | undefined }>(
-  threads: readonly T[],
-): T[] {
+function sortSnoozedThreads<
+  T extends {
+    readonly snoozedAt?: string | null | undefined;
+    readonly snoozedUntil?: string | null | undefined;
+  },
+>(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
   return threads
-    .map((thread) => ({ thread, wake: Date.parse(thread.snoozedUntil ?? "") || 0 }))
-    .sort((left, right) => left.wake - right.wake)
+    .map((thread) => ({
+      thread,
+      wake: Date.parse(thread.snoozedUntil ?? "") || 0,
+      snoozedAt: Date.parse(thread.snoozedAt ?? "") || 0,
+    }))
+    .sort((left, right) => left.wake - right.wake || right.snoozedAt - left.snoozedAt)
     .map(({ thread }) => thread);
 }
 
