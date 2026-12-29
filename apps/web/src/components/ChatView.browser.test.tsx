@@ -1588,6 +1588,39 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it.each(["side", "btw"])(
+  "/%s in an embedded side chat starts another side chat of the main thread",
+  async (command) => {
+    await page.viewport(1400, 900);
+    const parent = threadWithHistory(`parent-sibling-${command}`, 1);
+    const sideChat = { ...threadWithHistory(`side-sibling-${command}`, 1), sideChatOf: parent.id };
+    const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+    using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+    await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+    const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+    await userEvent.click(sideEditor);
+    await insertText(`/${command} and this?`);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({ type: "message.dispatch", text: "and this?" }),
+      ),
+    );
+    expect(dispatchedCommands().find((sent) => sent.type === "thread.fork")).toEqual(
+      expect.objectContaining({ sourceThreadId: parent.id }),
+    );
+    // The new side chat's tab takes over in the main thread's panel.
+    await expect
+      .element(page.getByRole("textbox", { name: `Message ${sideChat.title}`, exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByTestId("side-thread-pane")).toBeVisible();
+  },
+);
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
