@@ -6,12 +6,14 @@ import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   resolveSelectableModel,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
+import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 
 import type { DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
@@ -129,6 +131,26 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
         }
       : {}),
   };
+}
+
+/** The reasoning level the picker shows, defaults included; null for a model without one. */
+export function getComposerReasoningLabel(
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+  provider: ProviderDriverKind,
+  modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+): string | null {
+  const { caps, selections } = resolveComposerOptionSelections(
+    models,
+    model,
+    provider,
+    modelOptions,
+    undefined,
+  );
+  const descriptor = getProviderOptionDescriptors({ caps, selections }).find(
+    (entry) => entry.type === "select" && isReasoningSelect(entry),
+  );
+  return getProviderOptionCurrentLabel(descriptor) ?? null;
 }
 
 /** The caret stays on the same character when stepping strips a typed Ultrathink prefix. */
