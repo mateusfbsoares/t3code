@@ -24,12 +24,30 @@ type UndoOptions = {
   undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
+  /** The thread or draft, as the undo history names it. */
+  title?: string | undefined;
   commit?: () => void;
+  /** Runs after the undo succeeds; in a group, only for the latest entry that did. */
+  reveal?: () => void;
 };
+
+/** What one press of mod+z, or one click on its row, restores. */
+export type ThreadUndoHistoryEntry = {
+  id: number;
+  action: UndoOptions["action"];
+  count: number;
+  title: string | undefined;
+  at: number;
+};
+
+const HISTORY_ROWS = 5;
 
 type UndoNotice = {
   action: UndoOptions["action"];
   count: number;
+  visible: boolean;
+  /** Newest first. */
+  history: ThreadUndoHistoryEntry[];
   undo: () => Promise<void>;
 };
 
@@ -159,23 +177,112 @@ function setNotice(notice: UndoNotice | null) {
   });
 }
 
-let liveUndos: UndoOptions[] = [];
+/** How long the notice stays on screen. The actions stay undoable after it hides. */
+const NOTICE_MS = 10_000;
+
+// Actions share a batch, and one undo, only while the earlier one's notice is still up.
+let liveUndos: (UndoOptions & { batch: number; at: number })[] = [];
+
+function undoHistory(): ThreadUndoHistoryEntry[] {
+  const rows: ThreadUndoHistoryEntry[] = [];
+  for (let index = liveUndos.length - 1; index >= 0; index--) {
+    const { batch: id, action, title, at } = liveUndos[index]!;
+    const row = rows.at(-1);
+    if (row?.id === id) row.count++;
+    else if (rows.length === HISTORY_ROWS) break;
+    else rows.push({ id, action, title, at, count: 1 });
+  }
+  return rows;
+}
+let batch = 0;
+let noticeVisible = false;
 let expiry: ReturnType<typeof setTimeout> | undefined;
-// A new notice owns mod+z even inside a text field, until the user presses
-// another key or edits text. After that, mod+z is the field's own undo again.
-let shortcutClaimed = false;
+// Text fields edited since the last action keep mod+z as their own undo.
+let editedFields = new WeakSet<EventTarget>();
 
 function scheduleExpiry() {
   clearTimeout(expiry);
+  noticeVisible = true;
   expiry = setTimeout(() => {
-    const expired = liveUndos;
-    liveUndos = [];
-    for (const { claim, commit } of expired) {
-      claim.finish();
-      commit?.();
-    }
+    noticeVisible = false;
     refreshNotice();
-  }, 5_000);
+  }, NOTICE_MS);
+}
+
+/** The actions restored together, newest first. */
+function undoGroup(id: number): typeof liveUndos {
+  return liveUndos.filter((entry) => entry.batch === id).reverse();
+}
+
+async function undoEntries(group: typeof liveUndos) {
+  const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
+  if (current.length === 0) return;
+  // Remove before awaiting to prevent repeated actions restoring a group twice.
+  liveUndos = liveUndos.filter((entry) => !group.includes(entry));
+  refreshNotice();
+  let undone = 0;
+  const refused: typeof liveUndos = [];
+  const restored = new Set<UndoOptions>();
+  await Promise.all(
+    current.map(async (entry) => {
+      const { undo, failureTitle, claim } = entry;
+      const m = await getMessages();
+      const reportFailure = (error: unknown) => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(failureTitle),
+            description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+          }),
+        );
+      };
+      try {
+        const result = await undo();
+        if (result._tag === "Refused") {
+          reportFailure(new Error(result.message));
+          if (claim.isCurrent()) {
+            refused.push(entry);
+          } else {
+            entry.commit?.();
+          }
+          return;
+        }
+        claim.finish();
+        if (result._tag === "Success") {
+          undone++;
+          restored.add(entry);
+        } else if (!isAtomCommandInterrupted(result)) {
+          reportFailure(squashAtomCommandFailure(result));
+        }
+      } catch (error) {
+        claim.finish();
+        reportFailure(error);
+      }
+    }),
+  );
+  // `current` is newest first, whatever order the replies arrived in.
+  current.find((entry) => restored.has(entry) && entry.reveal)?.reveal?.();
+  if (refused.length > 0) {
+    const stillCurrent: typeof liveUndos = [];
+    for (const entry of refused) {
+      if (entry.claim.isCurrent()) {
+        stillCurrent.push(entry);
+      } else {
+        entry.commit?.();
+      }
+    }
+    if (stillCurrent.length > 0) {
+      liveUndos.push(...stillCurrent.reverse());
+      // Back where they were: a refused older row must not become the next mod+z.
+      liveUndos.sort((left, right) => left.batch - right.batch);
+      refreshNotice();
+      scheduleExpiry();
+    }
+  }
+  // Failures already raise a toast, so only what was actually restored is spoken.
+  if (undone > 0) {
+    announce((await getMessages())(UNDONE[current[0]!.action]({ count: undone })));
+  }
 }
 
 function refreshNotice() {
@@ -185,82 +292,17 @@ function refreshNotice() {
   const latest = liveUndos.at(-1);
   if (!latest) {
     clearTimeout(expiry);
+    noticeVisible = false;
     setNotice(null);
     return;
   }
-  const group: UndoOptions[] = [];
-  for (let index = liveUndos.length - 1; index >= 0; index--) {
-    const entry = liveUndos[index]!;
-    if (entry.action !== latest.action) break;
-    group.push(entry);
-  }
+  const group = undoGroup(latest.batch);
   setNotice({
     action: latest.action,
     count: group.length,
-    undo: async () => {
-      const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
-      if (current.length === 0) return;
-      // Remove before awaiting to prevent repeated actions restoring a group twice.
-      liveUndos = liveUndos.filter((entry) => !group.includes(entry));
-      refreshNotice();
-      let undone = 0;
-      const refused: UndoOptions[] = [];
-      await Promise.all(
-        current.map(async (entry) => {
-          const { undo, failureTitle, claim } = entry;
-          const m = await getMessages();
-          const reportFailure = (error: unknown) => {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: m(failureTitle),
-                description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-              }),
-            );
-          };
-          try {
-            const result = await undo();
-            if (result._tag === "Refused") {
-              reportFailure(new Error(result.message));
-              if (claim.isCurrent()) {
-                refused.push(entry);
-              } else {
-                entry.commit?.();
-              }
-              return;
-            }
-            claim.finish();
-            if (result._tag === "Success") undone++;
-            else if (!isAtomCommandInterrupted(result)) {
-              reportFailure(squashAtomCommandFailure(result));
-            }
-          } catch (error) {
-            claim.finish();
-            reportFailure(error);
-          }
-        }),
-      );
-      if (refused.length > 0) {
-        const stillCurrent: UndoOptions[] = [];
-        for (const entry of refused) {
-          if (entry.claim.isCurrent()) {
-            stillCurrent.push(entry);
-          } else {
-            entry.commit?.();
-          }
-        }
-        if (stillCurrent.length > 0) {
-          stillCurrent.reverse();
-          liveUndos.push(...stillCurrent);
-          refreshNotice();
-          scheduleExpiry();
-        }
-      }
-      // Failures already raise a toast, so only what was actually restored is spoken.
-      if (undone > 0) {
-        announce((await getMessages())(UNDONE[latest.action]({ count: undone })));
-      }
-    },
+    visible: noticeVisible,
+    history: undoHistory(),
+    undo: () => undoEntries(group),
   });
 }
 
@@ -273,21 +315,44 @@ export function undoLatestThreadAction(): boolean {
   return true;
 }
 
-/** Whether mod+z should undo the notice's actions even while a text field is focused. */
-export function threadUndoClaimsShortcut(): boolean {
-  return shortcutClaimed && useThreadUndoNotice.getState().notice !== null;
+/** Undoes one history row, leaving the ones before and after it undoable. */
+export function undoThreadHistoryEntry(id: number): void {
+  void undoEntries(undoGroup(id));
 }
 
-/** Called on any other keypress or text edit; hands mod+z back to text fields. */
-export function releaseThreadUndoShortcut() {
-  shortcutClaimed = false;
+/** Whether mod+z should undo the latest action although this text field is focused. */
+export function threadUndoClaimsShortcut(field: EventTarget | null): boolean {
+  return (
+    useThreadUndoNotice.getState().notice !== null && field !== null && !editedFields.has(field)
+  );
+}
+
+/** Called when a field's text is edited; its mod+z is then its own undo. */
+export function noteThreadUndoFieldEdit(field: EventTarget) {
+  editedFields.add(field);
+}
+
+/** Called on navigation, where the same field element starts over with other text. */
+export function forgetThreadUndoFieldEdits() {
+  editedFields = new WeakSet();
 }
 
 /** Shows one compact confirmation for the currently undoable thread actions. */
 export function showThreadUndoNotice(options: UndoOptions) {
   if (!options.claim.isCurrent()) return;
-  liveUndos.push(options);
-  shortcutClaimed = true;
-  refreshNotice();
+  const latest = liveUndos.at(-1);
+  if (!noticeVisible || latest?.action !== options.action) batch++;
+  liveUndos.push({ ...options, batch, at: Date.now() });
+  const oldestVisibleBatch = undoHistory().at(-1)?.id ?? batch;
+  const evicted = liveUndos.filter((entry) => entry.batch < oldestVisibleBatch);
+  if (evicted.length > 0) {
+    liveUndos = liveUndos.filter((entry) => entry.batch >= oldestVisibleBatch);
+    for (const entry of evicted) {
+      entry.claim.finish();
+      entry.commit?.();
+    }
+  }
+  forgetThreadUndoFieldEdits();
   scheduleExpiry();
+  refreshNotice();
 }

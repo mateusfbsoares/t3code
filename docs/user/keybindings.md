@@ -85,9 +85,11 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus. While the usage limits panel is open, Escape closes it first, even with text in the composer.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
+- `chat.readFromHere` (`mod+shift+r`): Reads a reply aloud from the start of the selected text, like clicking **Read from here**, or from the word closest to the mouse when nothing is selected. Press it again to read from somewhere else, and `Escape` to stop. In the desktop app, `F5` reloads the window.
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
 - `thread.toggleRead` (unbound by default): Marks the focused thread's latest result read or unread.
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
+- `chat.askInSideChat` (`mod+alt+c`, and `mod+shift+s` once `thread.settle` uses another key): Opens a side chat citing the text selected in an assistant message, like clicking **Ask in side chat**.
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - On desktop, `Ctrl+Tab` (`thread.next`) and `Ctrl+Shift+Tab` (`thread.previous`) cycle through the sidebar in the same order as `mod+1` through `mod+9`. Browsers reserve these shortcuts for tabs.

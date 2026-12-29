@@ -220,6 +220,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
+import type { FileRevealDetail } from "~/rightPanelStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -269,7 +270,7 @@ function markdownPreview(
 function filePreview(
   relativePath: string,
   workspaceMutationId: string | null = null,
-  reveal: { line: number; requestId: number } | null = null,
+  reveal: { line?: number; detail?: FileRevealDetail; requestId: number } | null = null,
   thread = threadRef,
 ) {
   return (
@@ -284,6 +285,7 @@ function filePreview(
       availableEditors={[]}
       openInShortcutEnabled={false}
       revealLine={reveal?.line ?? null}
+      revealDetail={reveal?.detail}
       revealRequestId={reveal?.requestId ?? 0}
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
@@ -993,6 +995,65 @@ describe("open file in preview browser", () => {
   });
 });
 
+it("opens a PDF at the quoted page and tints the quote there", async () => {
+  using _settings = setup();
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const pages = Array.from({ length: 12 }, (_, index) => index);
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((index) => `${3 + index * 2} 0 R`).join(" ")}] >>`,
+    ...pages.flatMap((index) => {
+      const text = `BT /F1 24 Tf 30 400 Td (Shared finding) Tj 0 -40 Td (continues on ${index + 1}) Tj ET`;
+      return [
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${3 + pages.length * 2} 0 R >> >> /Contents ${4 + index * 2} 0 R >>`,
+        `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+      ];
+    }),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  const source = `%PDF-1.4\n${objects.map((object, index) => `${index + 1} 0 obj\n${object}\nendobj\n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n%%EOF`;
+  const url = URL.createObjectURL(new Blob([source], { type: "application/pdf" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+  state.assetUrl = { _tag: "Success", url, expiresAt: Number.MAX_SAFE_INTEGER };
+  const tinted = () =>
+    [...(CSS.highlights.get("t3-file-reference") ?? [])].map((range) => range as Range);
+  const preview = (reveal: Parameters<typeof filePreview>[2]) => (
+    <div style={{ height: 600, width: 500, display: "flex", flexDirection: "column" }}>
+      {filePreview("paper.pdf", null, reveal)}
+    </div>
+  );
+  // Every page starts the same, so only the page number tells the quotes apart.
+  await using screen = await render(
+    preview({ detail: { text: "Shared finding", page: 8 }, requestId: 1 }),
+  );
+  await vi.waitFor(
+    () => {
+      const [range] = tinted();
+      expect(range?.toString()).toBe("Shared finding");
+      expect(range!.startContainer.parentElement!.closest("[data-pdf-page]")).toHaveAttribute(
+        "data-pdf-page",
+        "8",
+      );
+    },
+    { timeout: 10_000 },
+  );
+  const region = screen.container.querySelector('[role="region"]')!;
+  await vi.waitFor(() => {
+    const box = region.getBoundingClientRect();
+    const { top, bottom } = tinted()[0]!.getBoundingClientRect();
+    expect(top).toBeGreaterThan(box.top);
+    expect(bottom).toBeLessThan(box.bottom);
+  });
+
+  // A link's line is a page here, and an open document moves to it.
+  await screen.rerender(preview({ line: 3, requestId: 2 }));
+  await expect.element(screen.getByText("3 / 12 pages")).toBeVisible();
+});
+
 describe("workspace browser preview refresh", () => {
   it.each([
     {
@@ -1215,6 +1276,58 @@ describe("rendered Markdown keyboard scrolling", () => {
     expect(list).not.toBeNull();
     return list!;
   };
+
+  it("shows a linked Markdown line in the rendered view, tinted, or the source when it is missing", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const preview = (reveal: Parameters<typeof filePreview>[2]) => {
+      state.file = {
+        relativePath: "long.md",
+        contents: longMarkdown,
+        byteLength: longMarkdown.length,
+        truncated: false,
+      };
+      return (
+        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+          {filePreview("long.md", null, reveal)}
+        </div>
+      );
+    };
+    const tinted = () => {
+      const highlight = CSS.highlights.get("t3-file-reference");
+      return highlight ? [...highlight].map((range) => range.toString()) : [];
+    };
+    await using screen = await render(preview(null));
+    await vi.waitFor(() => expect(document.querySelector("h2")).not.toBeNull());
+
+    // Line 599 is "Paragraph 150.", far below what the list has mounted.
+    await screen.rerender(preview({ line: 599, requestId: 1 }));
+    await vi.waitFor(() => expect(tinted()).toEqual(["Paragraph 150."]));
+    const paragraph = [...document.querySelectorAll("p")].find(
+      (element) => element.textContent === "Paragraph 150.",
+    )!;
+    const box = paragraph.closest("[data-file-reference-highlights]")!.getBoundingClientRect();
+    await vi.waitFor(() => {
+      const { top } = paragraph.getBoundingClientRect();
+      expect(top).toBeGreaterThan(box.top);
+      expect(top).toBeLessThan(box.bottom);
+    });
+    expect(document.querySelector("diffs-container")).toBeNull();
+
+    // A click in the text clears the tint.
+    await userEvent.click(paragraph);
+    expect(tinted()).toEqual([]);
+
+    // A quote has only its rendered text, here across two blocks the list has not mounted.
+    await screen.rerender(preview({ detail: { text: "Section 90\nParagraph 90." }, requestId: 3 }));
+    await vi.waitFor(() =>
+      expect(tinted().map((text) => text.replace(/\s/g, ""))).toEqual(["Section90Paragraph90."]),
+    );
+
+    // A line the rendered text cannot show opens the source instead.
+    await screen.rerender(preview({ line: 5000, requestId: 4 }));
+    await vi.waitFor(() => expect(document.querySelector("diffs-container")).not.toBeNull());
+  });
 
   it("scrolls with PageDown after clicking the rendered text", async () => {
     using _settings = setup();

@@ -21,7 +21,7 @@ function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
 
 function MenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
   return (
-    <MenuPrimitive.Trigger className={className} data-slot="menu-trigger" {...props}>
+    <MenuPrimitive.Trigger className={className} data-slot="menu-trigger" {...props} delay={0} closeDelay={0}>
       {children}
     </MenuPrimitive.Trigger>
   );
@@ -389,6 +389,8 @@ function MenuSubTrigger({
       data-inset={inset}
       data-slot="menu-sub-trigger"
       {...props}
+      delay={0}
+      closeDelay={0}
     >
       {children}
       <ChevronRightIcon className="-me-0.5 ms-auto opacity-80" />

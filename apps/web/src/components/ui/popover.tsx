@@ -22,7 +22,7 @@ function Popover<Payload = unknown>(props: PopoverPrimitive.Root.Props<Payload>)
 
 function PopoverTrigger({ className, children, ...props }: PopoverPrimitive.Trigger.Props) {
   return (
-    <PopoverPrimitive.Trigger className={className} data-slot="popover-trigger" {...props}>
+    <PopoverPrimitive.Trigger className={className} data-slot="popover-trigger" {...props} delay={0} closeDelay={0}>
       {children}
     </PopoverPrimitive.Trigger>
   );

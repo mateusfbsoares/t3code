@@ -58,7 +58,7 @@ import { isElectron } from "~/env";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
-import type { PdfViewState } from "./PdfViewer";
+import type { PdfPageReveal, PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -70,6 +70,13 @@ import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { optionalRecording } from "~/lib/uiContextBoundary";
+import {
+  readHtmlRenderPointerEvent,
+  HTML_RENDER_RECORDING_METHOD,
+  useHtmlRenderPointerBridgeSrc,
+} from "~/lib/uiContextHtmlRender";
+import { recordHtmlRenderPointerEvent, uiContextTracker } from "~/lib/uiContextTracker";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -112,6 +119,7 @@ function PdfDocument(props: {
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
   return (
@@ -126,6 +134,7 @@ function PdfDocument(props: {
       threadRef={props.threadRef}
       reconnects={props.reconnects}
       actions={props.actions}
+      reveal={props.reveal}
     />
   );
 }
@@ -141,6 +150,7 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
@@ -172,6 +182,7 @@ function PdfDocumentRevision(props: {
         void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
       }}
       actions={props.actions}
+      reveal={props.reveal}
     />
   );
 }
@@ -197,6 +208,7 @@ export function BrowserDocumentFrame(props: {
   readonly onComplete?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
+  readonly pdfReveal?: PdfPageReveal | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
@@ -209,6 +221,7 @@ export function BrowserDocumentFrame(props: {
       threadRef={props.threadRef}
       reconnects={props.reconnects ?? 0}
       actions={props.pdfActions}
+      reveal={props.pdfReveal}
     />
   ) : props.htmlRender ? (
     <HtmlRenderDocument
@@ -422,10 +435,11 @@ export function HtmlRenderDocument(props: {
   };
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
-  const [src] = useState(
+  const [rawSrc] = useState(
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
+  const src = useHtmlRenderPointerBridgeSrc(rawSrc);
   const [loaded, setLoaded] = useState(false);
   const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
@@ -436,6 +450,13 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const postRecording = (active: boolean) => {
+    frameRef.current?.contentWindow?.postMessage(
+      { method: HTML_RENDER_RECORDING_METHOD, active },
+      "*",
+    );
+  };
+  useEffect(() => uiContextTracker.subscribeSampling(postRecording), [frameRef]);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -541,6 +562,11 @@ export function HtmlRenderDocument(props: {
       });
       return;
     }
+    const pointer = readHtmlRenderPointerEvent(event.data);
+    if (pointer !== undefined) {
+      optionalRecording("hover", () => recordHtmlRenderPointerEvent(frame, props.title, pointer));
+      return;
+    }
     const active = frame.ownerDocument.activeElement;
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
@@ -606,7 +632,7 @@ export function HtmlRenderDocument(props: {
     <>
       <iframe
         ref={frameRef}
-        src={src}
+        src={src ?? undefined}
         title={props.title}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
         sandbox="allow-scripts allow-forms"
@@ -614,6 +640,7 @@ export function HtmlRenderDocument(props: {
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
+          if (src === null) return;
           setLoaded(true);
           setSelection(null);
           report("hasLoaded");
@@ -628,6 +655,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          postRecording(uiContextTracker.isSampling());
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", reveal, props.className)}
