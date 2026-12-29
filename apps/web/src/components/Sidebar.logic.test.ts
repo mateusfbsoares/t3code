@@ -22,6 +22,7 @@ import {
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
+  sidebarBoundaryId,
   sidebarMarkerId,
   planSidebarGroupMove,
   planSidebarThreadDrop,
@@ -1106,5 +1107,144 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("resolveSidebarDropTarget with subgroups", () => {
+  const items: SidebarListItem[] = [
+    { kind: "marker", marker: "pinned-header" },
+    { kind: "marker", marker: "pinned-divider" },
+    { kind: "group", key: "group:active:g1", section: "active", group: "g1" },
+    {
+      kind: "subgroup",
+      key: "subgroup:active:g1:HQ",
+      section: "active",
+      group: "g1",
+      subgroup: "HQ",
+      collapsed: true,
+    },
+    { kind: "thread", key: "t-hq", section: "active", group: "g1", subgroup: "HQ", hidden: true },
+    {
+      kind: "subgroup",
+      key: "subgroup:active:g1:Br",
+      section: "active",
+      group: "g1",
+      subgroup: "Br",
+    },
+    { kind: "thread", key: "t-br", section: "active", group: "g1", subgroup: "Br" },
+    { kind: "thread", key: "t-loose", section: "active", group: "g1" },
+    {
+      kind: "subgroup",
+      key: "subgroup:active:g1:Empty",
+      section: "active",
+      group: "g1",
+      subgroup: "Empty",
+    },
+    { kind: "group", key: "group:active:g2", section: "active", group: "g2" },
+    { kind: "thread", key: "t-g2", section: "active", group: "g2" },
+    { kind: "thread", key: "t-orphan", section: "active" },
+    { kind: "marker", marker: "settled-header" },
+  ];
+
+  it("drops an orphan thread into an expanded, collapsed, or empty subgroup", () => {
+    const intoExpanded = resolveSidebarDropTarget(items, "t-orphan", "subgroup:active:g1:Br");
+    expect(intoExpanded?.group).toBe("g1");
+    expect(intoExpanded?.subgroup).toBe("Br");
+
+    const intoMember = resolveSidebarDropTarget(items, "t-orphan", "t-br");
+    expect(intoMember?.group).toBe("g1");
+    expect(intoMember?.subgroup).toBe("Br");
+
+    const intoCollapsed = resolveSidebarDropTarget(items, "t-orphan", "subgroup:active:g1:HQ");
+    expect(intoCollapsed?.group).toBe("g1");
+    expect(intoCollapsed?.subgroup).toBe("HQ");
+
+    const intoEmpty = resolveSidebarDropTarget(items, "t-orphan", "subgroup:active:g1:Empty");
+    expect(intoEmpty?.group).toBe("g1");
+    expect(intoEmpty?.subgroup).toBe("Empty");
+  });
+
+  it("moves a thread between subgroups, loose group slots, and orphans", () => {
+    const outUp = resolveSidebarDropTarget(items, "t-br", "subgroup:active:g1:Br");
+    expect(outUp?.group).toBe("g1");
+    expect(outUp?.subgroup).toBeNull();
+
+    const outDown = resolveSidebarDropTarget(items, "t-br", "t-loose");
+    expect(outDown?.group).toBe("g1");
+    expect(outDown?.subgroup).toBeNull();
+
+    const looseIntoEmpty = resolveSidebarDropTarget(items, "t-loose", "subgroup:active:g1:Empty");
+    expect(looseIntoEmpty?.group).toBe("g1");
+    expect(looseIntoEmpty?.subgroup).toBe("Empty");
+    expect(looseIntoEmpty?.stays).toBeUndefined();
+
+    const toOrphan = resolveSidebarDropTarget(items, "t-br", "t-orphan");
+    expect(toOrphan?.group).toBeNull();
+    expect(toOrphan?.subgroup).toBeNull();
+
+    const crossGroup = resolveSidebarDropTarget(items, "t-g2", "subgroup:active:g1:Br");
+    expect(crossGroup?.group).toBe("g1");
+    expect(crossGroup?.subgroup).toBe("Br");
+  });
+
+  it("moves a subgroup heading into another group and rejects orphan drops", () => {
+    const intoG2 = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "group:active:g2");
+    expect(intoG2?.group).toBe("g2");
+    expect(intoG2?.subgroup).toBe("Br");
+
+    const intoG2Thread = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "t-g2");
+    expect(intoG2Thread?.group).toBe("g2");
+    expect(intoG2Thread?.subgroup).toBe("Br");
+
+    const emptyIntoG2 = resolveSidebarDropTarget(
+      items,
+      "subgroup:active:g1:Empty",
+      "group:active:g2",
+    );
+    expect(emptyIntoG2?.group).toBe("g2");
+    expect(emptyIntoG2?.subgroup).toBe("Empty");
+
+    const intoOrphan = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "t-orphan");
+    expect(intoOrphan).toBeNull();
+  });
+
+  it("supports in-place boundary drops to enter or leave a group/subgroup without swapping", () => {
+    const leaveSub = resolveSidebarDropTarget(
+      items,
+      "t-br",
+      sidebarBoundaryId("leave-subgroup", "g1", "Br"),
+    );
+    expect(leaveSub?.group).toBe("g1");
+    expect(leaveSub?.subgroup).toBeNull();
+    expect(leaveSub?.boundary).toBe("leave-subgroup");
+    expect(leaveSub?.activeOrder).toEqual(["t-hq", "t-br", "t-loose", "t-g2", "t-orphan"]);
+
+    const enterSub = resolveSidebarDropTarget(
+      items,
+      "t-loose",
+      sidebarBoundaryId("enter-subgroup", "g1", "Br"),
+    );
+    expect(enterSub?.group).toBe("g1");
+    expect(enterSub?.subgroup).toBe("Br");
+    expect(enterSub?.boundary).toBe("enter-subgroup");
+    expect(enterSub?.activeOrder).toEqual(["t-hq", "t-br", "t-loose", "t-g2", "t-orphan"]);
+
+    const leaveGroup = resolveSidebarDropTarget(
+      items,
+      "t-g2",
+      sidebarBoundaryId("leave-group", "g2"),
+    );
+    expect(leaveGroup?.group).toBeNull();
+    expect(leaveGroup?.subgroup).toBeNull();
+    expect(leaveGroup?.boundary).toBe("leave-group");
+
+    const enterGroup = resolveSidebarDropTarget(
+      items,
+      "t-orphan",
+      sidebarBoundaryId("enter-group", "g2"),
+    );
+    expect(enterGroup?.group).toBe("g2");
+    expect(enterGroup?.subgroup).toBeNull();
+    expect(enterGroup?.boundary).toBe("enter-group");
   });
 });
