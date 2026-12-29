@@ -1,3 +1,4 @@
+import { assignSubgroupIn, createEmptySubgroup, useSubgroupStore } from "../lib/threadSubgroups";
 import type { ReactNode } from "react";
 import appCss from "../index.css?inline";
 import {
@@ -1814,6 +1815,61 @@ describe("sidebar thread group rows", () => {
     for (const title of ["📌", "Pin", "pin"]) {
       await expect.element(screen.getByText(title, { exact: true })).not.toBeInTheDocument();
     }
+  });
+
+  it("keeps a subgroup with no threads where it is dragged", async () => {
+    const proj = project("active");
+    const group = { id: "ordered-group", name: "Ordered group" };
+    const member = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("filled-member"),
+      title: "Filled member",
+      group,
+    });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useQuietThreadShells).mockReturnValue([member]);
+    assignSubgroupIn([member], group.id, "Filled");
+    createEmptySubgroup(group.id, "Empty");
+    using _subgroups = new DisposableStack();
+    _subgroups.defer(() => useSubgroupStore.setState({ byThread: {}, emptyByGroup: {}, orderByGroup: {} }));
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const headings = () =>
+      [...screen.container.querySelectorAll<HTMLElement>('[data-sidebar-row^="subgroup:"]')];
+    const names = () => headings().map((row) => row.dataset.sidebarRow!.split(":").at(-1));
+    await expect.poll(names).toEqual(["Filled", "Empty"]);
+
+    const [filled, empty] = headings().map((row) => row.getBoundingClientRect());
+    const pointer = (type: string, y: number, buttons: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        isPrimary: true,
+        pointerId: 1,
+        button: 0,
+        buttons,
+        clientX: empty!.x + 40,
+        clientY: y,
+      });
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    const start = empty!.y + empty!.height / 2;
+    await act(async () => {
+      headings()[1]!.dispatchEvent(pointer("pointerdown", start, 1));
+      for (const y of [start - 10, filled!.y + 2, filled!.y + 1]) {
+        document.dispatchEvent(pointer("pointermove", y, 1));
+        await frame();
+        await frame();
+      }
+      document.dispatchEvent(pointer("pointerup", filled!.y + 1, 0));
+    });
+
+    await expect.poll(names).toEqual(["Empty", "Filled"]);
   });
 
   // regression: #62559 grouped rows drew the project icon after the layout hid it
