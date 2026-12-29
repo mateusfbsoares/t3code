@@ -1,6 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { INDEFINITE_SNOOZE_UNTIL, type TimestampFormat } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { AlarmClockOffIcon, CheckIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -52,7 +51,8 @@ export function SnoozeHoverPicker({
     ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the picker is open, so each opening reads a fresh time.
       resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
     : [];
-  const currentIndefinite = isIndefiniteSnooze(snoozedUntil);
+  const currentIndefinite =
+    Date.parse(snoozedUntil) >= Date.parse(INDEFINITE_SNOOZE_UNTIL);
 
   return (
     <PreviewCard open={open} onOpenChange={handleOpenChange}>

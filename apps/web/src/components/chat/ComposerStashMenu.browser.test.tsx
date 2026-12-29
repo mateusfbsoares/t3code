@@ -15,14 +15,16 @@ function Composer({
   dialog = false,
   disabled = false,
   initialOpen = true,
+  entryIds = ["first", "second"],
 }: {
   dialog?: boolean;
   disabled?: boolean;
   initialOpen?: boolean;
+  entryIds?: readonly string[];
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [entries, setEntries] = useState(
-    ["first", "second"].map((id) => ({
+    entryIds.map((id) => ({
       id,
       createdAt: "2026-10-01T00:00:00.000Z",
       prompt: `${id} prompt`,
@@ -119,14 +121,15 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await expect.element(editor()).toHaveValue("second prompt");
 });
 
-it("ignores Alt on Mod+Backspace while deleting on Mod+Backspace and Mod+Shift+Backspace", async () => {
-  await using _screen = await render(<Composer />);
+it("ignores Alt and deletes the highlighted stash entry with Mod+Shift+Backspace", async () => {
+  await using _screen = await render(<Composer entryIds={["first", "second", "third"]} />);
   await focus(editor().element());
 
   await press("{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}");
   await expect.element(stash().getByText("first prompt")).toBeVisible();
   await expect.element(stash().getByText("second prompt")).toBeVisible();
 
+  await press("{ArrowDown}");
   let bubbledShiftBackspace = false;
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Backspace") bubbledShiftBackspace = true;
@@ -137,11 +140,14 @@ it("ignores Alt on Mod+Backspace while deleting on Mod+Backspace and Mod+Shift+B
   } finally {
     window.removeEventListener("keydown", onKeyDown);
   }
-  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
-  await expect.element(stash().getByText("second prompt")).toBeVisible();
   expect(bubbledShiftBackspace).toBe(false);
+  await expect.element(stash().getByText("second prompt")).not.toBeInTheDocument();
 
   await press("{Meta>}{Backspace}{/Meta}");
+  await expect.element(stash().getByText("third prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("first prompt")).toBeVisible();
+
+  await press("{Control>}{Backspace}{/Control}");
   await expect.element(stash()).not.toBeInTheDocument();
 });
 
