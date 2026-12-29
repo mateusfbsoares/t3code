@@ -387,7 +387,7 @@ export function PreviewThread({
       onClick={onOpen}
       onPointerEnter={(event) => {
         const popup = event.currentTarget.closest<HTMLElement>(
-          "[data-testid='sidebar-tab-preview']",
+          "[data-testid='sidebar-tab-preview'], [data-testid='sidebar-group-preview']",
         );
         const anchorRect = (popup ?? event.currentTarget).getBoundingClientRect();
         const rowRect = event.currentTarget.getBoundingClientRect();
