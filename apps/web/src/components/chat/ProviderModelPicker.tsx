@@ -513,6 +513,28 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   data-model-picker-effort
                   className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
                   onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.altKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      const target = isElementOfAnyWindow(event.target)
+                        ? event.target.closest<HTMLButtonElement>(
+                            "[data-effort-level]:not(:disabled)",
+                          )
+                        : null;
+                      if (target) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        target.click();
+                        setIsMenuOpen(false);
+                        return;
+                      }
+                    }
                     if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                       return;
                     event.preventDefault();
