@@ -20,6 +20,10 @@ const entities = vi.hoisted(() => ({
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
 vi.mock("./CommandPalette.logic", { spy: true });
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  usePrimaryEnvironmentId: () => EnvironmentId.make("local"),
+}));
 vi.mock("./chat/rightPanelSurfacePreload", async (original) => ({
   ...(await original<typeof import("./chat/rightPanelSurfacePreload")>()),
   preloadThreadPullRequestsPanel: entities.preloadThreadPullRequestsPanel,
@@ -224,6 +228,98 @@ describe("CommandPalette open intents", () => {
     element.setSelectionRange(0, 0);
     await userEvent.keyboard("{Shift>}{End}{/Shift}");
     expect([element.selectionStart, element.selectionEnd]).toEqual([0, 4]);
+  });
+
+  it("opens the newest keyword hit across recent replies, descriptions and older settled titles", async () => {
+    const [first, second] = makeSearchableThreads(2);
+    setup({ threads: [first!, { ...second!, settledOverride: "settled" as const }] });
+    const row = {
+      title: "Current topic",
+      generated: null,
+      titles: [],
+      descriptions: [],
+      messages: [],
+      settled: true,
+      activity: "2026-03-01T00:00:00.000Z",
+    };
+    const base = {
+      version: "test",
+      threads: {
+        "alpha-0": {
+          ...row,
+          descriptions: ["The café menu"],
+          activity: "2026-03-02T00:00:00.000Z",
+        },
+        older: { ...row, titles: ["Café renovation"] },
+      },
+    };
+    const delta = {
+      version: "test",
+      environmentId: "local",
+      threads: {
+        "alpha-1": {
+          ...row,
+          activity: "2026-03-03T00:00:00.000Z",
+          messages: [
+            {
+              id: "reply",
+              source: "assistant",
+              text: "The café is open",
+              prompt: "Is the coffee shop open?",
+            },
+          ],
+        },
+      },
+    };
+    const fetch = window.fetch;
+    using _requests = vi.spyOn(window, "fetch").mockImplementation(async (url, init) => {
+      if (url === "/thread-search.json") return Response.json(delta);
+      if (url === "/thread-search-base.json") return Response.json(base);
+      return fetch(url, init);
+    });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "cafe" });
+    const options = page.getByRole("option");
+    await expect.element(options.nth(0)).toMatchTextContent("Is the coffee shop open?");
+    await expect.element(options.nth(0)).toMatchTextContent("The café is open");
+    await expect.element(options.nth(1)).toMatchTextContent("The café menu");
+    await expect.element(options.nth(2)).toMatchTextContent("Café renovation");
+    // A settled row says so on the trailing side, whether loaded or only from history.
+    await expect.element(options.nth(0)).toMatchTextContent(/The café is open.*Settled/);
+    await expect.element(options.nth(1)).not.toMatchTextContent("Settled");
+    await expect.element(options.nth(2)).toMatchTextContent(/Café renovation.*Settled/);
+    // Ctrl+Shift+J moves down and Ctrl+Shift+K moves back up.
+    await userEvent.keyboard("{Control>}{Shift>}j{/Shift}{/Control}");
+    await expect.element(options.nth(1)).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Control>}{Shift>}k{/Shift}{/Control}");
+    await expect.element(options.nth(0)).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/alpha-1"));
+  });
+
+  it("shows side chats independently and opens them on their parent thread", async () => {
+    const [parent] = makeSearchableThreads(1);
+    const sideChat = makeThreadFixture({
+      id: ThreadId.make("side-chat-1"),
+      environmentId: parent!.environmentId,
+      projectId: parent!.projectId,
+      title: "Side chat question",
+      lineage: {
+        parentThreadId: parent!.id,
+        rootThreadId: parent!.id,
+        relationshipToParent: "fork",
+        sideChat: true,
+      },
+    });
+    setup({ threads: [parent!, sideChat] });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "Side chat question" });
+    const options = page.getByRole("option");
+    await expect.element(options.nth(0)).toMatchTextContent("Side chat question");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(`/local/${parent!.id}`),
+    );
   });
 
   it("shows the environment label on scratch threads without a project", async () => {

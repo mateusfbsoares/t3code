@@ -26,6 +26,9 @@ import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import {
   MAX_STASH_ENTRIES,
   type PromptStashEntry,
+  type PromptStashScope,
+  isGlobalStashEntry,
+  isThreadStashEntry,
   partitionStashAttachments,
   usePromptStashStore,
 } from "../../promptStashStore";
@@ -115,6 +118,7 @@ export function useComposerStash(input: {
   readonly composerReviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly composerThreadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly attachmentTargetKey: string;
+  readonly sourceThreadTitle?: string | null;
   readonly hasPendingKeys?: boolean;
   readonly isComposerDraftTargetOpen: (targetKey: string) => boolean;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
@@ -158,6 +162,7 @@ export function useComposerStash(input: {
     composerReviewComments,
     composerThreadContexts,
     attachmentTargetKey,
+    sourceThreadTitle,
     isComposerDraftTargetOpen,
     composerEditorRef,
     isRevertingCheckpoint,
@@ -190,18 +195,32 @@ export function useComposerStash(input: {
     (store) => store.setEnvironmentContexts,
   );
   const stashQueue = usePromptStashStore((state) => state.entries);
+  const currentThreadKey = composerTargetKey(composerDraftTarget);
+  const threadStashQueue = stashQueue.filter((entry) =>
+    isThreadStashEntry(entry, currentThreadKey),
+  );
+  const globalStashQueue = stashQueue.filter(isGlobalStashEntry);
   const menuAnchor = { prompt, composerMenuOpen, threadKey: scopedThreadKey(routeThreadRef) };
-  const [openMenuAnchor, setOpenMenuAnchor] = useState<typeof menuAnchor | null>(null);
+  const [openMenuAnchor, setOpenMenuAnchor] = useState<
+    (typeof menuAnchor & { readonly scope: PromptStashScope }) | null
+  >(null);
+  const openStashScope = openMenuAnchor?.scope ?? null;
+  const visibleStashQueue = openStashScope === "global" ? globalStashQueue : threadStashQueue;
   const closeStashMenu = () => setOpenMenuAnchor(null);
-  const toggleOpen = () => setOpenMenuAnchor((current) => (current === null ? menuAnchor : null));
+  const toggleScopeOpen = (scope: PromptStashScope) =>
+    setOpenMenuAnchor((current) =>
+      current?.scope === scope ? null : { ...menuAnchor, scope },
+    );
+  const setStashMenuScope = (scope: PromptStashScope) =>
+    setOpenMenuAnchor((current) => ({ ...(current ?? menuAnchor), scope }));
   if (openMenuAnchor !== null) {
     if (
       openMenuAnchor.prompt !== prompt ||
-      (stashQueue.length === 0 && openMenuAnchor.threadKey !== menuAnchor.threadKey)
+      (visibleStashQueue.length === 0 && openMenuAnchor.threadKey !== menuAnchor.threadKey)
     ) {
       setOpenMenuAnchor(null);
     } else if (openMenuAnchor.composerMenuOpen !== composerMenuOpen) {
-      setOpenMenuAnchor(composerMenuOpen ? null : menuAnchor);
+      setOpenMenuAnchor(composerMenuOpen ? null : { ...menuAnchor, scope: openMenuAnchor.scope });
     }
   }
   // Each stash bumps the key; the badge replays its one-shot pulse animation per key.
@@ -210,6 +229,7 @@ export function useComposerStash(input: {
 
   const stashEntryToQueue = usePromptStashStore((state) => state.stashEntry);
   const takeStashEntry = usePromptStashStore((state) => state.takeEntry);
+  const updateStashEntryCommentInStore = usePromptStashStore((state) => state.updateEntryComment);
   const finalizeStashEntryImages = usePromptStashStore((state) => state.finalizeEntryImages);
 
   const pulseStashBadge = () => {
@@ -619,7 +639,8 @@ export function useComposerStash(input: {
 
   const deleteStashEntry = (entry: PromptStashEntry) => {
     const { entry: removed, durable } = takeStashEntry(entry.id);
-    if (!stashQueue.some((candidate) => candidate.id !== entry.id)) {
+    const activeEntries = openStashScope === "thread" ? threadStashQueue : globalStashQueue;
+    if (!activeEntries.some((candidate) => candidate.id !== entry.id)) {
       closeStashMenu();
     }
     if (durable && removed) {
@@ -645,7 +666,24 @@ export function useComposerStash(input: {
   };
   const deleteStashEntryStable = useStableCallback(deleteStashEntry);
 
-  const stashCurrentPrompt = async () => {
+  const updateStashEntryComment = (entryId: string, comment: string) => {
+    const { durable } = updateStashEntryCommentInStore(entryId, comment);
+    if (!durable) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Stash comment may not persist")),
+        description: m(
+          msg(
+            "Browser storage rejected the update, so this comment could be lost after a reload.",
+          ),
+        ),
+        data: { hideCopyButton: true },
+      });
+    }
+  };
+  const updateStashEntryCommentStable = useStableCallback(updateStashEntryComment);
+
+  const stashCurrentPrompt = async (scope: PromptStashScope = "thread") => {
     if (input.hasPendingKeys) {
       toastManager.add({
         type: "info",
@@ -696,12 +734,11 @@ export function useComposerStash(input: {
       return;
     }
     if (prompt.length === 0 && images.length === 0 && files.length === 0) {
-      const entries = usePromptStashStore.getState().entries;
-      const entry = entries.length === 1 ? entries[0] : undefined;
-      if (entry && !entry.pendingImageCount) {
-        await restoreStashEntry(entry);
+      if (isComposerCollapsedMobile) {
+        expandMobileComposer();
+        setOpenMenuAnchor({ ...menuAnchor, scope });
       } else {
-        toggleOpen();
+        toggleScopeOpen(scope);
       }
       return;
     }
@@ -755,6 +792,8 @@ export function useComposerStash(input: {
     stashInFlightRef.current.add(snapshotKey);
 
     const stashTarget = composerDraftTarget;
+    const stashThreadKey = composerTargetKey(stashTarget);
+    const trimmedSourceTitle = sourceThreadTitle?.trim() || "";
     const movedQueuedMessage = editingQueuedMessage ?? null;
     const entryId = randomUUID();
     const stashAndEncode = async () => {
@@ -766,6 +805,15 @@ export function useComposerStash(input: {
         id: entryId,
         createdAt: new Date().toISOString(),
         prompt,
+        scope,
+        ...(scope === "thread" ? { threadKey: stashThreadKey } : {}),
+        ...(typeof stashTarget !== "string"
+          ? {
+              sourceEnvironmentId: stashTarget.environmentId,
+              sourceThreadId: stashTarget.threadId,
+            }
+          : {}),
+        ...(trimmedSourceTitle ? { sourceThreadTitle: trimmedSourceTitle } : {}),
         ...(pastedSecretReferenceFiles(prompt).length
           ? { secretEnvironmentId: environmentId }
           : {}),
@@ -923,13 +971,17 @@ export function useComposerStash(input: {
   };
   const stashCurrentPromptStable = useStableCallback(stashCurrentPrompt);
 
-  const toggleStashMenu = () => {
+  const toggleStashMenu = (scope?: PromptStashScope) => {
+    const targetScope =
+      scope ??
+      openStashScope ??
+      (threadStashQueue.length > 0 ? "thread" : "global");
     if (isComposerCollapsedMobile) {
       expandMobileComposer();
-      setOpenMenuAnchor(menuAnchor);
+      setOpenMenuAnchor({ ...menuAnchor, scope: targetScope });
       return;
     }
-    toggleOpen();
+    toggleScopeOpen(targetScope);
   };
   const toggleStashMenuStable = useStableCallback(toggleStashMenu);
 
@@ -937,31 +989,39 @@ export function useComposerStash(input: {
   const view = useOwnerWindow();
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
-  const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
-    // Always claim the shortcut so the browser save dialog never opens,
-    // even when the composer is in a state that can't stash.
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.repeat) return;
-    if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
-    if (isContextMenuOpen() || isComposerBehindModal(view.document, { embedded })) return;
-    if (embedded && !isSideChatCommandTarget(event.target)) return;
-    if (
-      event.target instanceof Element &&
-      isEditableFocused(event.target) &&
-      event.target.closest('[data-testid="composer-editor"]') === null &&
-      !isInsideRestingComposerControlScope(event.target)
-    ) {
-      return;
-    }
-    if (pendingUserInputs.length > 0) {
-      toggleOpen();
-      return;
-    }
-    if (projectSelectionRequired || activePendingProgress !== null) return;
-    if (editingQueuedMessage && !editingQueuedMessage.canMoveToStash) return;
-    void stashCurrentPromptStable();
-  });
+  const handleScopedStashShortcut = useStableCallback(
+    (event: KeyboardEvent, scope: PromptStashScope) => {
+      // Always claim the shortcut so the browser save dialog never opens,
+      // even when the composer is in a state that can't stash.
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
+      if (isContextMenuOpen() || isComposerBehindModal(view.document, { embedded })) return;
+      if (embedded && !isSideChatCommandTarget(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        isEditableFocused(event.target) &&
+        event.target.closest('[data-testid="composer-editor"]') === null &&
+        !isInsideRestingComposerControlScope(event.target)
+      ) {
+        return;
+      }
+      if (pendingUserInputs.length > 0) {
+        toggleScopeOpen(scope);
+        return;
+      }
+      if (projectSelectionRequired || activePendingProgress !== null) return;
+      if (editingQueuedMessage && !editingQueuedMessage.canMoveToStash) return;
+      void stashCurrentPromptStable(scope);
+    },
+  );
+  const handlePrivateStashShortcut = useStableCallback((event: KeyboardEvent) =>
+    handleScopedStashShortcut(event, "thread"),
+  );
+  const handleGlobalStashShortcut = useStableCallback((event: KeyboardEvent) =>
+    handleScopedStashShortcut(event, "global"),
+  );
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
   const hiddenThread = use(HiddenThreadContext);
@@ -977,7 +1037,10 @@ export function useComposerStash(input: {
   useEffect(() => {
     if (hiddenThread) return;
     return registerCommands(
-      { "composer.stash": handleStashShortcut },
+      {
+        "composer.stash": handlePrivateStashShortcut,
+        "composer.stashGlobal": handleGlobalStashShortcut,
+      },
       {
         capture: true,
         view,
@@ -986,15 +1049,28 @@ export function useComposerStash(input: {
         when: (event) => isSideChatShortcutTarget(event.target) === embedded,
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
+  }, [
+    embedded,
+    hiddenThread,
+    handlePrivateStashShortcut,
+    handleGlobalStashShortcut,
+    readShortcutContext,
+    view,
+  ]);
 
   return {
     stashQueue,
+    visibleStashQueue,
+    threadStashQueue,
+    globalStashQueue,
+    openStashScope,
+    setStashMenuScope,
     isStashMenuOpen: openMenuAnchor !== null,
     closeStashMenu,
     stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,
+    updateStashEntryCommentStable,
     toggleStashMenuStable,
   };
 }
