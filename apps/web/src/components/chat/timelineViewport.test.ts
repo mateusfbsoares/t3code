@@ -44,6 +44,12 @@ describe("transitionTimelineFollow", () => {
     expect(away).toEqual(releasedAway);
     expect(transitionTimelineFollow(away, { type: "reachedEnd" })).toBe(FOLLOWING);
   });
+
+  it("anchors a new turn in released-at-end mode from any prior state", () => {
+    expect(transitionTimelineFollow(FOLLOWING, { type: "anchorTurn" })).toEqual(releasedAtEnd);
+    expect(transitionTimelineFollow(releasedAway, { type: "anchorTurn" })).toEqual(releasedAtEnd);
+    expect(transitionTimelineFollow(releasedAtEnd, { type: "anchorTurn" })).toEqual(releasedAtEnd);
+  });
 });
 
 describe("navigationReleasesFollow", () => {

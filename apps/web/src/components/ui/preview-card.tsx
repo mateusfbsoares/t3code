@@ -6,7 +6,12 @@ import { usePortalContainer } from "./portal-container";
 const PreviewCard = PreviewCardPrimitive.Root;
 
 function PreviewCardTrigger(props: PreviewCardPrimitive.Trigger.Props) {
-  return <PreviewCardPrimitive.Trigger data-slot="preview-card-trigger" {...props} />;
+  return <PreviewCardPrimitive.Trigger
+      data-slot="preview-card-trigger"
+      {...props}
+      delay={0}
+      closeDelay={0}
+    />;
 }
 
 function PreviewCardPopup({

@@ -5,6 +5,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
+import type { VoiceInputPhase } from "@t3tools/client-runtime/voice-input";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -83,6 +84,53 @@ export function sendAndNextChordMeanings(
       sendsQueuedMessage ||
       composerSubmissionIntentForKey({ ...input, isRunning: true }) === "alternate",
   };
+}
+
+/**
+ * Plain Enter while recording finishes dictation and sends nothing, whatever the send shortcut.
+ * Cmd or Ctrl+Enter is a deliberate send, so like the send button it finishes and sends.
+ * A software keyboard's Enter is told apart as in composerSubmissionIntentForKey and left alone.
+ */
+export function enterFinishesDictation(input: {
+  event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
+  phase: VoiceInputPhase;
+  isSoftwareKeyboardOpen: boolean;
+  /** Whether the client can show a software keyboard at all, open or not. */
+  hasSoftwareKeyboard: boolean;
+}): boolean {
+  const { event } = input;
+  const isSoftwareKeyboardEnter =
+    input.isSoftwareKeyboardOpen || (input.hasSoftwareKeyboard && event.code === "");
+  return (
+    input.phase === "recording" &&
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.repeat &&
+    !isSoftwareKeyboardEnter
+  );
+}
+
+/**
+ * Ctrl or Cmd+Enter while dictating finishes and sends in the open thread. Outside dictation the
+ * same chord can queue, send in the background or move to the next thread. With Shift it takes the
+ * opposite queue or steer action, so the caller reads `event.shiftKey`.
+ */
+export function enterSendsDictation(
+  event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean },
+): boolean {
+  return (
+    event.key === "Enter" &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    !event.repeat
+  );
 }
 
 export function composerSubmissionIntentForKey(input: {
