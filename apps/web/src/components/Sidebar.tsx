@@ -298,6 +298,7 @@ import {
   SidebarThreadGroup,
   SidebarWorkingGroupHeading,
   useSidebarOutlines,
+  useArchivedGroups,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarSubgroupHeading } from "./sidebar/SidebarSubgroup";
 import {
@@ -778,6 +779,9 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
+  const settledSubgroups = useSubgroupStore((store) => store.byThread);
+  const settledSubgroupOrder = useSubgroupStore((store) => store.orderByGroup);
+
   const partition = useMemo(
     () =>
       partitionSidebarThreads({
@@ -836,10 +840,14 @@ function useSidebarThreads(input: {
     olderSettledShelf,
     shelves.listedSettledThreads,
   );
+  const renderedSettledThreads = adjacentSubgroupMembers(
+    [...shelves.renderedSettledThreads],
+    settledSubgroups,
+    settledSubgroupOrder,
+  );
   const {
     settledCount,
     hiddenSettledCount,
-    renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
@@ -1265,7 +1273,7 @@ function buildSubgroupByItemKey(
 ): ReadonlyMap<string, SidebarSubgroupEntry> {
   const map = new Map<string, SidebarSubgroupEntry>();
   for (const outline of groupOutlines.values()) {
-    if (outline.section === "settled" || outline.collapsed) continue;
+    if (outline.collapsed) continue;
     const empties =
       outline.section === "pinned" || outline.section === "active"
         ? (emptySubgroupsByGroup[outline.group.id] ?? [])
@@ -1336,7 +1344,7 @@ function buildSidebarListRows(input: {
       ...(outline.collapsed ? { collapsed: true as const } : {}),
     });
     const pathOf = (member: EnvironmentThreadShell) =>
-      section === "settled" ? null : subgroupOf(member, subgroupByThread);
+      subgroupOf(member, subgroupByThread);
     const empties =
       section === "pinned" || section === "active" ? (emptySubgroupsByGroup[group] ?? []) : [];
     const saved = subgroupOrderByGroup[group] ?? [];
@@ -1600,6 +1608,7 @@ type LocateRestoreSnapshot = {
   changedTab: boolean;
   openedGroup: { readonly section: SidebarSection; readonly groupId: string } | null;
   openedSubgroup: { readonly groupId: string; readonly names: readonly string[] } | null;
+  openedArchivedGroup: string | null;
   openedFolder: SidebarProjectSnapshot | null;
   scrolled: boolean;
   locatedTab: SidebarTab | null;
@@ -1947,6 +1956,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const archivedThreads = useSidebarArchivedThreads(serverConfigs, scopedProjectKeys);
+  const archivedGroups = useArchivedGroups();
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -2143,15 +2153,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const closedSubgroups = useSubgroupStore((store) => store.collapsed);
   const emptySubgroupsByGroup = useSubgroupStore((store) => store.emptyByGroup);
   const subgroupOrderByGroup = useSubgroupStore((store) => store.orderByGroup);
-  /** A row of a closed subgroup. Settled lists its groups flat. */
-  const inClosedSubgroup = (thread: EnvironmentThreadShell, section: SidebarSection) => {
-    const name = section === "settled" ? null : subgroupOf(thread, subgroupByThread);
+  /** A row of a closed subgroup. */
+  const inClosedSubgroup = (thread: EnvironmentThreadShell) => {
+    const name = subgroupOf(thread, subgroupByThread);
     return name !== null && isSubgroupClosed(thread.group!.id, name, closedSubgroups);
   };
   const closedSubgroupKeys = new Set(
     [...outlines].flatMap(([key, outline]) =>
       outline.members.some(
-        (thread) => threadShellKey(thread) === key && inClosedSubgroup(thread, outline.section),
+        (thread) => threadShellKey(thread) === key && inClosedSubgroup(thread),
       )
         ? [key]
         : [],
@@ -2495,6 +2505,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       changedTab: false,
       openedGroup: null,
       openedSubgroup: null,
+      openedArchivedGroup: null,
       openedFolder: null,
       scrolled: false,
       locatedTab: null,
@@ -2567,8 +2578,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
     const outline = outlines.get(key);
     const member = threadByKey.get(key);
-    const subgroup =
-      member && outline && tab !== "settled" ? subgroupOf(member, subgroupByThread) : null;
+    // An archived thread has no outline; its tab keeps its own groups.
+    const archivedGroupId = destination === "archived" ? target?.group?.id : undefined;
+    const groupId = outline?.group.id ?? archivedGroupId;
+    const grouped = outline ? member : archivedGroupId ? (target as EnvironmentThreadShell) : null;
+    const subgroup = grouped ? subgroupOf(grouped, subgroupByThread) : null;
+    if (archivedGroupId && !archivedGroups.isOpen(archivedGroupId)) {
+      if (snapshot) snapshot.openedArchivedGroup = archivedGroupId;
+      archivedGroups.setOpen(archivedGroupId, true);
+    }
     const folder =
       !outline && section === "active"
         ? projectFolders?.find((candidate) =>
@@ -2580,14 +2598,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       toggleGroup(outline.section, outline.group.id);
     }
     const lineage = subgroup === null ? [] : subgroupLineage(subgroup);
-    const closedNames = outline
-      ? lineage.filter((name) =>
-          closedSubgroups.includes(subgroupCollapseKey(outline.group.id, name)),
-        )
+    const closedNames = groupId
+      ? lineage.filter((name) => closedSubgroups.includes(subgroupCollapseKey(groupId, name)))
       : [];
-    if (outline && closedNames.length > 0) {
-      if (snapshot) snapshot.openedSubgroup = { groupId: outline.group.id, names: closedNames };
-      for (const name of closedNames) toggleSubgroup(outline.group.id, name);
+    if (groupId && closedNames.length > 0) {
+      if (snapshot) snapshot.openedSubgroup = { groupId, names: closedNames };
+      for (const name of closedNames) toggleSubgroup(groupId, name);
     }
     if (folder?.collapsed) {
       if (snapshot) snapshot.openedFolder = folder.group;
@@ -2600,6 +2616,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // The nearest heading first, in case the row itself is not found.
       for (const name of lineage.toReversed())
         rowKeys.push(subgroupItemKey(outline.section, outline.group.id, name));
+    } else if (archivedGroupId) {
+      for (const name of lineage.toReversed())
+        rowKeys.push(`subgroup:archived:${archivedGroupId}:${name}`);
+      rowKeys.push(`group:archived:${archivedGroupId}`);
     }
     if (folder) rowKeys.push(sidebarFolderRowId(folder.group.projectKey));
     const frame = requestAnimationFrame(() => {
@@ -2619,6 +2639,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             snapshot.changedTab ||
             snapshot.openedGroup !== null ||
             snapshot.openedSubgroup !== null ||
+            snapshot.openedArchivedGroup !== null ||
             snapshot.openedFolder !== null ||
             snapshot.scrolled;
           locateRestoreRef.current = didChange ? snapshot : null;
@@ -2658,6 +2679,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toggleGroup(section, groupId);
         return;
       }
+    }
+    if (snapshot.openedArchivedGroup && archivedGroups.isOpen(snapshot.openedArchivedGroup)) {
+      archivedGroups.setOpen(snapshot.openedArchivedGroup, false);
+      return;
     }
     if (snapshot.openedFolder) {
       const folderGroup = snapshot.openedFolder;
@@ -5289,6 +5314,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           {showThreadList && tab === "archived" ? (
             <SidebarArchivedThreads
               threads={archivedThreads}
+              loadedThreads={threads}
+              activeKey={routeRowThreadKey}
+              environmentLabelOf={(thread) =>
+                environmentLabelById.get(thread.environmentId) ?? null
+              }
+              providerEntriesOf={(thread) =>
+                providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+              }
               projectNameOf={(thread) =>
                 projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
               }

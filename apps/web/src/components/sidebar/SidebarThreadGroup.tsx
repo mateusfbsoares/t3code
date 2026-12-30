@@ -207,6 +207,27 @@ const CollapsedGroupIds = Schema.Array(Schema.String);
 const MAX_COLLAPSED_GROUPS = 200;
 const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
 
+// Like Settled, an archived group starts closed, so a saved key opens it.
+const archivedGroupKey = (groupId: string) => `archived:${groupId}`;
+
+/** Which groups of the Archived tab are open. */
+export function useArchivedGroups() {
+  const [stored, setStored] = useLocalStorage(
+    COLLAPSED_GROUPS_KEY,
+    NO_COLLAPSED_GROUPS,
+    CollapsedGroupIds,
+  );
+  return {
+    isOpen: (groupId: string) => stored.includes(archivedGroupKey(groupId)),
+    setOpen: (groupId: string, open: boolean) =>
+      setStored((ids) => {
+        const key = archivedGroupKey(groupId);
+        const others = ids.filter((id) => id !== key);
+        return open ? [...others, key].slice(-MAX_COLLAPSED_GROUPS) : others;
+      }),
+  };
+}
+
 /** The collapse keys after closing the group in every section, or null when nothing changes. */
 function collapseEverywhere(ids: readonly string[], groupId: string) {
   const next = new Set(ids);
@@ -215,6 +236,7 @@ function collapseEverywhere(ids: readonly string[], groupId: string) {
     if (startsCollapsed(section)) next.delete(collapseKey(section, groupId));
     else next.add(collapseKey(section, groupId));
   }
+  next.delete(archivedGroupKey(groupId));
   const changed = next.size !== ids.length || ids.some((id) => !next.has(id));
   return changed ? [...next].slice(-MAX_COLLAPSED_GROUPS) : null;
 }

@@ -11,6 +11,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useArchivedThreadSnapshots } from "../lib/archivedThreadsState";
+import { assignSubgroupIn } from "../lib/threadSubgroups";
 import {
   useProjects,
   useQuietThreadShells,
@@ -153,4 +154,55 @@ it("lists archived threads newest first and opens one without unarchiving it", a
   expect(unarchiveThread.mock.calls).toEqual([
     [scopeThreadRef(environmentId, ThreadId.make("Older"))],
   ]);
+});
+
+it("lists archived threads under their groups and subgroups", async () => {
+  window.localStorage.removeItem("t3code:sidebar:tab");
+  window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+  const group = { id: "work", name: "Work" };
+  const grouped = (id: string, archivedAt: string) => ({ ...thread(id, archivedAt), group });
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread("Idle")]);
+  vi.mocked(useArchivedThreadSnapshots).mockReturnValue({
+    snapshots: [
+      {
+        environmentId,
+        snapshot: {
+          threads: [
+            grouped("Grouped", "2026-01-05T00:00:00.000Z"),
+            thread("Loose", "2026-01-04T00:00:00.000Z"),
+            grouped("Nested", "2026-01-03T00:00:00.000Z"),
+          ],
+          projects: [],
+        } as never,
+      },
+    ],
+    error: null,
+    isLoading: false,
+    refresh: () => {},
+  });
+  assignSubgroupIn([grouped("Nested", "2026-01-03T00:00:00.000Z")], "work", "Docs");
+
+  await using screen = await render(
+    <SidebarProvider>
+      <div className="flex min-w-0 flex-col bg-sidebar" style={{ width: 304 }}>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </div>
+    </SidebarProvider>,
+  );
+  await screen.getByRole("tab", { name: "Archived 3" }).click();
+  const list = screen.getByTestId("sidebar-archived");
+  const rows = () =>
+    [...list.element().querySelectorAll("li")].map(
+      (row) =>
+        row.querySelector("[aria-expanded]")?.textContent ??
+        row.querySelector("[data-sidebar-row]")?.getAttribute("data-sidebar-row"),
+    );
+  // Closed at first, like the groups of Settled.
+  await expect.poll(rows).toEqual(["Work2", "local:Loose"]);
+  await list.getByRole("button", { name: /^Work/ }).click();
+  await expect
+    .poll(rows)
+    .toEqual(["Work2", "local:Grouped", "Docs1", "local:Nested", "local:Loose"]);
+  await list.getByRole("button", { name: /^Docs/ }).click();
+  await expect.poll(rows).toEqual(["Work2", "local:Grouped", "Docs1", "local:Loose"]);
 });

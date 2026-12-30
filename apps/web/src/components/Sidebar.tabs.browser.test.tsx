@@ -735,3 +735,21 @@ it("lists a group's and a subgroup's threads when their headings are hovered", a
   await userEvent.hover(screen.getByText("Busy group", { exact: true }).element());
   await expect.poll(shown).toContain("Only member");
 });
+
+it("lists subgroups in Settled", async () => {
+  setup();
+  const group = { id: "work", name: "Work" };
+  const inGroup = thread("Done", {
+    group,
+    settledOverride: "settled",
+    settledAt: "2026-01-01T00:00:00.000Z",
+  });
+  assignSubgroupIn([inGroup], "work", "Docs");
+  vi.mocked(useQuietThreadShells).mockReturnValue([inGroup]);
+  await using screen = await render(ui(304));
+  await screen.getByRole("tab", { name: "Settled 1" }).click();
+  await screen.getByRole("button", { name: /^Work/ }).click();
+  await expect.element(screen.getByRole("button", { name: /^Docs/ })).toBeVisible();
+  await screen.getByRole("button", { name: /^Docs/ }).click();
+  await expect.poll(() => screen.container.querySelector("[data-thread-item]")).toBeNull();
+});
