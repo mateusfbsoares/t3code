@@ -6,7 +6,6 @@ import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
@@ -37,7 +36,6 @@ import {
   useSubgroupDialog,
   type SubgroupDialogRequest,
 } from "../../lib/threadSubgroupActions";
-import { projectIconTintClassName } from "../../projectIconColors";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   readEnvironmentThreadGroupsEnabled,
@@ -158,7 +156,6 @@ export function SidebarSubgroupHeading(props: {
   contextDrag: boolean;
   draggable: boolean;
   canEdit: boolean;
-  tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
   const { sortableId, groupId, name, collapsed, active, members } = props;
@@ -230,12 +227,6 @@ export function SidebarSubgroupHeading(props: {
         "group/thread-subgroup relative flex h-8 shrink-0 list-none items-center ps-5",
         props.followsGroupDrag && "z-20 bg-sidebar",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
-        props.tint &&
-          cn(
-            "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
-            props.lastInGroup && "before:rounded-b-md",
-            projectIconTintClassName(props.tint),
-          ),
       )}
       style={
         props.followsGroupDrag
