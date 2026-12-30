@@ -330,6 +330,7 @@ export type TimelineFollow =
 
 export type TimelineFollowEvent =
   | { readonly type: "navigated" }
+  | { readonly type: "anchorTurn" }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
   | { readonly type: "leftEnd" };
@@ -347,6 +348,8 @@ export function transitionTimelineFollow(
   switch (event.type) {
     case "navigated":
       return state.mode === "released" ? state : { mode: "released", atEnd: true };
+    case "anchorTurn":
+      return { mode: "released", atEnd: true };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":
