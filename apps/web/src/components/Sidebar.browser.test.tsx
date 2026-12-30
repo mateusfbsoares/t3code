@@ -1203,13 +1203,14 @@ describe("sidebar thread card layout", () => {
   const RUNNING_TERMINALS = ["term-1"];
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [82, 122, 82, 82, 82], reserved: [82, 82, 82, 82, 82] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [82, 122, 82, 82, 82],
+      reserved: [82, 82, 82, 82, 82],
     },
     {
       name: "everything on one line",
@@ -1295,13 +1296,14 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["branch", "spacer", "time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [82, 122, 82, 82, 82],
+      reserved: [82, 82, 82, 82, 82],
     },
     {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
-      name: "title wrapping onto two lines",
+      // Under Fit, a long title takes the lines it needs; the hint stays at one line.
+      name: "title set to wrap",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
+      heights: [82, 122, 82, 82, 82],
       reserved: [82, 82, 82, 82, 82],
     },
     {
@@ -1330,7 +1332,8 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [82, 122, 82, 82, 82],
+      reserved: [82, 82, 82, 82, 82],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -1350,7 +1353,8 @@ describe("sidebar thread card layout", () => {
         middle: ["title", "environment:compact"],
         bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
       },
-      heights: [64, 64, 82, 64, 64],
+      heights: [64, 104, 82, 64, 64],
+      reserved: [64, 64, 82, 64, 64],
     },
     {
       name: "empty middle, title on the bottom line",
@@ -1369,7 +1373,8 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [82, 122, 82, 82, 82],
+      reserved: [82, 82, 82, 82, 82],
       environments: 2,
     },
     {
