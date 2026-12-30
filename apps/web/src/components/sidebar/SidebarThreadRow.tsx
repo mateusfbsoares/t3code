@@ -178,6 +178,7 @@ import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadLines } from "./threadSummaryStore";
+import { ThreadNotesCount } from "./ThreadNotesCount";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1583,6 +1584,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const [snoozePrepared, setSnoozePrepared] = useState(false);
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   const [snoozeHoverOpenRaw, setSnoozeHoverOpen] = useState(false);
+  const [notesHoverOpen, setNotesHoverOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the
   // thread streams. Otherwise keep the clock in state so the compiler can't freeze it.
@@ -2099,6 +2101,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             data-testid="sidebar-thread-model"
             className="pointer-events-none inline-flex min-w-0 max-w-full shrink items-center gap-1"
           >
+            <ThreadNotesCount
+              threadKey={`${thread.environmentId}:${thread.id}`}
+              onOpenChange={setNotesHoverOpen}
+            />
             {providerIcon}
             {resolvedModel.currentLabel ? (
               <span className="max-w-32 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
@@ -2370,7 +2376,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={
-            isRenaming || snoozeMenuOpen || snoozeHoverOpen || sortable?.isDragging || props.preview
+            isRenaming ||
+            snoozeMenuOpen ||
+            snoozeHoverOpen ||
+            notesHoverOpen ||
+            sortable?.isDragging ||
+            props.preview
           }
           render={
             <div
@@ -2671,7 +2682,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
-        disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
+        disabled={
+          isRenaming || snoozeMenuOpen || notesHoverOpen || sortable?.isDragging || props.preview
+        }
         render={
           <div
             ref={rowRef}
