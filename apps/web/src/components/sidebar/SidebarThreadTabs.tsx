@@ -16,7 +16,12 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
-import { resolveThreadStatusPresentation, TopStatusIcon } from "./SidebarThreadRow";
+import {
+  resolveThreadStatusPresentation,
+  ThreadStateTime,
+  TopStatusIcon,
+} from "./SidebarThreadRow";
+import { useThreadLines } from "./threadSummaryStore";
 
 export const SidebarTabSchema = Schema.Literals([
   "inbox",
@@ -156,7 +161,7 @@ export function SidebarThreadTabs({
               </PreviewCardTrigger>
               <PreviewCardPopup
                 side="bottom"
-                className="w-max min-w-72 max-w-[min(42rem,calc(100vw-2rem))]"
+                className="max-h-(--available-height) w-max max-w-[min(42rem,calc(100vw-2rem))] min-w-72 overflow-y-auto"
               >
                 <div className="p-1">
                   <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
@@ -224,21 +229,24 @@ function PreviewThread({
     woke: false,
     unread: false,
   });
+  const lines = useThreadLines(thread);
+  const displayTitle = lines.title ?? thread.title;
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="flex h-7 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-left text-xs outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+      className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
     >
-      {status ? (
-        <span role="img" aria-label={status.label} className={status.className}>
-          <TopStatusIcon icon={status.icon} />
+      <span className="flex w-full items-start gap-2">
+        {status ? (
+          <span role="img" aria-label={status.label} className={status.className}>
+            <TopStatusIcon icon={status.icon} />
+          </span>
+        ) : null}
+        <span className="min-w-0 wrap-break-word" dir={textDirection(displayTitle) ?? "auto"}>
+          {displayTitle}
         </span>
-      ) : null}
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="min-w-0 truncate" dir={textDirection(thread.title) ?? "auto"}>
-          {thread.title}
-        </span>
+        <ThreadStateTime thread={thread} />
         {environmentLabel ? (
           <span
             className="max-w-36 shrink-0 truncate text-muted-foreground/60"
@@ -247,9 +255,18 @@ function PreviewThread({
             {environmentLabel}
           </span>
         ) : null}
+        {projectName ? (
+          <span className="max-w-48 shrink-0 truncate text-muted-foreground">{projectName}</span>
+        ) : null}
       </span>
-      {projectName ? (
-        <span className="max-w-48 shrink-0 truncate text-muted-foreground">{projectName}</span>
+      {lines.description ? (
+        <span
+          data-testid="sidebar-tab-preview-description"
+          className="w-full wrap-break-word text-muted-foreground/75"
+          dir={textDirection(lines.description) ?? "auto"}
+        >
+          {lines.description}
+        </span>
       ) : null}
     </button>
   );

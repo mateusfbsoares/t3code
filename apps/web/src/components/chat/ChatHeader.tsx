@@ -26,6 +26,8 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { lockManualThreadTitle, useThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
@@ -118,6 +120,8 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const displayThreadTitle =
+    useThreadSummaryTitle(activeThreadEnvironmentId, activeThreadId) ?? activeThreadTitle;
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -206,7 +210,7 @@ export const ChatHeader = memo(function ChatHeader({
     setRenaming({
       environmentId: activeThreadEnvironmentId,
       threadId: activeThreadId,
-      title: activeThreadTitle,
+      title: displayThreadTitle,
     });
   };
   const closeRename = () => {
@@ -218,7 +222,7 @@ export const ChatHeader = memo(function ChatHeader({
     if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
     const resolution = resolveRenameCommit({
       title,
-      originalTitle: renamingTitle ?? activeThreadTitle,
+      originalTitle: renamingTitle ?? displayThreadTitle,
     });
     if (resolution.action === "reject-empty") {
       toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
@@ -229,7 +233,9 @@ export const ChatHeader = memo(function ChatHeader({
       environmentId: activeThreadEnvironmentId,
       input: { threadId: activeThreadId, title: resolution.title },
     }).then((result) => {
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (result._tag === "Success") {
+        lockManualThreadTitle(activeThreadEnvironmentId, activeThreadId);
+      } else if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
@@ -432,41 +438,43 @@ export const ChatHeader = memo(function ChatHeader({
               onKeyDown={handleRenameKeyDown}
             />
           ) : isServerThread ? (
-            <SharedTooltipTrigger
+            <ThreadHoverCardTrigger
+              side="bottom"
+              delay={0}
+              card={<ThreadHoverCard title={displayThreadTitle} threadRef={activeThreadRef} />}
               render={
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
+                  aria-label={gt`Thread actions for ${{ title: displayThreadTitle }}`}
                   aria-haspopup="menu"
                   onClick={openMenuFromTitle}
                   onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
                   className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
             >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
+                <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
               <ChevronDownIcon
                 aria-hidden
                 data-thread-title-chevron
                 className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
               />
-            </SharedTooltipTrigger>
+            </ThreadHoverCardTrigger>
           ) : (
             <SharedTooltipTrigger
               render={
                 <h2
-                  aria-label={activeThreadTitle}
+                  aria-label={displayThreadTitle}
                   className="min-w-0 flex-1"
-                  dir={textDirection(activeThreadTitle)}
+                  dir={textDirection(displayThreadTitle)}
                 />
               }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+              label={<div dir={textDirection(displayThreadTitle)}>{displayThreadTitle}</div>}
             >
-              <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (

@@ -127,6 +127,12 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  hasManualThreadTitle,
+  lockManualThreadTitle,
+  readThreadSummaryTitle,
+  unlockManualThreadTitle,
+} from "./sidebar/threadSummaryStore";
+import {
   pickableProjectGroups,
   projectDisplayNamesByKey,
   selectProjectGroupingSettings,
@@ -1929,10 +1935,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The ref write stops the compiler memoizing this, and every row receives it.
   const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+    const initialTitle = readThreadSummaryTitle(threadRef.environmentId, threadRef.threadId) ?? title;
     setRenamingThreadRef(threadRef);
     setRenamingSection(sectionByThreadKey.get(scopedThreadKey(threadRef)) ?? "active");
-    setRenamingTitle(title);
-    renamingOriginalTitleRef.current = title;
+    setRenamingTitle(initialTitle);
+    renamingOriginalTitleRef.current = initialTitle;
   });
   const cancelThreadRename = () => setRenamingThreadRef(null);
   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
@@ -1950,7 +1957,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId, title: trimmed },
       });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      if (result._tag === "Success") {
+        lockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
+      } else if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
@@ -3445,6 +3454,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       if (clicked.value === "regenerate-title") {
         clearSelection();
+        for (const thread of regeneratableTitleThreads) {
+          unlockManualThreadTitle(thread.environmentId, thread.id);
+        }
         const toast = titleRegenerationToast(
           await Promise.all(
             regeneratableTitleThreads.map((thread) =>
@@ -3651,6 +3663,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
                 isRegeneratingTitle,
+                hasManualTitle: hasManualThreadTitle(threadRef.environmentId, threadRef.threadId),
                 isRunning: !threadRuntimeCanArchive(thread.runtime),
                 hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
                 canShareWithGuest: appAtomRegistry.get(
@@ -3762,6 +3775,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "rename":
             startThreadRename(threadRef, thread.title);
             return;
+          case "use-generated-title":
+            unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
+            return;
           case "share-guest":
             openGuestShareDialog(threadRef);
             return;
@@ -3772,6 +3788,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             openThreadHandoffDialog(threadRef);
             return;
           case "regenerate-title": {
+            unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
             if (isRegeneratingTitle) return;
             const toast = titleRegenerationToast(
               [
