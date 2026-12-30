@@ -305,9 +305,16 @@ import {
   orderSubgroups,
   sortSubgroupNames,
   assignSubgroupIn,
-  moveSubgroupToGroup,
+  isSubgroupClosed,
+  isWithinSubgroup,
+  joinSubgroup,
+  moveSubgroup,
   subgroupCollapseKey,
+  subgroupDepth,
   subgroupItemKey,
+  subgroupLeaf,
+  subgroupLineage,
+  subgroupParent,
   subgroupOf,
   toggleSubgroup,
   useSubgroupStore,
@@ -1259,15 +1266,25 @@ function buildSubgroupByItemKey(
   const map = new Map<string, SidebarSubgroupEntry>();
   for (const outline of groupOutlines.values()) {
     if (outline.section === "settled" || outline.collapsed) continue;
-    const seen = new Set<string>();
-    for (const member of outline.members) {
-      const name = subgroupOf(member, subgroupByThread);
-      if (name === null || seen.has(name)) continue;
-      seen.add(name);
-      const members = outline.members.filter((t) => subgroupOf(t, subgroupByThread) === name);
+    const empties =
+      outline.section === "pinned" || outline.section === "active"
+        ? (emptySubgroupsByGroup[outline.group.id] ?? [])
+        : [];
+    const paths = new Set(
+      [
+        ...outline.members.flatMap((member) => subgroupOf(member, subgroupByThread) ?? []),
+        ...empties,
+      ].flatMap(subgroupLineage),
+    );
+    for (const name of paths) {
+      const members = outline.members.filter((t) =>
+        isWithinSubgroup(subgroupOf(t, subgroupByThread), name),
+      );
       if (
         !members.some(isVisibleThread) &&
-        !(emptySubgroupsByGroup[outline.group.id] ?? []).includes(name)
+        !(emptySubgroupsByGroup[outline.group.id] ?? []).some((path) =>
+          isWithinSubgroup(path, name),
+        )
       ) {
         continue;
       }
@@ -1276,20 +1293,8 @@ function buildSubgroupByItemKey(
         groupId: outline.group.id,
         name,
         outline,
-        members,
+        members: members.length > 0 ? members : EMPTY_THREADS,
       });
-    }
-    if (outline.section === "pinned" || outline.section === "active") {
-      for (const emptyName of emptySubgroupsByGroup[outline.group.id] ?? []) {
-        if (seen.has(emptyName)) continue;
-        map.set(subgroupItemKey(outline.section, outline.group.id, emptyName), {
-          section: outline.section,
-          groupId: outline.group.id,
-          name: emptyName,
-          outline,
-          members: EMPTY_THREADS,
-        });
-      }
     }
   }
   return map;
@@ -1309,95 +1314,142 @@ function buildSidebarListRows(input: {
   const { list, section, outlines, subgroupByThread, closedSubgroups, emptySubgroupsByGroup } =
     input;
   const { subgroupOrderByGroup } = input;
-  let currentSubgroupRun: string | null = null;
   const result: SidebarListItem[] = [];
-  const pushEmptySubgroup = (group: string, name: string) => {
-    const closed = closedSubgroups.includes(subgroupCollapseKey(group, name));
-    result.push({
-      kind: "subgroup",
-      key: subgroupItemKey(section, group, name),
-      section,
-      group,
-      subgroup: name,
-      ...(closed ? { collapsed: true as const } : {}),
-    });
-  };
-  // A group's subgroups with no thread in this section, still to be listed, in order.
-  const pendingEmpty = new Map<string, string[]>();
-  const emptyOf = (group: string, members: readonly EnvironmentThreadShell[]) => {
-    let pending = pendingEmpty.get(group);
-    if (!pending) {
-      const filled = new Set(members.map((member) => subgroupOf(member, subgroupByThread)));
-      pending =
-        section === "pinned" || section === "active"
-          ? sortSubgroupNames(
-              (emptySubgroupsByGroup[group] ?? []).filter((name) => !filled.has(name)),
-              subgroupOrderByGroup[group],
-            )
-          : [];
-      pendingEmpty.set(group, pending);
-    }
-    return pending;
-  };
+  const listed = new Set<string>();
+  const keyOfThread = (thread: EnvironmentThreadShell) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
   for (const thread of list) {
-    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-    const outline = outlines.get(key);
+    const outline = outlines.get(keyOfThread(thread));
     if (!outline) {
-      currentSubgroupRun = null;
-      result.push({ kind: "thread", key, section });
+      result.push({ kind: "thread", key: keyOfThread(thread), section });
       continue;
     }
+    // A group lists whole, as a tree, where its first member is.
+    if (listed.has(outline.id)) continue;
+    listed.add(outline.id);
     const group = outline.group.id;
-    if (outline.members[0] === thread) {
-      currentSubgroupRun = null;
-      result.push({
-        kind: "group",
-        key: outline.id,
-        section,
-        group,
-        ...(outline.collapsed ? { collapsed: true as const } : {}),
-      });
-    }
-    const sub = section === "settled" ? null : subgroupOf(thread, subgroupByThread);
-    const closed = sub !== null && closedSubgroups.includes(subgroupCollapseKey(group, sub));
-    const runKey = sub === null ? null : `${group}\u0000${sub}`;
-    if (!outline.collapsed && sub !== null && runKey !== currentSubgroupRun) {
-      const members = outline.members.filter((t) => subgroupOf(t, subgroupByThread) === sub);
-      const isPersistedEmpty = (emptySubgroupsByGroup[group] ?? []).includes(sub);
-      if (members.some(isVisibleThread) || isPersistedEmpty) {
-        // Empty subgroups saved above this one go first.
-        const saved = subgroupOrderByGroup[group] ?? [];
-        const own = saved.indexOf(sub);
-        const pending = emptyOf(group, outline.members);
-        while (pending[0] !== undefined) {
-          const rank = saved.indexOf(pending[0]);
-          if (rank < 0 || (own >= 0 && rank > own)) break;
-          pushEmptySubgroup(group, pending.shift()!);
-        }
-        result.push({
-          kind: "subgroup",
-          key: subgroupItemKey(section, group, sub),
-          section,
-          group,
-          subgroup: sub,
-          ...(closed ? { collapsed: true as const } : {}),
-        });
-      }
-    }
-    currentSubgroupRun = runKey;
     result.push({
-      kind: "thread",
-      key,
+      kind: "group",
+      key: outline.id,
       section,
       group,
-      ...(sub !== null ? { subgroup: sub } : {}),
-      ...(!isVisibleThread(thread) || outline.collapsed || closed ? { hidden: true } : {}),
+      ...(outline.collapsed ? { collapsed: true as const } : {}),
     });
-    if (outline.members.at(-1) === thread && !outline.collapsed) {
-      for (const name of emptyOf(group, outline.members).splice(0)) pushEmptySubgroup(group, name);
-    }
+    const pathOf = (member: EnvironmentThreadShell) =>
+      section === "settled" ? null : subgroupOf(member, subgroupByThread);
+    const empties =
+      section === "pinned" || section === "active" ? (emptySubgroupsByGroup[group] ?? []) : [];
+    const saved = subgroupOrderByGroup[group] ?? [];
+    const childOf = (parent: string | null, path: string) =>
+      subgroupLineage(path)[subgroupDepth(parent)]!;
+    const walk = (
+      parent: string | null,
+      members: readonly EnvironmentThreadShell[],
+      closed: boolean,
+    ) => {
+      // Direct threads and child subgroups, each child where its first member is.
+      const entries: (EnvironmentThreadShell | string)[] = [];
+      const children = new Map<string, EnvironmentThreadShell[]>();
+      for (const member of members) {
+        const path = pathOf(member);
+        if (path === parent || path === null) {
+          entries.push(member);
+          continue;
+        }
+        const child = childOf(parent, path);
+        const block = children.get(child);
+        if (block) block.push(member);
+        else {
+          children.set(child, [member]);
+          entries.push(child);
+        }
+      }
+      const node = (path: string) => {
+        const inside = children.get(path) ?? [];
+        const isClosed = closedSubgroups.includes(subgroupCollapseKey(group, path));
+        const shown =
+          inside.some(isVisibleThread) ||
+          (emptySubgroupsByGroup[group] ?? []).some((each) => isWithinSubgroup(each, path));
+        if (!outline.collapsed && !closed && shown) {
+          result.push({
+            kind: "subgroup",
+            key: subgroupItemKey(section, group, path),
+            section,
+            group,
+            subgroup: path,
+            ...(isClosed ? { collapsed: true as const } : {}),
+          });
+        }
+        walk(path, inside, closed || isClosed);
+      };
+      // Child subgroups with no thread in this section, still to be listed, in order.
+      const pending = sortSubgroupNames(
+        [
+          ...new Set(
+            empties
+              .filter((path) => path !== parent && (parent === null || isWithinSubgroup(path, parent)))
+              .map((path) => childOf(parent, path))
+              .filter((path) => !children.has(path)),
+          ),
+        ],
+        saved,
+      );
+      for (const entry of entries) {
+        if (typeof entry === "string") {
+          // Empty subgroups saved above this one go first.
+          const own = saved.indexOf(entry);
+          while (pending[0] !== undefined) {
+            const rank = saved.indexOf(pending[0]);
+            if (rank < 0 || (own >= 0 && rank > own)) break;
+            node(pending.shift()!);
+          }
+          node(entry);
+          continue;
+        }
+        result.push({
+          kind: "thread",
+          key: keyOfThread(entry),
+          section,
+          group,
+          ...(parent !== null ? { subgroup: parent } : {}),
+          ...(!isVisibleThread(entry) || outline.collapsed || closed ? { hidden: true } : {}),
+        });
+      }
+      for (const path of pending) node(path);
+    };
+    walk(null, outline.members, false);
   }
   return result;
+}
+
+/**
+ * The tree lines of each listed row under a group, by row key: one flag per level down to the
+ * row's, "1" when that level lists another row below it.
+ */
+function sidebarTreeByKey(items: readonly SidebarListItem[]): ReadonlyMap<string, string> {
+  const trees = new Map<string, string>();
+  const more: boolean[] = [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.kind === "marker" || item.kind === "group") {
+      more.length = 0;
+      continue;
+    }
+    if (item.group === undefined) {
+      more.length = 0;
+      continue;
+    }
+    if (item.kind === "thread" && item.hidden) continue;
+    // A heading lists on the level of its parent's threads.
+    const level = subgroupDepth(item.subgroup ?? null) - (item.kind === "subgroup" ? 1 : 0);
+    trees.set(
+      item.key,
+      Array.from({ length: level + 1 }, (_, depth) => (more[depth] ? "1" : "0")).join(""),
+    );
+    more.length = level;
+    more[level] = true;
+  }
+  return trees;
 }
 
 /** A group's subgroup names as listed, or as `target` would list them with the dragged one. */
@@ -1457,12 +1509,15 @@ function planSidebarSubgroupDrop(input: {
   if (target.group === null || target.stays) return null;
   const toGroup = groupOutlinesByGroup.get(target.group)?.group;
   if (!toGroup) return null;
+  // The target's subgroup is the one that holds the dragged one after the drop.
+  const path = joinSubgroup(target.subgroup, subgroupLeaf(sub.name));
+  const renamed = (name: string) => (name === sub.name ? path : name);
   if (target.group !== sub.groupId) {
     const allMembers = threads.filter(
       (t) =>
         t.archivedAt === null &&
         t.group?.id === sub.groupId &&
-        subgroupOf(t, subgroupByThread) === sub.name,
+        isWithinSubgroup(subgroupOf(t, subgroupByThread), sub.name),
     );
     if (
       allMembers.length > 0 &&
@@ -1476,16 +1531,24 @@ function planSidebarSubgroupDrop(input: {
     }
     // A closed group lists no subgroups, so the moved one goes after the saved ones.
     const listed = droppedSubgroupNames(items, toGroup.id, activeKey, target);
-    const names = listed.length > 1 ? listed : [];
-    return { kind: "subgroup-move" as const, sub, toGroup, members: allMembers, names, target };
+    const names = listed.length > 1 ? listed.map(renamed) : [];
+    return { kind: "subgroup-move" as const, sub, toGroup, path, members: allMembers, names, target };
   }
   if (target.section !== sub.section) return null;
   const names = droppedSubgroupNames(items, sub.groupId, activeKey, target);
   const before = droppedSubgroupNames(items, sub.groupId, activeKey);
-  const reordered = names.some((name, index) => name !== before[index]);
+  const move = path === sub.name ? null : { groupId: sub.groupId, from: sub.name, to: path };
+  const reordered = move !== null || names.some((name, index) => name !== before[index]);
   // The saved order places the subgroup even when its threads' keys stay, or it has none.
   const orderOnly = reordered
-    ? { kind: "subgroup-order" as const, groupId: sub.groupId, names, target, drop: null }
+    ? {
+        kind: "subgroup-order" as const,
+        groupId: sub.groupId,
+        names: names.map(renamed),
+        move,
+        target,
+        drop: null,
+      }
     : null;
   const pinned = target.section === "pinned";
   const order = pinned ? target.pinnedOrder : target.activeOrder;
@@ -1536,7 +1599,7 @@ type LocateRestoreSnapshot = {
   changedSearch: boolean;
   changedTab: boolean;
   openedGroup: { readonly section: SidebarSection; readonly groupId: string } | null;
-  openedSubgroup: { readonly groupId: string; readonly name: string } | null;
+  openedSubgroup: { readonly groupId: string; readonly names: readonly string[] } | null;
   openedFolder: SidebarProjectSnapshot | null;
   scrolled: boolean;
   locatedTab: SidebarTab | null;
@@ -2083,7 +2146,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   /** A row of a closed subgroup. Settled lists its groups flat. */
   const inClosedSubgroup = (thread: EnvironmentThreadShell, section: SidebarSection) => {
     const name = section === "settled" ? null : subgroupOf(thread, subgroupByThread);
-    return name !== null && closedSubgroups.includes(subgroupCollapseKey(thread.group!.id, name));
+    return name !== null && isSubgroupClosed(thread.group!.id, name, closedSubgroups);
   };
   const closedSubgroupKeys = new Set(
     [...outlines].flatMap(([key, outline]) =>
@@ -2516,13 +2579,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (snapshot) snapshot.openedGroup = { section: outline.section, groupId: outline.group.id };
       toggleGroup(outline.section, outline.group.id);
     }
-    if (
-      subgroup !== null &&
-      outline &&
-      closedSubgroups.includes(subgroupCollapseKey(outline.group.id, subgroup))
-    ) {
-      if (snapshot) snapshot.openedSubgroup = { groupId: outline.group.id, name: subgroup };
-      toggleSubgroup(outline.group.id, subgroup);
+    const lineage = subgroup === null ? [] : subgroupLineage(subgroup);
+    const closedNames = outline
+      ? lineage.filter((name) =>
+          closedSubgroups.includes(subgroupCollapseKey(outline.group.id, name)),
+        )
+      : [];
+    if (outline && closedNames.length > 0) {
+      if (snapshot) snapshot.openedSubgroup = { groupId: outline.group.id, names: closedNames };
+      for (const name of closedNames) toggleSubgroup(outline.group.id, name);
     }
     if (folder?.collapsed) {
       if (snapshot) snapshot.openedFolder = folder.group;
@@ -2532,8 +2597,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const rowKeys: [string, ...string[]] = [key];
     if (outline) {
       rowKeys.push(outline.id);
-      if (subgroup !== null)
-        rowKeys.push(subgroupItemKey(outline.section, outline.group.id, subgroup));
+      // The nearest heading first, in case the row itself is not found.
+      for (const name of lineage.toReversed())
+        rowKeys.push(subgroupItemKey(outline.section, outline.group.id, name));
     }
     if (folder) rowKeys.push(sidebarFolderRowId(folder.group.projectKey));
     const frame = requestAnimationFrame(() => {
@@ -2571,9 +2637,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     if (snapshot.openedSubgroup) {
-      const { groupId, name } = snapshot.openedSubgroup;
-      if (!closedSubgroups.includes(subgroupCollapseKey(groupId, name))) {
-        toggleSubgroup(groupId, name);
+      const { groupId, names } = snapshot.openedSubgroup;
+      const open = names.filter(
+        (name) => !closedSubgroups.includes(subgroupCollapseKey(groupId, name)),
+      );
+      if (open.length > 0) {
+        for (const name of open) toggleSubgroup(groupId, name);
         return;
       }
     }
@@ -3407,7 +3476,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         let row = heading.nextElementSibling;
         row instanceof HTMLElement &&
         (members.has(row.dataset.threadItem ?? "") ||
-          (draggedGroup && row.dataset.sidebarSubgroup === groupOutlines.get(activeKey)!.group.id));
+          (draggedGroup && row.dataset.sidebarSubgroup === groupOutlines.get(activeKey)!.group.id) ||
+          (draggedSubgroup &&
+            row.dataset.sidebarSubgroup === draggedSubgroup.groupId &&
+            isWithinSubgroup(row.dataset.sidebarSubgroupPath, draggedSubgroup.name)));
         row = row.nextElementSibling
       ) {
         last = row;
@@ -3452,9 +3524,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? draggedSubgroup?.groupId ?? null,
-      targetSubgroup:
-        draggedSubgroup?.name ??
-        (threadByKey.get(activeKey) ? subgroupOf(threadByKey.get(activeKey)!, subgroupByThread) : null),
+      targetSubgroup: draggedSubgroup
+        ? subgroupParent(draggedSubgroup.name)
+        : threadByKey.get(activeKey)
+          ? subgroupOf(threadByKey.get(activeKey)!, subgroupByThread)
+          : null,
       draggedKeys,
       contextDrag: false,
       overFolder: false,
@@ -3838,17 +3912,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     let planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
     if (planned?.kind === "subgroup-order") {
+      const { move } = planned;
+      if (move) moveSubgroup(move.groupId, move.from, move.groupId, move.to);
       orderSubgroups(planned.groupId, planned.names);
       planned = planned.drop;
     }
     if (planned === null) return;
     if (planned.kind === "subgroup-move") {
-      moveSubgroupToGroup(
-        planned.sub.groupId,
-        planned.sub.name,
-        planned.toGroup.id,
-        planned.members,
-      );
+      moveSubgroup(planned.sub.groupId, planned.sub.name, planned.toGroup.id, planned.path);
       if (planned.names.length > 0) orderSubgroups(planned.toGroup.id, planned.names);
       if (planned.members.length > 0) {
         void setThreadGroups(planned.members.map((thread) => ({ thread, group: planned.toGroup })));
@@ -5294,6 +5365,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       dragState === null || isContextDrag
                         ? undefined
                         : subgroupByItemKey.get(dragState.activeKey);
+                    const treeByKey = sidebarTreeByKey(sidebarListItems);
+                    const inDraggedSubgroup = (groupId: string | undefined, path: string | null) =>
+                      draggedSubgroup !== undefined &&
+                      groupId === draggedSubgroup.groupId &&
+                      isWithinSubgroup(path, draggedSubgroup.name);
                     const renderThreadRow = (
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
@@ -5335,23 +5411,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 (emptySubgroupsByGroup[outline.group.id]?.length ?? 0) > 0
                               ))
                           }
-                          subgroup={
-                            section === "settled" || subgroupOf(thread, subgroupByThread) === null
-                              ? undefined
-                              : outline?.members[outline.members.indexOf(thread) + 1] !==
-                                    undefined &&
-                                  subgroupOf(
-                                    outline.members[outline.members.indexOf(thread) + 1]!,
-                                    subgroupByThread,
-                                  ) === subgroupOf(thread, subgroupByThread)
-                                ? "member"
-                                : "last"
-                          }
+                          tree={treeByKey.get(threadKey)}
                           followsGroupDrag={
                             (outline !== undefined && outline === draggedOutline) ||
-                            (draggedSubgroup !== undefined &&
-                              outline?.group.id === draggedSubgroup.groupId &&
-                              subgroupOf(thread, subgroupByThread) === draggedSubgroup.name)
+                            inDraggedSubgroup(outline?.group.id, subgroupOf(thread, subgroupByThread))
                           }
                           dragInGroup={
                             dragState?.activeKey === threadKey && !rowsAtRest
@@ -5359,10 +5422,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 dragState.targetGroup !== null
                               : null
                           }
-                          dragInSubgroup={
-                            dragState?.activeKey === threadKey && !rowsAtRest
-                              ? dragState.targetSection !== "settled" &&
-                                dragState.targetSubgroup !== null
+                          dragDepth={
+                            dragState?.activeKey === threadKey &&
+                            !rowsAtRest &&
+                            dragState.targetSection !== "settled" &&
+                            dragState.targetGroup !== null
+                              ? subgroupDepth(dragState.targetSubgroup)
                               : null
                           }
                           dragDestinationLabel={
@@ -5377,9 +5442,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   const toSub = dragState.targetSubgroup;
                                   if (toGroup === fromGroup && toSub === fromSub) return null;
                                   if (toGroup === null) return gt`Ungroup`;
-                                  if (toSub !== null) return gt`Into ${{ name: toSub }}`;
-                                  if (fromGroup === toGroup && fromSub !== null) {
-                                    return gt`Out of ${{ name: fromSub }}`;
+                                  if (
+                                    fromGroup === toGroup &&
+                                    fromSub !== null &&
+                                    (toSub === null || isWithinSubgroup(fromSub, toSub))
+                                  ) {
+                                    return gt`Out of ${{ name: subgroupLeaf(fromSub) }}`;
+                                  }
+                                  if (toSub !== null) {
+                                    return gt`Into ${{ name: subgroupLeaf(toSub) }}`;
                                   }
                                   const groupName = groupOutlinesByGroup.get(toGroup)?.group.name;
                                   return groupName ? gt`Into ${{ name: groupName }}` : null;
@@ -5507,7 +5578,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         />,
                       );
                     }
-                    for (const [itemIndex, item] of sidebarListItems.entries()) {
+                    for (const item of sidebarListItems) {
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
@@ -5616,17 +5687,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const sub = subgroupByItemKey.get(item.key);
                         if (!sub) continue;
                         const closed = item.collapsed === true;
-                        const nextItem = sidebarListItems[itemIndex + 1];
-                        const hasVisibleFollowing = !closed && sub.members.some(isVisibleThread);
-                        const nextInSameGroup =
-                          nextItem !== undefined &&
-                          (nextItem.kind === "subgroup" ||
-                            (nextItem.kind === "thread" && !nextItem.hidden)) &&
-                          nextItem.group === item.group;
+                        // A dragged heading shows the depth the drop gives it.
+                        const tree =
+                          dragState?.activeKey === item.key && !isContextDrag
+                            ? "0".repeat(subgroupDepth(dragState.targetSubgroup) + 1)
+                            : (treeByKey.get(item.key) ?? "0");
                         items.push(
                           <SidebarSubgroupHeading
                             previewThreads={previewThreadsOf(sub.outline).filter(
-                              (thread) => subgroupOf(thread, subgroupByThread) === item.subgroup,
+                              (thread) =>
+                                isWithinSubgroup(
+                                  subgroupOf(thread, subgroupByThread),
+                                  item.subgroup,
+                                ),
                             )}
                             key={item.key}
                             sortableId={item.key}
@@ -5638,8 +5711,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               closed &&
                               sub.members.some((t) => threadShellKey(t) === routeRowThreadKey)
                             }
-                            lastInGroup={!hasVisibleFollowing && !nextInSameGroup}
-                            followsGroupDrag={sub.outline === draggedOutline}
+                            tree={tree}
+                            followsGroupDrag={
+                              sub.outline === draggedOutline ||
+                              (dragState?.activeKey !== item.key &&
+                                inDraggedSubgroup(item.group, item.subgroup))
+                            }
                             contextDrag={isContextDrag}
                             draggable={
                               (item.section === "pinned" || item.section === "active") &&

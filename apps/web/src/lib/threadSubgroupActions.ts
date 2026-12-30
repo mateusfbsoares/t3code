@@ -8,7 +8,7 @@ type Thread = EnvironmentThreadShell;
 
 export type SubgroupDialogRequest =
   | { readonly kind: "new"; readonly threads: readonly Thread[] }
-  | { readonly kind: "new-empty"; readonly groupId: string }
+  | { readonly kind: "new-empty"; readonly groupId: string; readonly parent?: string }
   | { readonly kind: "new-group" }
   | {
       readonly kind: "rename";

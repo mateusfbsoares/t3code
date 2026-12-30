@@ -6,7 +6,9 @@ import {
   adjacentSubgroupMembers,
   assignSubgroup,
   createEmptySubgroup,
-  moveSubgroupToGroup,
+  joinSubgroup,
+  moveSubgroup,
+  nestGroup,
   orderSubgroups,
   sortSubgroupNames,
   parseSubgroups,
@@ -82,7 +84,7 @@ describe("thread subgroups", () => {
     expect(useSubgroupStore.getState().orderByGroup.g1).toEqual(["b", "a", "c"]);
     expect(sortSubgroupNames(["a", "new", "b"], ["b", "a"])).toEqual(["b", "a", "new"]);
     renameSubgroup("g1", "a", "z");
-    moveSubgroupToGroup("g1", "b", "g2", []);
+    moveSubgroup("g1", "b", "g2", "b");
     removeSubgroup("g1", "c");
     expect(useSubgroupStore.getState().orderByGroup.g1).toEqual(["z"]);
   });
@@ -100,7 +102,7 @@ describe("thread subgroups", () => {
     expect(useSubgroupStore.getState().collapsed).toContain(subgroupCollapseKey("g1", "Renamed"));
 
     assignSubgroup([t1], "Renamed");
-    moveSubgroupToGroup("g1", "Renamed", "g2", [t1]);
+    moveSubgroup("g1", "Renamed", "g2", "Renamed");
     expect(useSubgroupStore.getState().emptyByGroup).toEqual({ g2: ["Renamed"] });
     expect(useSubgroupStore.getState().byThread["local:a"]).toEqual({
       groupId: "g2",
@@ -110,5 +112,43 @@ describe("thread subgroups", () => {
 
     removeSubgroup("g2", "Renamed", [t1]);
     expect(useSubgroupStore.getState()).toEqual({ byThread: {}, collapsed: [], emptyByGroup: {}, orderByGroup: {} });
+  });
+
+  it("nests subgroups at any depth and carries what is inside them", () => {
+    const [a, b, c] = [thread("a", "g1"), thread("b", "g1"), thread("c", "g1")];
+    const deep = joinSubgroup(joinSubgroup("x", "y"), "z");
+    assignSubgroup([a], deep);
+    assignSubgroup([c], "x");
+    const { byThread } = useSubgroupStore.getState();
+    expect(subgroupNames([a, b, c], "g1", byThread, {})).toEqual([
+      "x",
+      joinSubgroup("x", "y"),
+      deep,
+    ]);
+    expect(adjacentSubgroupMembers([a, b, c], byThread).map((t) => t.id)).toEqual(["a", "c", "b"]);
+
+    createEmptySubgroup("g1", joinSubgroup(deep, "empty"));
+    toggleSubgroup("g1", deep);
+    renameSubgroup("g1", "x", "w");
+    const renamed = joinSubgroup(joinSubgroup("w", "y"), "z");
+    expect(subgroupOf(a, useSubgroupStore.getState().byThread)).toBe(renamed);
+    expect(useSubgroupStore.getState().collapsed).toEqual([subgroupCollapseKey("g1", renamed)]);
+
+    // A subgroup cannot move inside itself.
+    moveSubgroup("g1", "w", "g1", joinSubgroup(renamed, "w"));
+    expect(subgroupOf(c, useSubgroupStore.getState().byThread)).toBe("w");
+
+    // Removing a middle level lifts what was inside it by one.
+    removeSubgroup("g1", joinSubgroup("w", "y"));
+    expect(subgroupOf(a, useSubgroupStore.getState().byThread)).toBe(joinSubgroup("w", "z"));
+    expect(useSubgroupStore.getState().emptyByGroup.g1).toEqual([
+      joinSubgroup(joinSubgroup("w", "z"), "empty"),
+    ]);
+
+    nestGroup([a, b, c], "g1", "g2", "old");
+    const nested = useSubgroupStore.getState();
+    expect(nested.byThread["local:a"]!.name).toBe(joinSubgroup(joinSubgroup("old", "w"), "z"));
+    expect(nested.byThread["local:b"]!.name).toBe("old");
+    expect(Object.keys(nested.emptyByGroup)).toEqual(["g2"]);
   });
 });

@@ -1,4 +1,10 @@
-import { assignSubgroupIn, createEmptySubgroup, useSubgroupStore } from "../lib/threadSubgroups";
+import {
+  assignSubgroupIn,
+  createEmptySubgroup,
+  joinSubgroup,
+  toggleSubgroup,
+  useSubgroupStore,
+} from "../lib/threadSubgroups";
 import type { ReactNode } from "react";
 import appCss from "../index.css?inline";
 import {
@@ -1815,6 +1821,90 @@ describe("sidebar thread group rows", () => {
     for (const title of ["📌", "Pin", "pin"]) {
       await expect.element(screen.getByText(title, { exact: true })).not.toBeInTheDocument();
     }
+  });
+
+  it("drags into and out of nested subgroups and hides what a closed one holds", async () => {
+    const proj = project("active");
+    const group = { id: "nested-group", name: "Nested group" };
+    const member = (id: string, title: string) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        projectId: proj.id,
+        id: ThreadId.make(id),
+        title,
+        group,
+      });
+    const [deep, middle, top, loose] = [
+      member("deep", "Deep thread"),
+      member("middle", "Middle thread"),
+      member("top", "Top thread"),
+      member("loose", "Loose thread"),
+    ];
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useQuietThreadShells).mockReturnValue([deep, middle, top, loose]);
+    const b = joinSubgroup("Alpha", "Beta");
+    const c = joinSubgroup(b, "Gamma");
+    assignSubgroupIn([deep], group.id, c);
+    assignSubgroupIn([middle], group.id, b);
+    assignSubgroupIn([top], group.id, "Alpha");
+    createEmptySubgroup(group.id, joinSubgroup("Alpha", "Empty"));
+    using _subgroups = new DisposableStack();
+    _subgroups.defer(() =>
+      useSubgroupStore.setState({ byThread: {}, emptyByGroup: {}, orderByGroup: {}, collapsed: [] }),
+    );
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const heading = (path: string) =>
+      `li[data-sidebar-subgroup-path="${CSS.escape(path)}"]`;
+    await expect.element(screen.getByText("Deep thread", { exact: true })).toBeVisible();
+
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    const drag = async (from: string, to: string) => {
+      const source = screen.container.querySelector<HTMLElement>(from)!;
+      const start = source.getBoundingClientRect();
+      const end = screen.container.querySelector<HTMLElement>(to)!.getBoundingClientRect();
+      const pointer = (type: string, y: number, buttons: number) =>
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          button: 0,
+          buttons,
+          clientX: start.x + 60,
+          clientY: y,
+        });
+      const y0 = start.y + 8;
+      const y1 = end.y + 8;
+      await act(async () => {
+        source.querySelector("button, [data-sidebar-row]")!.dispatchEvent(pointer("pointerdown", y0, 1));
+        for (const y of [y0 - 10, y1 + 2, y1 + 1, y1]) {
+          document.dispatchEvent(pointer("pointermove", y, 1));
+          await frame();
+          await frame();
+        }
+        document.dispatchEvent(pointer("pointerup", y1, 0));
+        await frame();
+        await frame();
+      });
+    };
+    const names = () => useSubgroupStore.getState().emptyByGroup[group.id];
+    // An empty subgroup dragged above its parent's heading comes out to the top level.
+    await drag(heading(joinSubgroup("Alpha", "Empty")), heading("Alpha"));
+    await expect.poll(names).toEqual(["Empty"]);
+    // Dragged between two rows of a nested subgroup, it goes inside that one.
+    await drag(heading("Empty"), 'li[data-thread-item$="middle"]');
+    await expect.poll(names).toEqual([joinSubgroup(b, "Empty")]);
+
+    await act(async () => toggleSubgroup(group.id, b));
+    await expect.element(screen.getByText("Deep thread", { exact: true })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Top thread", { exact: true })).toBeVisible();
+    expect(screen.container.querySelector(heading(c))).toBeNull();
   });
 
   it("keeps a subgroup with no threads where it is dragged", async () => {

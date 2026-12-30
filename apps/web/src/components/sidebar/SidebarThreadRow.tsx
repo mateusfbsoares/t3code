@@ -189,6 +189,7 @@ import { SidebarThreadTitleLockButton } from "./SidebarThreadTitleLockButton";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+import { SubgroupTreeLines, subgroupTreeIndent } from "./SubgroupTreeLines";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadLines } from "./threadSummaryStore";
 import { ThreadNotesCount } from "./ThreadNotesCount";
@@ -1274,14 +1275,14 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
-  /** The row lists in a subgroup, and whether it is the subgroup's last row. */
-  subgroup?: "member" | "last" | undefined;
+  /** One flag per level down to the row's: whether that level's line goes on below it. */
+  tree?: string | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
-  /** While this row is dragged: whether the drop puts it in a subgroup. Null when it is not dragged. */
-  dragInSubgroup?: boolean | null | undefined;
+  /** While this row is dragged: how many subgroups deep the drop puts it. Null when not dragged. */
+  dragDepth?: number | null | undefined;
   /** While this row is dragged: label describing a group/subgroup destination change. */
   dragDestinationLabel?: string | null | undefined;
   /** While this row is dragged: total number of selected threads moving together. */
@@ -2523,6 +2524,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   if (variant !== "card") {
     const outline = variant === "outline";
+    const ownTree = props.tree ?? (props.lastInGroup ? "0" : "1");
+    // A dragged row shows the depth the drop gives it, with no lines of the levels above.
+    const tree =
+      props.dragDepth == null
+        ? ownTree
+        : "0".repeat(props.dragDepth) + (props.lastInGroup ? "0" : "1");
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
     const stacked = multiline || threadLinesHeight > 0;
@@ -2552,7 +2559,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...(fileDropHandlers ?? {})}
         style={
           outline
-            ? sortableRootProps.style
+            ? {
+                ...sortableRootProps.style,
+                // A dragged row sits at the depth the drop gives it.
+                ...((props.dragInGroup ?? true)
+                  ? { paddingInlineStart: subgroupTreeIndent(tree) }
+                  : {}),
+              }
             : {
                 ...sortableRootProps.style,
                 containIntrinsicSize: `auto ${baseHeight + threadLinesHeight + wrappedLinesHeight + sideChatListHeight}rem`,
@@ -2564,47 +2577,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           props.followsMultiDrag && "opacity-45",
-          // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) &&
-            ((props.dragInSubgroup ?? (props.subgroup && props.dragInGroup == null))
-              ? "ps-9"
-              : "ps-5"),
           outline && "relative",
         )}
       >
-        {outline && props.subgroup && props.dragInGroup == null ? (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-6 text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
-            )}
-          >
-            {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 border-s border-current" />
-            )}
-            {props.subgroup === "last" ? null : (
-              <span className="absolute inset-y-0 start-4 border-s border-current" />
-            )}
-            <span className="absolute start-4 top-0 h-[calc(--spacing(4.5)+1px)] w-2 rounded-es border-s border-b border-current" />
-          </span>
-        ) : outline && props.dragInGroup !== false ? (
-          // One opacity group: the rail and the branch share pixels where they meet, and two
-          // translucent lines add up there. It ends at the row surface.
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute start-3 -top-px bottom-0 w-2",
-              "text-sidebar-foreground",
-              props.activeGroup ? "opacity-40" : "opacity-20",
-            )}
-          >
-            {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 border-s border-current" />
-            )}
-            {/* Meets the middle of the title line at any interface font size. */}
-            <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
-          </span>
+        {outline && props.dragInGroup !== false ? (
+          <SubgroupTreeLines
+            tree={tree}
+            elbow="h-[calc(--spacing(4.5)+1px)]"
+            className={props.activeGroup ? "opacity-40" : "opacity-20"}
+          />
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
@@ -2917,10 +2898,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
         props.followsMultiDrag && "opacity-45",
-        props.dragInGroup && (props.dragInSubgroup ? "ps-9" : "ps-5"),
       )}
       style={{
         ...sortableRootProps.style,
+        ...(props.dragInGroup
+          ? { paddingInlineStart: subgroupTreeIndent("0".repeat((props.dragDepth ?? 0) + 1)) }
+          : {}),
         containIntrinsicSize: `auto calc(${cardHeight} + ${wrappedLinesHeight + sideChatListHeight}rem)`,
       }}
     >

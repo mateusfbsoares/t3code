@@ -1,3 +1,4 @@
+import { joinSubgroup } from "../lib/threadSubgroups";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -1190,11 +1191,12 @@ describe("resolveSidebarDropTarget with subgroups", () => {
   it("moves a subgroup heading into another group and rejects orphan drops", () => {
     const intoG2 = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "group:active:g2");
     expect(intoG2?.group).toBe("g2");
-    expect(intoG2?.subgroup).toBe("Br");
+    // A heading's subgroup is the one holding it, here none.
+    expect(intoG2?.subgroup).toBeNull();
 
     const intoG2Thread = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "t-g2");
     expect(intoG2Thread?.group).toBe("g2");
-    expect(intoG2Thread?.subgroup).toBe("Br");
+    expect(intoG2Thread?.subgroup).toBeNull();
 
     const emptyIntoG2 = resolveSidebarDropTarget(
       items,
@@ -1202,10 +1204,39 @@ describe("resolveSidebarDropTarget with subgroups", () => {
       "group:active:g2",
     );
     expect(emptyIntoG2?.group).toBe("g2");
-    expect(emptyIntoG2?.subgroup).toBe("Empty");
+    expect(emptyIntoG2?.subgroup).toBeNull();
 
     const intoOrphan = resolveSidebarDropTarget(items, "subgroup:active:g1:Br", "t-orphan");
     expect(intoOrphan).toBeNull();
+  });
+
+  it("nests and lifts rows at any depth", () => {
+    const inner = joinSubgroup("A", "B");
+    const nested: SidebarListItem[] = [
+      { kind: "marker", marker: "pinned-header" },
+      { kind: "marker", marker: "pinned-divider" },
+      { kind: "group", key: "g", section: "active", group: "g1" },
+      { kind: "subgroup", key: "A", section: "active", group: "g1", subgroup: "A" },
+      { kind: "thread", key: "t-a1", section: "active", group: "g1", subgroup: "A" },
+      { kind: "subgroup", key: "B", section: "active", group: "g1", subgroup: inner },
+      { kind: "thread", key: "t-b", section: "active", group: "g1", subgroup: inner },
+      { kind: "thread", key: "t-a2", section: "active", group: "g1", subgroup: "A" },
+      { kind: "subgroup", key: "C", section: "active", group: "g1", subgroup: "C" },
+      { kind: "thread", key: "t-c", section: "active", group: "g1", subgroup: "C" },
+      { kind: "marker", marker: "settled-header" },
+    ];
+    expect(resolveSidebarDropTarget(nested, "t-c", "t-b")?.subgroup).toBe(inner);
+    expect(
+      resolveSidebarDropTarget(nested, "t-b", sidebarBoundaryId("leave-subgroup", "g1", inner))
+        ?.subgroup,
+    ).toBe("A");
+    // A heading dragged between two rows of a subgroup goes inside it.
+    expect(resolveSidebarDropTarget(nested, "C", "t-a2")?.subgroup).toBe("A");
+    // Dragged above its parent's heading, it comes out.
+    expect(resolveSidebarDropTarget(nested, "B", "A")?.subgroup).toBeNull();
+    // Moving past a sibling only reorders.
+    expect(resolveSidebarDropTarget(nested, "A", "t-c")?.subgroup).toBeNull();
+    expect(resolveSidebarDropTarget(nested, "C", "A")?.subgroup).toBeNull();
   });
 
   it("supports in-place boundary drops to enter or leave a group/subgroup without swapping", () => {

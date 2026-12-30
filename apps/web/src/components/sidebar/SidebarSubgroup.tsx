@@ -12,6 +12,7 @@ import {
   EllipsisIcon,
   FolderInputIcon,
   FolderOutputIcon,
+  FolderPlusIcon,
   PencilIcon,
   UngroupIcon,
 } from "lucide-react";
@@ -23,11 +24,18 @@ import { textDirection } from "~/textDirection";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import {
   assignSubgroup,
+  commonSubgroup,
   createEmptySubgroup,
-  moveSubgroupToGroup,
+  isWithinSubgroup,
+  joinSubgroup,
+  moveSubgroup,
   removeSubgroup,
   renameSubgroup,
+  subgroupLabel,
+  subgroupLeaf,
+  subgroupNames,
   subgroupOf,
+  subgroupParent,
   toggleSubgroup,
   useSubgroupStore,
 } from "../../lib/threadSubgroups";
@@ -49,6 +57,7 @@ import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
 import { useUiStateStore } from "../../uiStateStore";
 import { useSetThreadGroups } from "../ThreadGroupDialog";
 import { animateSidebarLayoutChanges } from "../Sidebar.logic";
+import { SubgroupTreeLines, subgroupTreeIndent } from "./SubgroupTreeLines";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -92,7 +101,7 @@ function useCreateEmptyGroup() {
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand, {
     reportFailure: false,
   });
-  return async (name: string) => {
+  return async (name: string, groupId: string = randomUUID()) => {
     const scratchEnv = scratchEnvironmentId(null);
     let project =
       scratchEnv !== null && readEnvironmentThreadGroupsEnabled(scratchEnv)
@@ -133,7 +142,7 @@ function useCreateEmptyGroup() {
         interactionMode: DEFAULT_INTERACTION_MODE,
         branch: null,
         worktreePath: null,
-        group: { id: randomUUID(), name },
+        group: { id: groupId, name },
         createdBy: "user",
         creationSource: "web",
       },
@@ -158,8 +167,8 @@ export function SidebarSubgroupHeading(props: {
   collapsed: boolean;
   /** Collapsed around the open thread. */
   active: boolean;
-  /** Nothing of the group lists below this heading's subgroup. */
-  lastInGroup: boolean;
+  /** One flag per level down to this heading's: whether that level's line goes on below it. */
+  tree: string;
   followsGroupDrag: boolean;
   contextDrag: boolean;
   draggable: boolean;
@@ -175,9 +184,12 @@ export function SidebarSubgroupHeading(props: {
 }) {
   const gt = useGT();
   const { sortableId, groupId, name, collapsed, active, members } = props;
+  const label = subgroupLeaf(name);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPoint, setMenuPoint] = useState<{ x: number; y: number } | null>(null);
-  const [targetGroups, setTargetGroups] = useState<readonly ThreadGroup[]>([]);
+  const [destinations, setDestinations] = useState<
+    readonly { readonly group: ThreadGroup; readonly path: string | null }[]
+  >([]);
   const setGroups = useSetThreadGroups();
   const createEmptyGroup = useCreateEmptyGroup();
   const visibleMembers = members.filter(isVisibleThread);
@@ -200,21 +212,30 @@ export function SidebarSubgroupHeading(props: {
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
-  // Every member of this subgroup across all tabs/sections.
+  // Every member of this subgroup, and of the ones inside it, across all tabs/sections.
   const subgroupMembers = () => {
     const { byThread } = useSubgroupStore.getState();
     return readThreadShells().filter(
       (thread) =>
         thread.archivedAt === null &&
         thread.group?.id === groupId &&
-        subgroupOf(thread, byThread) === name,
+        isWithinSubgroup(subgroupOf(thread, byThread), name),
     );
   };
   const prepareMenu = () => {
-    const listed = appAtomRegistry
-      .get(environmentThreadShells.listedThreadGroupsAtom)
-      .filter((candidate) => candidate.id !== groupId);
-    setTargetGroups(listed);
+    const { byThread, emptyByGroup } = useSubgroupStore.getState();
+    const threads = readThreadShells().filter((thread) => thread.archivedAt === null);
+    setDestinations(
+      appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom).flatMap((group) =>
+        [null, ...subgroupNames(threads, group.id, byThread, emptyByGroup)].flatMap((path) => {
+          // Not where it already is, and not inside itself.
+          const taken =
+            group.id === groupId &&
+            (path === subgroupParent(name) || (path !== null && isWithinSubgroup(path, name)));
+          return taken ? [] : [{ group, path }];
+        }),
+      ),
+    );
   };
   const [donePreviewOpen, setDonePreviewOpen] = useState(false);
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -231,17 +252,20 @@ export function SidebarSubgroupHeading(props: {
     );
     for (
       let row = node.current?.nextElementSibling;
-      row instanceof HTMLElement && keys.has(row.dataset.threadItem ?? "");
+      row instanceof HTMLElement &&
+      (keys.has(row.dataset.threadItem ?? "") ||
+        (row.dataset.sidebarSubgroup === groupId &&
+          isWithinSubgroup(row.dataset.sidebarSubgroupPath, name)));
       row = row.nextElementSibling
     ) {
       if (offset === null) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
       else row.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
     }
-  }, [members, node, offset]);
-  const moveToGroup = (target: ThreadGroup) => {
+  }, [groupId, members, name, node, offset]);
+  const moveTo = (target: ThreadGroup, path: string | null) => {
     const threads = subgroupMembers();
-    moveSubgroupToGroup(groupId, name, target.id, threads);
-    if (threads.length > 0) {
+    moveSubgroup(groupId, name, target.id, joinSubgroup(path, label));
+    if (target.id !== groupId && threads.length > 0) {
       void setGroups(threads.map((thread) => ({ thread, group: target })));
     }
   };
@@ -250,20 +274,22 @@ export function SidebarSubgroupHeading(props: {
       ref={setNodeRef}
       data-sidebar-subgroup={groupId}
       data-sidebar-subgroup-id={sortableId}
+      data-sidebar-subgroup-path={name}
       className={cn(
-        "group/thread-subgroup relative flex h-8 shrink-0 list-none items-center ps-5",
+        "group/thread-subgroup relative flex h-8 shrink-0 list-none items-center",
         props.followsGroupDrag && "z-20 bg-sidebar",
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
-      style={
-        props.followsGroupDrag
+      style={{
+        paddingInlineStart: subgroupTreeIndent(props.tree),
+        ...(props.followsGroupDrag
           ? { transform: `translate3d(0, var(${SIDEBAR_GROUP_DRAG_OFFSET}, 0px), 0)` }
           : {
               transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
               transition,
               visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
-            }
-      }
+            }),
+      }}
       onPointerDown={(event) => {
         if (event.currentTarget.contains(event.target as Node)) listeners?.onPointerDown?.(event);
       }}
@@ -280,17 +306,9 @@ export function SidebarSubgroupHeading(props: {
         setMenuOpen(true);
       }}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute start-3 -top-px bottom-0 w-2 text-sidebar-foreground opacity-20"
-      >
-        {props.lastInGroup ? null : (
-          <span className="absolute inset-y-0 start-0 border-s border-current" />
-        )}
-        <span className="absolute start-0 top-0 h-1/2 w-full rounded-es border-s border-b border-current" />
-      </span>
+      <SubgroupTreeLines tree={props.tree} elbow="h-1/2" className="opacity-20" />
       <SidebarGroupHoverPreview
-        name={name}
+        name={label}
         previewThreads={props.previewThreads}
         projectNameOf={props.projectNameOf}
         environmentLabelOf={props.environmentLabelOf}
@@ -313,13 +331,13 @@ export function SidebarSubgroupHeading(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        <span className="min-w-0 flex-1 truncate" dir={textDirection(name)}>
-          {name}
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(label)}>
+          {label}
         </span>
         {status ? (
           status.icon === "done" && doneThreads.length > 0 ? (
             <SidebarDoneHoverPreview
-              groupName={name}
+              groupName={label}
               threads={doneThreads}
               projectNameOf={props.projectNameOf}
               environmentLabelOf={props.environmentLabelOf}
@@ -368,7 +386,7 @@ export function SidebarSubgroupHeading(props: {
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt`Subgroup actions for ${{ name }}`}
+                aria-label={gt`Subgroup actions for ${{ name: label }}`}
               />
             }
           >
@@ -387,6 +405,12 @@ export function SidebarSubgroupHeading(props: {
             : {})}
         >
           <MenuItem
+            onClick={() => openSubgroupDialog({ kind: "new-empty", groupId, parent: name })}
+          >
+            <FolderPlusIcon />
+            <T>New subgroup…</T>
+          </MenuItem>
+          <MenuItem
             onClick={() =>
               openSubgroupDialog({ kind: "rename", groupId, threads: subgroupMembers(), name })
             }
@@ -394,16 +418,16 @@ export function SidebarSubgroupHeading(props: {
             <PencilIcon />
             <T>Rename subgroup</T>
           </MenuItem>
-          {targetGroups.length > 0 ? (
+          {destinations.length > 0 ? (
             <MenuSub>
               <MenuSubTrigger disabled={!props.canEdit}>
                 <FolderInputIcon />
-                <T>Move to group</T>
+                <T>Move to</T>
               </MenuSubTrigger>
               <MenuSubPopup>
-                {targetGroups.map((target) => (
-                  <MenuItem key={target.id} onClick={() => moveToGroup(target)}>
-                    {target.name}
+                {destinations.map(({ group, path }) => (
+                  <MenuItem key={`${group.id}\u0000${path}`} onClick={() => moveTo(group, path)}>
+                    {path === null ? group.name : `${group.name} / ${subgroupLabel(path)}`}
                   </MenuItem>
                 ))}
               </MenuSubPopup>
@@ -414,12 +438,13 @@ export function SidebarSubgroupHeading(props: {
             onClick={() => {
               const threads = subgroupMembers();
               if (threads.length > 0) {
-                const group = { id: randomUUID(), name };
-                removeSubgroup(groupId, name, threads);
+                const group = { id: randomUUID(), name: label };
+                moveSubgroup(groupId, name, group.id, null);
                 void setGroups(threads.map((thread) => ({ thread, group })));
               } else {
-                void createEmptyGroup(name).then((created) => {
-                  if (created) removeSubgroup(groupId, name, []);
+                const id = randomUUID();
+                void createEmptyGroup(label, id).then((created) => {
+                  if (created) moveSubgroup(groupId, name, id, null);
                 });
               }
             }}
@@ -444,7 +469,9 @@ export function SubgroupDialogHost() {
 
 function SubgroupDialog({ request }: { request: SubgroupDialogRequest }) {
   const gt = useGT();
-  const [value, setValue] = useState(request.kind === "rename" ? request.name : "");
+  const [value, setValue] = useState(
+    request.kind === "rename" ? subgroupLeaf(request.name) : "",
+  );
   const [busy, setBusy] = useState(false);
   const createEmptyGroup = useCreateEmptyGroup();
   const name = threadGroupName(value);
@@ -476,10 +503,15 @@ function SubgroupDialog({ request }: { request: SubgroupDialogRequest }) {
             event.preventDefault();
             if (name === null || busy) return;
             if (request.kind === "new") {
-              assignSubgroup(request.threads, name);
+              // Inside the subgroup the threads share, if any.
+              const { byThread } = useSubgroupStore.getState();
+              const shared = request.threads
+                .map((thread) => subgroupOf(thread, byThread))
+                .reduce((a, b) => commonSubgroup(a, b));
+              assignSubgroup(request.threads, joinSubgroup(shared, name));
               close();
             } else if (request.kind === "new-empty") {
-              createEmptySubgroup(request.groupId, name);
+              createEmptySubgroup(request.groupId, joinSubgroup(request.parent ?? null, name));
               close();
             } else if (request.kind === "rename") {
               renameSubgroup(request.groupId, request.name, name);

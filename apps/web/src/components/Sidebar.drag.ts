@@ -1,5 +1,6 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+import { isWithinSubgroup } from "../lib/threadSubgroups";
 import {
   resolveSidebarDropTarget,
   sidebarBoundaryId,
@@ -53,11 +54,9 @@ function groupDragOver(
   let height = home.height;
   for (let item = items[end]; item !== undefined; item = items[++end]) {
     const belongs =
-      heading.kind === "group"
-        ? (item.kind === "thread" || item.kind === "subgroup") && item.group === heading.group
-        : item.kind === "thread" &&
-          item.group === heading.group &&
-          item.subgroup === heading.subgroup;
+      (item.kind === "thread" || item.kind === "subgroup") &&
+      item.group === heading.group &&
+      (heading.kind === "group" || isWithinSubgroup(item.subgroup, heading.subgroup));
     if (!belongs) break;
     height = Math.max(height, (rects.get(sidebarListItemId(item))?.bottom ?? home.bottom) - home.top);
   }
@@ -208,9 +207,9 @@ export function createSidebarCollisionDetection(
             source.group !== undefined &&
             source.subgroup !== undefined &&
             !(
-              nextVisible?.kind === "thread" &&
+              (nextVisible?.kind === "thread" || nextVisible?.kind === "subgroup") &&
               nextVisible.group === source.group &&
-              nextVisible.subgroup === source.subgroup
+              isWithinSubgroup(nextVisible.subgroup, source.subgroup)
             )
           ) {
             boundaryCandidate = sidebarBoundaryId("leave-subgroup", source.group, source.subgroup);
@@ -320,9 +319,9 @@ export function createSidebarSortingStrategy(input: {
     } else if (active.kind === "subgroup") {
       for (const item of items.slice(activeIndex + 1)) {
         if (
-          item.kind !== "thread" ||
+          (item.kind !== "thread" && item.kind !== "subgroup") ||
           item.group !== active.group ||
-          item.subgroup !== active.subgroup
+          !isWithinSubgroup(item.subgroup, active.subgroup)
         )
           break;
         block.push(item);

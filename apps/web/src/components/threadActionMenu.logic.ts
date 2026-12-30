@@ -1,3 +1,4 @@
+import { subgroupLabel } from "../lib/threadSubgroups";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
@@ -247,7 +248,10 @@ function subgroupMenuItem(
     label: resolve(msg("Subgroup")),
     icon: "list-tree",
     children: [
-      ...subgroups.names.map((name) => ({ id: `subgroup:${name}` as const, label: name })),
+      ...subgroups.names.map((name) => ({
+        id: `subgroup:${name}` as const,
+        label: subgroupLabel(name),
+      })),
       {
         id: "subgroup-new",
         label: resolve(msg("New subgroup…")),

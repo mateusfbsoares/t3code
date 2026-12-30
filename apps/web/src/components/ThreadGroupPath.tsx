@@ -2,7 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { subgroupOf, useSubgroupStore } from "../lib/threadSubgroups";
+import { subgroupLabel, subgroupOf, useSubgroupStore } from "../lib/threadSubgroups";
 
 type GroupedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">;
 
@@ -12,7 +12,7 @@ export function useThreadGroupPath(thread: GroupedThread | null | undefined): st
     thread ? subgroupOf(thread, state.byThread) : null,
   );
   if (!thread?.group) return null;
-  return subgroup === null ? thread.group.name : `${thread.group.name} \u203a ${subgroup}`;
+  return subgroup === null ? thread.group.name : `${thread.group.name} \u203a ${subgroupLabel(subgroup, " \u203a ")}`;
 }
 
 /** The thread's group and subgroup as one quiet line. Draws nothing for an ungrouped thread. */

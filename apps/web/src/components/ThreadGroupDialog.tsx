@@ -21,6 +21,8 @@ import { create } from "zustand";
 import { environmentCatalog } from "../connection/catalog";
 import {
   assignSubgroupIn,
+  subgroupLabel,
+  subgroupLeaf,
   subgroupNames,
   subgroupOf,
   useSubgroupStore,
@@ -248,10 +250,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   );
   const search = (groupName ?? "").toLowerCase();
   const shownSubgroups = subgroups.filter(({ group, sub }) =>
-    `${group.name} / ${sub}`.toLowerCase().includes(search),
+    `${group.name} / ${subgroupLabel(sub)}`.toLowerCase().includes(search),
   );
   // A typed subgroup name joins that subgroup instead of creating a group with its name.
-  const sameName = subgroups.filter(({ sub }) => sub.toLowerCase() === search);
+  const sameName = subgroups.filter(
+    ({ sub }) => subgroupLeaf(sub).toLowerCase() === search,
+  );
   const namedSubgroup = !namedGroup && sameName.length === 1 ? sameName[0] : undefined;
 
   const apply = async (target: ThreadGroup | null) => {
@@ -414,8 +418,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       icon={g.icon}
                       className="size-4 shrink-0 text-muted-foreground"
                     />
-                    <span className="truncate" dir={textDirection(sub)}>
-                      {g.name} / {sub}
+                    <span className="truncate" dir={textDirection(subgroupLabel(sub))}>
+                      {g.name} / {subgroupLabel(sub)}
                     </span>
                   </button>
                 ))}

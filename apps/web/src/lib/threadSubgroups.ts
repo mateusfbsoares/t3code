@@ -31,6 +31,55 @@ interface SubgroupState {
 
 type Thread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">;
 
+/*
+ * Subgroups nest at any depth. A subgroup's name, everywhere it is stored or passed around, is its
+ * path inside the group: the segments joined by a character nobody types. A top-level subgroup is
+ * just its own name, so what was saved before nesting still reads the same.
+ */
+export const SUBGROUP_SEPARATOR = "\u001f";
+
+export const subgroupSegments = (path: string) => path.split(SUBGROUP_SEPARATOR);
+export const subgroupDepth = (path: string | null) =>
+  path === null ? 0 : subgroupSegments(path).length;
+export const subgroupLeaf = (path: string) => subgroupSegments(path).at(-1)!;
+export const joinSubgroup = (parent: string | null, name: string) =>
+  parent === null ? name : `${parent}${SUBGROUP_SEPARATOR}${name}`;
+export function subgroupParent(path: string): string | null {
+  const at = path.lastIndexOf(SUBGROUP_SEPARATOR);
+  return at < 0 ? null : path.slice(0, at);
+}
+/** The path and every subgroup above it, outermost first. */
+export function subgroupLineage(path: string): string[] {
+  const segments = subgroupSegments(path);
+  return segments.map((_, index) => segments.slice(0, index + 1).join(SUBGROUP_SEPARATOR));
+}
+/** Whether `path` is `ancestor` or lists somewhere inside it. */
+export const isWithinSubgroup = (path: string | null | undefined, ancestor: string) =>
+  path === ancestor || (path?.startsWith(ancestor + SUBGROUP_SEPARATOR) ?? false);
+/** The innermost subgroup holding both, or null when only the group does. */
+export function commonSubgroup(a: string | null, b: string | null): string | null {
+  if (a === null || b === null) return null;
+  return subgroupLineage(a).findLast((path) => isWithinSubgroup(b, path)) ?? null;
+}
+export const subgroupLabel = (path: string, separator = " / ") =>
+  subgroupSegments(path).join(separator);
+/** Whether the subgroup, or one above it, is closed. */
+export const isSubgroupClosed = (
+  groupId: string,
+  path: string,
+  collapsed: readonly string[],
+) => subgroupLineage(path).some((p) => collapsed.includes(subgroupCollapseKey(groupId, p)));
+
+const compareSubgroups = (a: string, b: string) => {
+  const left = subgroupSegments(a);
+  const right = subgroupSegments(b);
+  for (let i = 0; i < left.length && i < right.length; i += 1) {
+    const order = left[i]!.localeCompare(right[i]!);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
+};
+
 const keyOf = (thread: Thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
 export const subgroupCollapseKey = (groupId: string, name: string) => `${groupId}\u0000${name}`;
@@ -118,20 +167,24 @@ export function subgroupOf(thread: Thread, byThread: SubgroupAssignments) {
   return assignment?.groupId === thread.group.id ? assignment.name : null;
 }
 
-/** The subgroup names that `threads` use (or empty subgroups persisted) inside the group, by name. */
+/** Every subgroup of the group that `threads` or an empty one use, parents before children. */
 export function subgroupNames(
   threads: readonly Thread[],
   groupId: string,
   byThread: SubgroupAssignments,
   emptyByGroup: EmptySubgroupsByGroup = useSubgroupStore.getState().emptyByGroup,
 ) {
-  const names = new Set<string>(emptyByGroup[groupId] ?? []);
+  const names = new Set<string>();
+  const add = (path: string) => {
+    for (const each of subgroupLineage(path)) names.add(each);
+  };
+  for (const path of emptyByGroup[groupId] ?? []) add(path);
   for (const thread of threads) {
     if (thread.group?.id !== groupId) continue;
-    const name = subgroupOf(thread, byThread);
-    if (name !== null) names.add(name);
+    const path = subgroupOf(thread, byThread);
+    if (path !== null) add(path);
   }
-  return [...names].sort((a, b) => a.localeCompare(b));
+  return [...names].sort(compareSubgroups);
 }
 
 /** Persists an empty subgroup inside `groupId`. */
@@ -171,86 +224,126 @@ export function assignSubgroupIn(
   save({ byThread });
 }
 
-/** Removes a subgroup from `groupId`, leaving its threads in the parent group. */
-export function removeSubgroup(groupId: string, name: string, threads: readonly Thread[] = []) {
-  const state = useSubgroupStore.getState();
-  const byThread = { ...state.byThread };
-  for (const thread of threads) delete byThread[keyOf(thread)];
-  for (const [key, entry] of Object.entries(byThread)) {
-    if (entry.groupId === groupId && entry.name === name) delete byThread[key];
-  }
-  const emptyByGroup = { ...state.emptyByGroup };
-  const remaining = (emptyByGroup[groupId] ?? []).filter((n) => n !== name);
-  if (remaining.length > 0) emptyByGroup[groupId] = remaining;
-  else delete emptyByGroup[groupId];
-  const collapseKey = subgroupCollapseKey(groupId, name);
-  const collapsed = state.collapsed.filter((id) => id !== collapseKey);
-  const orderByGroup = editOrder(state.orderByGroup, groupId, (names) =>
-    names.filter((n) => n !== name),
-  );
-  save({ byThread, emptyByGroup, collapsed, orderByGroup });
-}
-
-/** Renames a subgroup inside `groupId`, updating thread assignments, empty record, and collapse state. */
-export function renameSubgroup(groupId: string, oldName: string, newName: string) {
-  if (oldName === newName) return;
-  const state = useSubgroupStore.getState();
-  const byThread = { ...state.byThread };
-  for (const [key, entry] of Object.entries(byThread)) {
-    if (entry.groupId === groupId && entry.name === oldName) {
-      byThread[key] = { groupId, name: newName };
-    }
-  }
-  const emptyByGroup = { ...state.emptyByGroup };
-  const existing = emptyByGroup[groupId];
-  if (existing && existing.includes(oldName)) {
-    emptyByGroup[groupId] = [...new Set(existing.map((n) => (n === oldName ? newName : n)))];
-  }
-  const oldKey = subgroupCollapseKey(groupId, oldName);
-  const newKey = subgroupCollapseKey(groupId, newName);
-  const collapsed = state.collapsed.includes(oldKey)
-    ? [...new Set(state.collapsed.map((id) => (id === oldKey ? newKey : id)))]
-    : state.collapsed;
-  const orderByGroup = editOrder(state.orderByGroup, groupId, (names) => [
-    ...new Set(names.map((n) => (n === oldName ? newName : n))),
-  ]);
-  save({ byThread, emptyByGroup, collapsed, orderByGroup });
-}
-
-/** Moves a subgroup (its threads, empty persistence, and collapse state) to `toGroupId`. */
-export function moveSubgroupToGroup(
+/**
+ * Moves a subgroup and all inside it to the path `to` of `toGroupId`. With `to` null it dissolves
+ * into that group: its own threads take no subgroup and the ones inside it move up a level.
+ */
+export function moveSubgroup(
   fromGroupId: string,
-  name: string,
+  from: string,
   toGroupId: string,
-  threads: readonly Thread[],
+  to: string | null,
 ) {
-  if (fromGroupId === toGroupId) return;
+  if (fromGroupId === toGroupId && (from === to || isWithinSubgroup(to, from))) return;
+  /** The new path, null for no subgroup, or undefined for a path outside the moved one. */
+  const moved = (path: string): string | null | undefined => {
+    if (path === from) return to;
+    if (!isWithinSubgroup(path, from)) return undefined;
+    return joinSubgroup(to, path.slice(from.length + 1));
+  };
   const state = useSubgroupStore.getState();
   const byThread = { ...state.byThread };
-  for (const thread of threads) byThread[keyOf(thread)] = { groupId: toGroupId, name };
   for (const [key, entry] of Object.entries(byThread)) {
-    if (entry.groupId === fromGroupId && entry.name === name) {
-      byThread[key] = { groupId: toGroupId, name };
+    const path = entry.groupId === fromGroupId ? moved(entry.name) : undefined;
+    if (path === null) delete byThread[key];
+    else if (path !== undefined) byThread[key] = { groupId: toGroupId, name: path };
+  }
+  const carry = (lists: Readonly<Record<string, readonly string[]>>) => {
+    const kept: string[] = [];
+    const carried: string[] = [];
+    for (const path of lists[fromGroupId] ?? []) {
+      const next = moved(path);
+      if (next === undefined) kept.push(path);
+      else if (next !== null) carried.push(next);
     }
+    const result: Record<string, readonly string[]> = { ...lists, [fromGroupId]: kept };
+    result[toGroupId] = [...new Set([...(result[toGroupId] ?? []), ...carried])];
+    for (const groupId of new Set([fromGroupId, toGroupId])) {
+      if (result[groupId]!.length === 0) delete result[groupId];
+    }
+    return result;
+  };
+  const collapsed = [
+    ...new Set(
+      state.collapsed.flatMap((id) => {
+        const [groupId, path = ""] = id.split("\u0000");
+        const next = groupId === fromGroupId ? moved(path) : undefined;
+        if (next === undefined) return [id];
+        return next === null ? [] : [subgroupCollapseKey(toGroupId, next)];
+      }),
+    ),
+  ];
+  save({
+    byThread,
+    collapsed,
+    emptyByGroup: carry(state.emptyByGroup),
+    orderByGroup: carry(state.orderByGroup),
+  });
+}
+
+/** Removes a subgroup, leaving its threads and subgroups one level up. */
+export function removeSubgroup(groupId: string, path: string, threads: readonly Thread[] = []) {
+  const parent = subgroupParent(path);
+  const state = useSubgroupStore.getState();
+  const byThread = { ...state.byThread };
+  for (const thread of threads) {
+    if (parent === null && byThread[keyOf(thread)]?.name === path) delete byThread[keyOf(thread)];
   }
-  const emptyByGroup = { ...state.emptyByGroup };
-  const fromEmpty = emptyByGroup[fromGroupId];
-  if (fromEmpty && fromEmpty.includes(name)) {
-    const remaining = fromEmpty.filter((n) => n !== name);
-    if (remaining.length > 0) emptyByGroup[fromGroupId] = remaining;
-    else delete emptyByGroup[fromGroupId];
-    const toEmpty = emptyByGroup[toGroupId] ?? [];
-    if (!toEmpty.includes(name)) emptyByGroup[toGroupId] = [...toEmpty, name];
+  const without = (lists: Readonly<Record<string, readonly string[]>>) => {
+    const result: Record<string, readonly string[]> = { ...lists };
+    const kept = (result[groupId] ?? []).filter((each) => each !== path);
+    if (kept.length > 0) result[groupId] = kept;
+    else delete result[groupId];
+    return result;
+  };
+  // Its own records go first, so they are not handed on to the parent.
+  save({
+    byThread,
+    emptyByGroup: without(state.emptyByGroup),
+    orderByGroup: without(state.orderByGroup),
+    collapsed: state.collapsed.filter((id) => id !== subgroupCollapseKey(groupId, path)),
+  });
+  moveSubgroup(groupId, path, groupId, parent);
+}
+
+/** Renames a subgroup's last segment, keeping what is inside it. */
+export function renameSubgroup(groupId: string, path: string, name: string) {
+  moveSubgroup(groupId, path, groupId, joinSubgroup(subgroupParent(path), name));
+}
+
+/** Records a whole group becoming the subgroup `name` of another, its subgroups inside it. */
+export function nestGroup(
+  threads: readonly Thread[],
+  fromGroupId: string,
+  toGroupId: string,
+  name: string,
+) {
+  const state = useSubgroupStore.getState();
+  const byThread = { ...state.byThread };
+  for (const thread of threads) {
+    const path = subgroupOf(thread, state.byThread);
+    byThread[keyOf(thread)] = {
+      groupId: toGroupId,
+      name: path === null ? name : joinSubgroup(name, path),
+    };
   }
-  const oldKey = subgroupCollapseKey(fromGroupId, name);
-  const newKey = subgroupCollapseKey(toGroupId, name);
-  const collapsed = state.collapsed.includes(oldKey)
-    ? [...new Set(state.collapsed.map((id) => (id === oldKey ? newKey : id)))]
-    : state.collapsed;
-  const orderByGroup = editOrder(state.orderByGroup, fromGroupId, (names) =>
-    names.filter((n) => n !== name),
-  );
-  save({ byThread, emptyByGroup, collapsed, orderByGroup });
+  const nest = (lists: Readonly<Record<string, readonly string[]>>) => {
+    const { [fromGroupId]: from = [], ...rest } = lists;
+    if (from.length === 0) return rest;
+    const nested = from.map((path) => joinSubgroup(name, path));
+    return { ...rest, [toGroupId]: [...new Set([...(rest[toGroupId] ?? []), ...nested])] };
+  };
+  save({
+    byThread,
+    emptyByGroup: nest(state.emptyByGroup),
+    orderByGroup: nest(state.orderByGroup),
+    collapsed: state.collapsed.map((id) => {
+      const [groupId, path = ""] = id.split("\u0000");
+      return groupId === fromGroupId
+        ? subgroupCollapseKey(toGroupId, joinSubgroup(name, path))
+        : id;
+    }),
+  });
 }
 
 function editOrder(
@@ -293,42 +386,51 @@ export function toggleSubgroup(groupId: string, name: string) {
 }
 
 /**
- * Lists the members of each subgroup together, inside their group's block. A subgroup takes the
- * place of its first member, and threads in no subgroup keep theirs. A saved order then deals a
- * group's subgroups into those places. The same array comes back when nothing moves.
+ * Lists the members of each subgroup together, inside their group's block and their parent's. A
+ * subgroup takes the place of its first member, and threads directly in a parent keep theirs. A
+ * saved order then deals sibling subgroups into those places. The same array comes back when
+ * nothing moves.
  */
 export function adjacentSubgroupMembers<T extends Thread>(
   threads: T[],
   byThread: SubgroupAssignments,
   orderByGroup: SubgroupOrderByGroup = {},
 ): T[] {
-  const blocks = new Map<string, T[]>();
-  const order: (string | T)[] = [];
-  for (const thread of threads) {
-    const name = subgroupOf(thread, byThread);
-    if (name === null) {
-      order.push(thread);
-      continue;
+  const arrange = (list: readonly T[], depth: number): readonly T[] => {
+    const blocks = new Map<string, T[]>();
+    const order: (string | T)[] = [];
+    for (const thread of list) {
+      const path = subgroupOf(thread, byThread);
+      if (path === null || subgroupDepth(path) <= depth) {
+        order.push(thread);
+        continue;
+      }
+      const child = subgroupSegments(path)
+        .slice(0, depth + 1)
+        .join(SUBGROUP_SEPARATOR);
+      const key = subgroupCollapseKey(thread.group!.id, child);
+      const block = blocks.get(key);
+      if (block) block.push(thread);
+      else {
+        blocks.set(key, [thread]);
+        order.push(key);
+      }
     }
-    const key = subgroupCollapseKey(thread.group!.id, name);
-    const block = blocks.get(key);
-    if (block) block.push(thread);
-    else {
-      blocks.set(key, [thread]);
-      order.push(key);
+    if (blocks.size === 0) return list;
+    for (const [groupId, saved] of Object.entries(orderByGroup)) {
+      const prefix = subgroupCollapseKey(groupId, "");
+      const places = order.flatMap((entry, index) =>
+        typeof entry === "string" && entry.startsWith(prefix) ? [index] : [],
+      );
+      const names = places.map((index) => (order[index] as string).slice(prefix.length));
+      for (const [turn, name] of sortSubgroupNames(names, saved).entries()) {
+        order[places[turn]!] = prefix + name;
+      }
     }
-  }
-  if (blocks.size === 0) return threads;
-  for (const [groupId, saved] of Object.entries(orderByGroup)) {
-    const prefix = subgroupCollapseKey(groupId, "");
-    const places = order.flatMap((entry, index) =>
-      typeof entry === "string" && entry.startsWith(prefix) ? [index] : [],
+    return order.flatMap((entry) =>
+      typeof entry === "string" ? arrange(blocks.get(entry)!, depth + 1) : entry,
     );
-    const names = places.map((index) => (order[index] as string).slice(prefix.length));
-    for (const [turn, name] of sortSubgroupNames(names, saved).entries()) {
-      order[places[turn]!] = prefix + name;
-    }
-  }
-  const result = order.flatMap((entry) => (typeof entry === "string" ? blocks.get(entry)! : entry));
-  return result.every((thread, index) => thread === threads[index]) ? threads : result;
+  };
+  const result = arrange(threads, 0);
+  return result.every((thread, index) => thread === threads[index]) ? threads : [...result];
 }

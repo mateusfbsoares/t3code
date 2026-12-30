@@ -49,7 +49,7 @@ import {
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
-import { assignSubgroupIn } from "../../lib/threadSubgroups";
+import { nestGroup } from "../../lib/threadSubgroups";
 import { openSubgroupDialog } from "../../lib/threadSubgroupActions";
 import { readThreadShells } from "../../state/entities";
 import { joinableGroups, useSetThreadGroups } from "../ThreadGroupDialog";
@@ -369,7 +369,7 @@ export function SidebarThreadGroup(props: {
     readThreadShells().filter((t) => t.group?.id === group.id && t.archivedAt === null);
   const moveInto = (parent: ThreadGroup) => {
     const threads = everyMember();
-    assignSubgroupIn(threads, parent.id, group.name);
+    nestGroup(threads, group.id, parent.id, group.name);
     void setGroups(threads.map((thread) => ({ thread, group: parent })));
   };
   const { environmentId } = members[0]!;

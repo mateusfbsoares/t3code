@@ -1,3 +1,4 @@
+import { commonSubgroup, isWithinSubgroup, subgroupParent } from "../lib/threadSubgroups";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   resolveThreadConnectionStatus,
@@ -334,7 +335,9 @@ type SidebarDropTarget = {
 const inGroup = (item: SidebarListItem | undefined, group: string) =>
   (item?.kind === "thread" || item?.kind === "subgroup") && item.group === group;
 const inSubgroup = (item: SidebarListItem | undefined, group: string, subgroup: string) =>
-  item?.kind === "thread" && item.group === group && item.subgroup === subgroup;
+  (item?.kind === "thread" || item?.kind === "subgroup") &&
+  item.group === group &&
+  isWithinSubgroup(item.subgroup, subgroup);
 const hiddenIn = (item: SidebarListItem | undefined, group: string) =>
   item?.kind === "thread" && item.group === group && item.hidden === true;
 
@@ -380,7 +383,11 @@ export function resolveSidebarDropTarget(
     const group =
       boundaryTarget.action === "leave-group" ? null : boundaryTarget.group;
     const subgroup =
-      boundaryTarget.action === "enter-subgroup" ? boundaryTarget.subgroup : null;
+      boundaryTarget.action === "enter-subgroup"
+        ? boundaryTarget.subgroup
+        : boundaryTarget.action === "leave-subgroup"
+          ? subgroupParent(boundaryTarget.subgroup)
+          : null;
     if (group === (active.group ?? null) && subgroup === (active.subgroup ?? null)) return null;
     let heir: string | undefined;
     if (boundaryTarget.action === "leave-group" && active.group !== undefined) {
@@ -444,23 +451,6 @@ export function resolveSidebarDropTarget(
     } else if (over.kind === "subgroup" && down) {
       while (inSubgroup(rest[at], over.group, over.subgroup)) at += 1;
     }
-    const subPrior = rest[at - 1];
-    const hostGroup = subPrior?.kind === "marker" ? undefined : subPrior?.group;
-    const hostSub =
-      subPrior?.kind === "subgroup" || subPrior?.kind === "thread"
-        ? subPrior.subgroup
-        : undefined;
-    if (
-      hostGroup !== undefined &&
-      hostSub !== undefined &&
-      inSubgroup(rest[at], hostGroup, hostSub)
-    ) {
-      if (down) while (inSubgroup(rest[at], hostGroup, hostSub)) at += 1;
-      else {
-        while (inSubgroup(rest[at - 1], hostGroup, hostSub)) at -= 1;
-        if (rest[at - 1]?.kind === "subgroup") at -= 1;
-      }
-    }
   } else if (over.kind === "group" && !down) {
     // A collapsed heading takes the drop, whichever member the open thread leaves visible.
     if (over.collapsed || !inGroup(items[overIndex + 1], over.group)) at += 1;
@@ -510,9 +500,10 @@ export function resolveSidebarDropTarget(
   const after = moved[at + block.length];
   const own =
     active.kind === "group" || active.kind === "subgroup" ? active.group : (active.group ?? null);
+  // For a dragged subgroup this is the subgroup holding it, and so is `subgroup` below.
   const ownSub =
     active.kind === "subgroup"
-      ? active.subgroup
+      ? subgroupParent(active.subgroup)
       : active.kind === "thread"
         ? (active.subgroup ?? null)
         : null;
@@ -529,22 +520,40 @@ export function resolveSidebarDropTarget(
           ? before.group
           : null;
   if (active.kind === "subgroup" && group === null) return null;
+  /** The subgroup a row of `group` lists in. */
+  const pathOf = (item: SidebarListItem | undefined) =>
+    (item?.kind === "thread" || item?.kind === "subgroup") && item.group === group
+      ? (item.subgroup ?? null)
+      : null;
+  // A heading lands inside a subgroup only between rows that are both inside it, or at the end of
+  // the one already holding it, so moving past a sibling reorders instead of nesting.
+  const headingParent = () => {
+    const upper = pathOf(before);
+    const lower = pathOf(after);
+    const shared = commonSubgroup(
+      upper,
+      after?.kind === "subgroup" && lower !== null ? subgroupParent(lower) : lower,
+    );
+    return group === own &&
+      ownSub !== null &&
+      isWithinSubgroup(upper, ownSub) &&
+      !isWithinSubgroup(shared, ownSub)
+      ? ownSub
+      : shared;
+  };
   const subgroup =
     active.kind === "group" || section === "settled" || group === null
       ? null
-      : active.kind === "subgroup"
-        ? active.subgroup
-        : overIndex === activeIndex
-          ? ownSub
+      : overIndex === activeIndex
+        ? ownSub
+        : active.kind === "subgroup"
+          ? headingParent()
           : before?.kind === "subgroup" && before.group === group
             ? before.subgroup
-            : before?.kind === "thread" &&
-                before.group === group &&
-                before.subgroup !== undefined &&
-                (inSubgroup(after, group, before.subgroup) ||
-                  (before.group === own && before.subgroup === ownSub) ||
-                  (down && over === before))
-              ? before.subgroup
+            : before?.kind === "thread" && before.group === group && before.subgroup !== undefined
+              ? (before.group === own && before.subgroup === ownSub) || (down && over === before)
+                ? before.subgroup
+                : commonSubgroup(before.subgroup, pathOf(after))
               : null;
   const loose = (item: SidebarListItem | undefined) =>
     item?.kind === "thread" && item.group === undefined;
