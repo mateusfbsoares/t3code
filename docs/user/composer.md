@@ -14,6 +14,7 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 ## Reference work
 
 - Select reply or plan text and choose **Cite**. Select the quote to add a comment. Change live formatting in **Settings → Chat → Rich text composer**.
+- To highlight without clicking, point at the start, hold `Shift`, move the mouse and let go. Scroll while holding to reach more text. `Esc` before letting go, or typing a capital letter, restores the previous selection.
 - On web and desktop, press the [dictation shortcut](./voice-input.md) with reply text selected to open its citation comment and record there. Enter finishes and saves it.
 - Type `@` for a thread, project path or model. A mention leaves the workspace and model unchanged. Agents read referenced threads on demand. Dragging a thread from an unlinked environment attaches a transcript instead.
 - On web and desktop, type `#` and a PR number or search term.

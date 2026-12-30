@@ -63,6 +63,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
+import { startShiftSelection } from "./lib/shiftSelection";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -325,6 +326,7 @@ export async function startAppServices(): Promise<AppRouter> {
 
   syncDocumentPinchZoomAttribute();
   installDesktopPasteAsText(window.desktopBridge, window);
+  startShiftSelection(window);
   guardDomAgainstPageTranslation();
 
   startClientAppearance();
