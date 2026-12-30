@@ -1,0 +1,317 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- Drives the whole sidebar, like Sidebar.browser.test.tsx.
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../test/render";
+import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import {
+  useProjects,
+  useQuietThreadShells,
+  useServerConfigEnvironmentIds,
+} from "../state/entities";
+import { makeThreadFixture } from "../test-fixtures";
+import Sidebar from "./Sidebar";
+import { SidebarProvider } from "./ui/sidebar";
+
+vi.mock("../state/entities", { spy: true });
+vi.mock("../hooks/useHandleNewThread", { spy: true });
+vi.mock("../hooks/useThreadRouteTarget", { spy: true });
+vi.mock("./sidebar/SidebarChrome", () => ({
+  SidebarChromeHeader: () => null,
+  SidebarChromeFooter: () => null,
+}));
+
+const NOW = Date.parse("2026-01-10T12:00:00.000Z");
+const environmentId = EnvironmentId.make("local");
+const projectId = ProjectId.make("web");
+const running = {
+  runtime: {
+    status: "running" as const,
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  },
+};
+const thread = (id: string, overrides: Partial<EnvironmentThreadShell> = {}) =>
+  makeThreadFixture({ environmentId, projectId, id: ThreadId.make(id), title: id, ...overrides });
+
+const threads = [
+  thread("Idle"),
+  thread("Pinned running", { pinnedAt: "2026-01-01T00:00:00.000Z", ...running }),
+  thread("Running", running),
+  thread("Later", {
+    snoozedAt: "2026-01-01T00:00:00.000Z",
+    snoozedUntil: "2099-01-01T00:00:00.000Z",
+  }),
+];
+const settled = thread("Old", {
+  settledOverride: "settled",
+  settledAt: "2026-01-01T00:00:00.000Z",
+});
+
+function setup() {
+  window.localStorage.removeItem("t3code:sidebar:tab");
+  vi.mocked(useProjects).mockReturnValue([
+    {
+      id: projectId,
+      environmentId,
+      title: "web",
+      workspaceRoot: "/projects/web",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      scripts: [],
+    },
+  ]);
+  vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId]));
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: { environmentId, projectId },
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn().mockResolvedValue(null),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+}
+
+const ui = (width: number) => (
+  <SidebarProvider>
+    <div className="flex min-w-0 flex-col bg-sidebar" style={{ width }}>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </div>
+  </SidebarProvider>
+);
+
+it("shows one section at a time and keeps the counts live", async () => {
+  setup();
+  vi.mocked(useQuietThreadShells).mockReturnValue([...threads, settled]);
+  await using screen = await render(ui(304));
+  const shown = () =>
+    [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")].map((row) =>
+      row.dataset.threadItem!.replace("local:", ""),
+    );
+  const tab = (name: string) => screen.getByRole("tab", { name });
+
+  await expect.element(tab("Inbox 1")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(shown).toEqual(["Idle"]);
+  await tab("Working 2").click();
+  await expect.poll(() => shown().toSorted()).toEqual(["Pinned running", "Running"]);
+  await tab("Snoozed 1").click();
+  await expect.poll(shown).toEqual(["Later"]);
+  await tab("Settled 1").click();
+  await expect.poll(shown).toEqual(["Old"]);
+
+  await tab("Working 2").click();
+  await expect.element(tab("Working 2")).toHaveClass("text-info-foreground");
+  expect(tab("Working 2").element().querySelector("svg")).not.toBeNull();
+  expect(tab("Snoozed 1").element().querySelector("svg")).not.toBeNull();
+  vi.mocked(useQuietThreadShells).mockReturnValue([threads[0]!, threads[3]!, settled]);
+  await screen.rerender(ui(304));
+  await expect.element(tab("Working 0")).toBeInTheDocument();
+  await expect.element(tab("Working 0")).not.toHaveClass("text-info-foreground");
+  expect(tab("Working 0").element().querySelector("svg")).toBeNull();
+  await expect.element(screen.getByText("No threads are working")).toBeVisible();
+});
+
+it("lists a tab's threads on hover and opens the one clicked", async () => {
+  setup();
+  vi.mocked(useQuietThreadShells).mockReturnValue([...threads, settled]);
+  await using screen = await render(ui(304));
+  await screen.getByRole("tab", { name: "Working 2" }).hover();
+  const preview = page.getByTestId("sidebar-tab-preview");
+  await expect.element(preview.getByText("Pinned running")).toBeVisible();
+  await expect.element(preview.getByText("Idle")).not.toBeInTheDocument();
+  await preview.getByRole("button", { name: /^Working Running/ }).click();
+  await expect.poll(() => screen.router!.state.location.pathname).toBe("/local/Running");
+  await expect.element(preview).not.toBeInTheDocument();
+  // Looking at a tab does not switch to it.
+  await expect
+    .element(screen.getByRole("tab", { name: "Inbox 1" }))
+    .toHaveAttribute("aria-selected", "true");
+});
+
+it("replaces titles with generated titles and descriptions in every tab and hover, with the time in that state", async () => {
+  setup();
+  vi.setSystemTime(NOW);
+  const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+  const lines = (id: string) => ({
+    title: `${id} generated title`,
+    description: `${id} description ${"that wraps ".repeat(16)}to its end`,
+  });
+  const realFetch = window.fetch.bind(window);
+  const fetchSpy = vi.spyOn(window, "fetch").mockImplementation(async (input, init) =>
+    input === "/thread-summaries.json"
+      ? Response.json({
+          environmentId,
+          threads: Object.fromEntries(
+            ["Idle", "Running", "Later", "Old"].map((id) => [id, lines(id)]),
+          ),
+        })
+      : realFetch(input, init),
+  );
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threads[0]!,
+    thread("Running", {
+      runtime: { ...running.runtime, activeRunId: RunId.make("run") },
+      latestRun: {
+        runId: RunId.make("run"),
+        status: "running",
+        requestedAt: ago(2),
+        startedAt: ago(2),
+        completedAt: null,
+      } as NonNullable<EnvironmentThreadShell["latestRun"]>,
+    }),
+    { ...threads[3]!, snoozedAt: ago(5), snoozedUntil: ago(-48) },
+    { ...settled, settledAt: ago(72) },
+  ]);
+  await using screen = await render(ui(365));
+  const preview = page.getByTestId("sidebar-tab-preview");
+  for (const [tab, id, time] of [
+    ["Working 1", "Running", /Working for 2h\s0m/],
+    ["Snoozed 1", "Later", /Snoozed for 5h, 2d left/],
+    ["Settled 1", "Old", /Settled for 3d/],
+  ] as const) {
+    await screen.getByRole("tab", { name: "Inbox 1" }).click();
+    await expect.element(screen.getByText("Idle generated title")).toBeVisible();
+    await expect.element(screen.getByText("Idle", { exact: true })).not.toBeInTheDocument();
+    await screen.getByRole("tab", { name: tab }).hover();
+    await expect.element(preview.getByText(`${id} generated title`)).toBeVisible();
+    await expect.element(preview.getByText(id, { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(preview.getByText(new RegExp(`^${id} description .* to its end$`)))
+      .toBeVisible();
+    await expect.poll(() => preview.element().textContent).toMatch(time);
+    await screen.getByRole("tab", { name: tab }).click();
+    await expect.element(screen.getByText(`${id} generated title`)).toBeVisible();
+    const row = screen.getByTestId("sidebar-thread-description");
+    await expect
+      .element(row.getByText(new RegExp(`^${id} description .* to its end$`)))
+      .toBeVisible();
+    const surface = row.element().closest("[data-sidebar-row]")!;
+    expect(surface.scrollHeight).toBeLessThanOrEqual(surface.clientHeight);
+    expect(row.element().getBoundingClientRect().height).toBeGreaterThan(40);
+  }
+  fetchSpy.mockRestore();
+  vi.useRealTimers();
+});
+
+it("says when only the inbox is empty", async () => {
+  setup();
+  vi.mocked(useQuietThreadShells).mockReturnValue([threads[3]!]);
+  await using screen = await render(ui(304));
+  await expect.element(screen.getByText("Inbox is empty")).toBeVisible();
+});
+
+it.each([208, 240, 256, 280, 304, 340, 365])("fits every tab in a %ipx sidebar", async (width) => {
+  setup();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    ...Array.from({ length: 12 }, (_, index) => thread(`Idle ${index}`)),
+    ...Array.from({ length: 11 }, (_, index) => thread(`Running ${index}`, running)),
+    ...Array.from({ length: 10 }, (_, index) => ({
+      ...threads[3]!,
+      id: ThreadId.make(`L${index}`),
+    })),
+    ...Array.from({ length: 120 }, (_, index) => ({ ...settled, id: ThreadId.make(`S${index}`) })),
+  ]);
+  await using screen = await render(ui(width));
+  await expect.element(screen.getByRole("tab", { name: "Settled 120" })).toBeVisible();
+  const list = screen.getByRole("tablist").element();
+  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+  await expect.element(screen.getByText("Working", { exact: true }).first()).toBeVisible();
+  for (const count of ["12", "11", "10", "120"]) {
+    await expect
+      .element(screen.getByRole("tablist").getByText(count, { exact: true }))
+      .toBeVisible();
+  }
+});
+
+it("shows working group indicators in the inbox without listing working members", async () => {
+  setup();
+  const mixed = { id: "mixed-working", name: "Mixed group" };
+  const allWorking = { id: "all-working", name: "All-working group" };
+  const idleMember = thread("Idle member", { group: mixed });
+  const workingMember = thread("Working member", { group: mixed, ...running });
+  const onlyMember = thread("Only member", { group: allWorking, ...running });
+  vi.mocked(useQuietThreadShells).mockReturnValue([idleMember, workingMember, onlyMember]);
+  await using screen = await render(ui(304));
+
+  await expect.element(screen.getByRole("tab", { name: "Inbox 1" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Working 2" })).toBeVisible();
+  await expect.element(screen.getByText("Idle member", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Working member", { exact: true })).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Only member", { exact: true })).not.toBeInTheDocument();
+  const heading = (id: string) =>
+    screen.container.querySelector<HTMLButtonElement>(`button[data-sidebar-row="group:active:${id}"]`);
+  const spinner = (element: Element | null | undefined) =>
+    element?.querySelector(".lucide-circle-dashed") ?? null;
+  expect(spinner(heading(mixed.id))).not.toBeNull();
+  expect(spinner(screen.getByText("All-working group").element().closest("li"))).not.toBeNull();
+
+  heading(mixed.id)!.click();
+  await expect.poll(() => heading(mixed.id)?.getAttribute("aria-expanded")).toBe("false");
+  expect(spinner(heading(mixed.id))).not.toBeNull();
+  heading(mixed.id)!.click();
+  await expect.poll(() => heading(mixed.id)?.getAttribute("aria-expanded")).toBe("true");
+  await screen.getByRole("tab", { name: "Working 2" }).click();
+  await expect.element(screen.getByText("Working member", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Only member", { exact: true })).toBeVisible();
+
+  vi.mocked(useQuietThreadShells).mockReturnValue([idleMember, workingMember, {
+    ...onlyMember,
+    runtime: null,
+  }]);
+  await screen.rerender(ui(304));
+  await screen.getByRole("tab", { name: "Inbox 2" }).click();
+  await expect.element(screen.getByText("Only member", { exact: true })).toBeVisible();
+  await expect.poll(() => heading(allWorking.id)).not.toBeNull();
+  expect(spinner(heading(allWorking.id))).toBeNull();
+});
+
+it("counts only listed threads beside status icons on group headings", async () => {
+  setup();
+  const failedGroup = { id: "failed-group", name: "Failed group" };
+  const mixedGroup = { id: "mixed-group", name: "Mixed group" };
+  const workingGroup = { id: "working-group", name: "Working group" };
+  const failedMember = thread("Failed member", {
+    group: failedGroup,
+    runtime: { ...running.runtime, status: "failed", lastError: "boom" },
+  });
+  const mixedIdleMember = thread("Mixed idle member", { group: mixedGroup });
+  const mixedWorkingMember = thread("Mixed working member", { group: mixedGroup, ...running });
+  const workingMember = thread("Working member", { group: workingGroup, ...running });
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    failedMember,
+    mixedIdleMember,
+    mixedWorkingMember,
+    workingMember,
+  ]);
+  await using screen = await render(ui(304));
+
+  const allWorkingHeading = screen.getByText("Working group").element().closest("li");
+  expect(allWorkingHeading?.querySelector(".lucide-circle-dashed")).not.toBeNull();
+  expect(allWorkingHeading?.textContent).toMatch(/0$/);
+
+  const mixedHeading = screen.container.querySelector<HTMLButtonElement>(
+    `button[data-sidebar-row="group:active:${mixedGroup.id}"]`,
+  );
+  expect(mixedHeading?.querySelector(".lucide-circle-dashed")).not.toBeNull();
+  expect(mixedHeading?.textContent).toMatch(/1$/);
+
+  const failedHeading = () =>
+    screen.container.querySelector<HTMLButtonElement>(
+      `button[data-sidebar-row="group:active:${failedGroup.id}"]`,
+    );
+  failedHeading()!.click();
+  await expect.poll(() => failedHeading()?.getAttribute("aria-expanded")).toBe("false");
+  expect(failedHeading()?.textContent).toMatch(/Failed.*1$/);
+});
