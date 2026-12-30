@@ -13012,5 +13012,7 @@
   "b6a3887f9f88accc": ["Blandat · ansluten på ", ["count"], " av ", ["total"]],
   "48f84d1e9a268072": ["Blandat · inloggad på ", ["count"], " av ", ["total"]],
   "e093287cf174e3bb": "Ingen behörighet att ändra",
-  "2b2a670d42a82cb0": "Avstängd"
+  "2b2a670d42a82cb0": "Avstängd",
+  "0b76560e9ba64a3e": "Visa tidigare meddelanden",
+  "5a8e0fa2d83ebd0d": "Visa senare meddelanden"
 }

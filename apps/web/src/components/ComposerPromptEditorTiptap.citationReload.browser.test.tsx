@@ -49,13 +49,14 @@ beforeEach(() => window.localStorage.removeItem(STORAGE_KEY));
 
 const comment = () => page.getByLabelText("Comment on selected text");
 
-/** What a reload leaves behind: storage as it was, without any unmount having run. */
+/** What a reload leaves behind after pagehide, without any React unmount having run. */
 async function typeThenReload(text: string) {
   const editorRef = createRef<ComposerPromptEditorHandle>();
   const first = await render(<Composer editorRef={editorRef} />);
   await page.getByRole("button", { name: "Edit citation comment" }).click();
   await expect.element(comment()).toHaveFocus();
   if (text) await userEvent.keyboard(text);
+  window.dispatchEvent(new Event("pagehide"));
   const left = window.localStorage.getItem(STORAGE_KEY);
   await first.unmount();
   window.localStorage.setItem(STORAGE_KEY, left!);

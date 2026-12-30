@@ -13325,5 +13325,7 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "0b76560e9ba64a3e": "Afficher les messages précédents",
+  "5a8e0fa2d83ebd0d": "Afficher les messages suivants"
 }
