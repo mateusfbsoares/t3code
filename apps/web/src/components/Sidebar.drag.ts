@@ -1,7 +1,9 @@
 import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import type { SortingStrategy } from "@dnd-kit/sortable";
+import { isWithinSubgroup } from "../lib/threadSubgroups";
 import {
   resolveSidebarDropTarget,
+  sidebarBoundaryId,
   sidebarListItemId,
   sidebarMarkerId,
   type SidebarListItem,
@@ -41,7 +43,7 @@ const endsSection = (item: SidebarListItem) =>
  */
 function groupDragOver(
   items: readonly SidebarListItem[],
-  heading: Extract<Row, { kind: "group" }>,
+  heading: Extract<Row, { kind: "group" | "subgroup" }>,
   { droppableRects: rects, collisionRect }: Parameters<CollisionDetection>[0],
   valid: (id: string) => boolean,
 ) {
@@ -50,9 +52,13 @@ function groupDragOver(
   const start = items.indexOf(heading);
   let end = start + 1;
   let height = home.height;
-  for (let item = items[end]; item?.kind === "thread" && item.group === heading.group;) {
-    height = Math.max(height, (rects.get(item.key)?.bottom ?? home.bottom) - home.top);
-    item = items[++end];
+  for (let item = items[end]; item !== undefined; item = items[++end]) {
+    const belongs =
+      (item.kind === "thread" || item.kind === "subgroup") &&
+      item.group === heading.group &&
+      (heading.kind === "group" || isWithinSubgroup(item.subgroup, heading.subgroup));
+    if (!belongs) break;
+    height = Math.max(height, (rects.get(sidebarListItemId(item))?.bottom ?? home.bottom) - home.top);
   }
   const up = collisionRect.top < home.top;
   const edge = collisionRect.top + (up ? 0 : height);
@@ -60,7 +66,7 @@ function groupDragOver(
   const crossed: string[] = [];
   for (let index = up ? start - 1 : end; index >= 0 && index < items.length; index += up ? -1 : 1) {
     const item = items[index]!;
-    if (endsSection(item)) break;
+    if (heading.kind === "group" ? endsSection(item) : isShelfHeader(item)) break;
     const id = sidebarListItemId(item);
     const rect = rects.get(id);
     if (!rect) continue;
@@ -138,7 +144,7 @@ export function createSidebarCollisionDetection(
       validity.set(id, known);
       return known;
     };
-    if (items && source?.kind === "group")
+    if (items && (source?.kind === "group" || source?.kind === "subgroup"))
       return [{ id: groupDragOver(items, source, args, valid) }];
     if (items && pointer && boundary && source && divider >= 0) {
       section ??= source.section === "pinned" ? "pinned" : "active";
@@ -172,6 +178,98 @@ export function createSidebarCollisionDetection(
     }
     nearest ??= closestCenter(args)[0]?.id;
     if (nearest === undefined) return [];
+    if (
+      nearest === active.id &&
+      items &&
+      source?.kind === "thread" &&
+      (source.section === "pinned" || source.section === "active")
+    ) {
+      const home = rects.get(active.id);
+      if (home) {
+        const offsetY =
+          collisionRect.top + collisionRect.height / 2 - (home.top + home.height / 2);
+        const threshold = Math.min(home.height * 0.25, 16);
+        const activeIndex = items.indexOf(source);
+        if (offsetY >= threshold) {
+          let nextVisible: Row | undefined;
+          for (let i = activeIndex + 1; i < items.length; i += 1) {
+            const candidate = items[i]!;
+            if (candidate.kind === "marker") {
+              if (endsSection(candidate)) break;
+              continue;
+            }
+            if (candidate.kind === "thread" && candidate.hidden) continue;
+            nextVisible = candidate;
+            break;
+          }
+          let boundaryCandidate: string | null = null;
+          if (
+            source.group !== undefined &&
+            source.subgroup !== undefined &&
+            !(
+              (nextVisible?.kind === "thread" || nextVisible?.kind === "subgroup") &&
+              nextVisible.group === source.group &&
+              isWithinSubgroup(nextVisible.subgroup, source.subgroup)
+            )
+          ) {
+            boundaryCandidate = sidebarBoundaryId("leave-subgroup", source.group, source.subgroup);
+          } else if (
+            source.group !== undefined &&
+            source.subgroup === undefined &&
+            !(
+              (nextVisible?.kind === "thread" || nextVisible?.kind === "subgroup") &&
+              nextVisible.group === source.group
+            )
+          ) {
+            boundaryCandidate = sidebarBoundaryId("leave-group", source.group);
+          }
+          if (boundaryCandidate !== null && valid(boundaryCandidate)) {
+            return [{ id: boundaryCandidate }];
+          }
+        } else if (offsetY <= -threshold) {
+          let prevVisible: Row | undefined;
+          for (let i = activeIndex - 1; i >= 0; i -= 1) {
+            const candidate = items[i]!;
+            if (candidate.kind === "marker") {
+              if (endsSection(candidate)) break;
+              continue;
+            }
+            if (candidate.kind === "thread" && candidate.hidden) continue;
+            prevVisible = candidate;
+            break;
+          }
+          let boundaryCandidate: string | null = null;
+          if (
+            prevVisible?.kind === "subgroup" &&
+            (source.group !== prevVisible.group || source.subgroup !== prevVisible.subgroup)
+          ) {
+            boundaryCandidate = sidebarBoundaryId(
+              "enter-subgroup",
+              prevVisible.group,
+              prevVisible.subgroup,
+            );
+          } else if (prevVisible?.kind === "thread" && prevVisible.group !== undefined) {
+            if (
+              prevVisible.subgroup !== undefined &&
+              (source.group !== prevVisible.group || source.subgroup !== prevVisible.subgroup)
+            ) {
+              boundaryCandidate = sidebarBoundaryId(
+                "enter-subgroup",
+                prevVisible.group,
+                prevVisible.subgroup,
+              );
+            } else if (prevVisible.subgroup === undefined && source.group !== prevVisible.group) {
+              boundaryCandidate = sidebarBoundaryId("enter-group", prevVisible.group);
+            }
+          } else if (prevVisible?.kind === "group" && source.group !== prevVisible.group) {
+            boundaryCandidate = sidebarBoundaryId("enter-group", prevVisible.group);
+          }
+          if (boundaryCandidate !== null && valid(boundaryCandidate)) {
+            return [{ id: boundaryCandidate }];
+          }
+        }
+      }
+    }
     if (nearest === active.id || valid(String(nearest))) return [{ id: nearest }];
     // In a short list the card stops at the list's end with its middle still nearer to the shelf
     // above Settled, which takes no drops. The pointer reaches Settled where the card cannot.
@@ -214,7 +312,18 @@ export function createSidebarSortingStrategy(input: {
     const block: Row[] = [active];
     if (active.kind === "group") {
       for (const item of items.slice(activeIndex + 1)) {
-        if (item.kind !== "thread" || item.group !== active.group) break;
+        if ((item.kind !== "thread" && item.kind !== "subgroup") || item.group !== active.group)
+          break;
+        block.push(item);
+      }
+    } else if (active.kind === "subgroup") {
+      for (const item of items.slice(activeIndex + 1)) {
+        if (
+          (item.kind !== "thread" && item.kind !== "subgroup") ||
+          item.group !== active.group ||
+          !isWithinSubgroup(item.subgroup, active.subgroup)
+        )
+          break;
         block.push(item);
       }
     }
@@ -338,9 +447,9 @@ export function createSidebarSortingStrategy(input: {
         // Each boundary cancels the list's 1px gap with a negative margin.
         return (rect?.height ?? 0) - 1;
       }
-      // A group drag shows no drop hints, so its placeholders keep their empty height.
+      // A group or subgroup drag shows no drop hints, so its placeholders keep their empty height.
       return item.kind === "marker" && item.marker.endsWith("placeholder")
-        ? active.kind === "group"
+        ? active.kind === "group" || active.kind === "subgroup"
           ? (rect?.height ?? 0)
           : slimHeight
         : moved

@@ -44,6 +44,7 @@ export type SettingsPath =
   | "/settings/secrets"
   | "/settings/maintenance"
   | "/settings/labs"
+  | "/settings/patches"
   | "/settings/about"
   | "/settings/archived";
 
@@ -130,6 +131,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
+  "/settings/patches": msg("Patches"),
   "/settings/about": msg("About"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg({
@@ -187,7 +189,13 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/patches",
+      "/settings/about",
+      "/settings/archived",
+    ],
   },
 ];
 
@@ -614,6 +622,22 @@ const SETTINGS_ROWS = [
   },
 
   {
+    id: "patch-hover-previews-need-ctrl",
+    title: msg("Hold Ctrl for hover previews"),
+    to: "/settings/patches",
+    searchTerms: [
+      msg("patches control key modifier sidebar thread group inbox tab provider hover modal popup"),
+    ],
+  },
+  {
+    id: "patch-show-previous-thread-titles",
+    title: msg("Previous thread titles"),
+    to: "/settings/patches",
+    searchTerms: [
+      msg("patches past old title history hover card sidebar details"),
+    ],
+  },
+  {
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
@@ -815,6 +839,18 @@ const SETTINGS_ROWS = [
     searchTerms: [
       msg("Attach a recording instead of transcribing it when the model supports audio."),
     ],
+  },
+  {
+    id: "voice-keep-dictations",
+    title: msg("Keep unfinished dictations"),
+    to: "/settings/voice",
+    searchTerms: [msg("recover lost voice recording crash quit restart privacy")],
+  },
+  {
+    id: "voice-continue-dictations",
+    title: msg("Continue unfinished dictations automatically"),
+    to: "/settings/voice",
+    searchTerms: [msg("resume recover voice recording microphone crash quit restart")],
   },
   {
     id: "speech-models",
@@ -2092,6 +2128,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/tools": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
+  "/settings/patches": null,
   "/settings/about": null,
   "/settings/archived": "project-defaults",
 };
