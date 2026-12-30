@@ -58,7 +58,7 @@ import { isElectron } from "~/env";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
-import type { PdfViewState } from "./PdfViewer";
+import type { PdfPageReveal, PdfViewState } from "./PdfViewer";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -112,6 +112,7 @@ function PdfDocument(props: {
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
   return (
@@ -126,6 +127,7 @@ function PdfDocument(props: {
       threadRef={props.threadRef}
       reconnects={props.reconnects}
       actions={props.actions}
+      reveal={props.reveal}
     />
   );
 }
@@ -141,6 +143,7 @@ function PdfDocumentRevision(props: {
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const [src] = useState(props.src);
   const openLink = useOpenLink(props.threadRef);
@@ -172,6 +175,7 @@ function PdfDocumentRevision(props: {
         void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
       }}
       actions={props.actions}
+      reveal={props.reveal}
     />
   );
 }
@@ -197,6 +201,7 @@ export function BrowserDocumentFrame(props: {
   readonly onComplete?: () => void;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
+  readonly pdfReveal?: PdfPageReveal | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
@@ -209,6 +214,7 @@ export function BrowserDocumentFrame(props: {
       threadRef={props.threadRef}
       reconnects={props.reconnects ?? 0}
       actions={props.pdfActions}
+      reveal={props.pdfReveal}
     />
   ) : props.htmlRender ? (
     <HtmlRenderDocument

@@ -552,6 +552,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* A file link's lines in rendered Markdown, tinted like the line it marks in source view. */
+[data-file-reference-highlights]::highlight(t3-file-reference),
+[data-file-reference-highlights] ::highlight(t3-file-reference) {
+  background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+
+  @variant dark {
+    background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+}
+
 /* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
    selectors never match the dark variant, so these keep the colours text matches really show. */
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
