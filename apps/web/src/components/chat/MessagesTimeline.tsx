@@ -200,13 +200,13 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 
-function timelineListStateFor(identity: string): {
+function timelineListStateFor(identity: string, restorePosition: boolean): {
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   readonly workGroupViewState: WorkGroupViewState;
   readonly returnedQuote: ReturnType<typeof returnedQuoteTarget> | null;
 } {
-  const rememberedPosition = readTimelinePosition(identity);
+  const rememberedPosition = restorePosition ? readTimelinePosition(identity) : undefined;
   const quote = rememberedPosition?.quote;
   return {
     identity,
@@ -342,6 +342,7 @@ interface MessagesTimelineProps {
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
   displayThreadKey?: string;
+  transientPreview?: boolean;
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
@@ -428,9 +429,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
-      readAloudController.stopMatching((id) => id.startsWith(`${props.routeThreadKey}:`));
+      if (!props.transientPreview) {
+        readAloudController.stopMatching((id) => id.startsWith(`${props.routeThreadKey}:`));
+      }
     },
-    [props.routeThreadKey],
+    [props.routeThreadKey, props.transientPreview],
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
@@ -492,6 +495,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnDiffSummaries,
   routeThreadKey,
   displayThreadKey,
+  transientPreview = false,
   announceTurnStatus = true,
   onOpenToolDiff,
   onOpenThread,
@@ -551,13 +555,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
   const openAtLastUserMessage = useClientSettings(
-    (settings) => settings.openThreadsAtLastUserMessage,
+    (settings) => transientPreview || settings.openThreadsAtLastUserMessage,
   );
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
   const [listState, setListState] = useState(() => ({
-    ...timelineListStateFor(listIdentityKey),
+    ...timelineListStateFor(listIdentityKey, !transientPreview),
     findOpenAtOpening: findOpen,
   }));
   const [runFolds, setRunFolds] = useState(
@@ -595,7 +599,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition,
     workGroupViewState,
     returnedQuote: openingQuote,
-  } = identityChanged ? timelineListStateFor(listIdentityKey) : listState;
+  } = identityChanged ? timelineListStateFor(listIdentityKey, !transientPreview) : listState;
   if (identityChanged) {
     setPlayingAudioRows(new Map());
     setListState({
@@ -1290,6 +1294,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
+    if (transientPreview) return isAtEnd;
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);

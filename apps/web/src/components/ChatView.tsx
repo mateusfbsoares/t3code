@@ -544,6 +544,8 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      /** A sidebar preview shares the chat UI without taking over the open thread's view state. */
+      hoverPreview?: boolean;
       /** Closes the right panel tab that shows the embedded thread. */
       onCloseTab?: () => void;
       routeKind: "server";
@@ -556,6 +558,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      hoverPreview?: never;
       onCloseTab?: never;
       routeKind: "draft";
       draftId: DraftId;
@@ -642,6 +645,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    hoverPreview = false,
     onCloseTab,
   } = props;
   const embedded = parentPanel !== undefined;
@@ -891,6 +895,7 @@ export default function ChatView(props: ChatViewProps) {
     setCitationVisit({ routeThreadKey, citationActivation, landed: citationLandedBefore });
   }
   const citationRequest = (
+    !hoverPreview &&
     locationCitation &&
     !citationLandedBefore &&
     locationCitation.environmentId === environmentId &&
@@ -1327,7 +1332,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineAnchorMessageId = timelineAnchor.messageId;
   // The anchor outlives its run: dropping its end space would pull a short reply down.
   const storedRightPanelState = useRightPanelStore((state) =>
-    selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
+    selectThreadRightPanelState(state.byThreadKey, hoverPreview ? null : activeThreadRef),
   );
   const rightPanelState = storedRightPanelState;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
@@ -2619,6 +2624,7 @@ export default function ChatView(props: ChatViewProps) {
     loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
     composerTimelineInset,
     routeThreadKey,
+    restorePosition: !hoverPreview,
     activeThreadKey,
     isServerThread,
     detailLoaded: serverProjection !== null,
@@ -3409,7 +3415,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const threadFindEnabled = !hoverPreview && isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -4462,7 +4468,8 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
-                  announceTurnStatus={!isProviderSubagent}
+                  transientPreview={hoverPreview}
+                  announceTurnStatus={!hoverPreview && !isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
@@ -5134,7 +5141,7 @@ export default function ChatView(props: ChatViewProps) {
       {embedded || backgroundThread || poppedOut ? null : (
         <ThreadHandoffFollower shell={activeThreadShell} />
       )}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
+      {hoverPreview ? null : <ThreadVisitWatermark threadRef={routeThreadRef} />}
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}

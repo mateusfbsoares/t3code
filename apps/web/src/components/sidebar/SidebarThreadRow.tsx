@@ -2487,7 +2487,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       threadRef: scopeThreadRef(thread.environmentId, thread.id),
       anchorRight: rect.right,
       anchorTop: rect.top,
-      metadataCard: detailsTooltip,
+      onOpenThread: () => onThreadActivate(threadRef),
     });
   };
   const handleRowPointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
