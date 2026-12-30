@@ -39,10 +39,42 @@ interface TerminalFocusTarget {
 }
 
 const focusTargets = new Set<TerminalFocusTarget>();
-const lastThreadFocus = new Map<
-  string,
-  { sideChatId: string | undefined } | { terminalId: string }
->();
+/** `readOnly` marks a subagent's pane, which has no message input to focus. */
+type SideChatFocus = { sideChatId: string | undefined; readOnly?: boolean };
+const lastThreadFocus = new Map<string, SideChatFocus | { terminalId: string }>();
+const SAVED_SIDE_CHATS_KEY = "t3-patches:side-chat-focus";
+const MAX_SAVED_SIDE_CHATS = 50;
+
+/** The side chats to return to after a restart, by thread, oldest first. */
+function readSavedSideChats(): Record<string, SideChatFocus> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SAVED_SIDE_CHATS_KEY) ?? "{}");
+    return typeof saved === "object" && saved !== null
+      ? Object.fromEntries(
+          Object.entries(saved).filter(([, entry]) => typeof entry?.sideChatId === "string"),
+        )
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveThreadFocus(threadKey: string, focus: SideChatFocus | { terminalId: string }): void {
+  lastThreadFocus.set(threadKey, focus);
+  const saved = readSavedSideChats();
+  const sideChat = "sideChatId" in focus && focus.sideChatId !== undefined ? focus : undefined;
+  if (saved[threadKey]?.sideChatId === sideChat?.sideChatId) return;
+  delete saved[threadKey];
+  if (sideChat) saved[threadKey] = sideChat;
+  try {
+    localStorage.setItem(
+      SAVED_SIDE_CHATS_KEY,
+      JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-MAX_SAVED_SIDE_CHATS))),
+    );
+  } catch {
+    // Without storage, focus still returns until the next restart.
+  }
+}
 // One request at a time: the newest terminal the user asked for wins, so an
 // older request never fires later and steals focus.
 let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | null = null;
@@ -139,7 +171,10 @@ export function focusTerminalOnNavigation(threadRef: ScopedThreadRef, terminalId
 /** Restores composer or terminal focus; explicit terminal navigation takes precedence. */
 export function restoreFocusOnThreadEnter(
   threadRef: ScopedThreadRef,
-  content: { readonly root: HTMLElement; readonly focusComposer: (sideChatId?: string) => void },
+  content: {
+    readonly root: HTMLElement;
+    readonly focusComposer: (sideChatId?: string, readOnly?: boolean) => void;
+  },
 ): () => void {
   const threadKey = scopedThreadKey(threadRef);
   const requestedByHandler =
@@ -173,13 +208,17 @@ export function restoreFocusOnThreadEnter(
     const terminal = Array.from(focusTargets).find((target) => target.element?.contains(element));
     if (terminal) {
       if (scopedThreadKey(terminal.threadRef) === threadKey)
-        lastThreadFocus.set(threadKey, { terminalId: terminal.terminalId });
-    } else if (element.closest('[data-workspace-area="composer"]')) {
-      const sideChatId =
-        element.closest<HTMLElement>("[data-side-chat-pane]")?.dataset.sideChatPane;
+        saveThreadFocus(threadKey, { terminalId: terminal.terminalId });
+    } else if (element.closest('[data-workspace-area="composer"], [data-side-chat-pane]')) {
+      // Reading a side chat counts too, not only typing in it.
+      const pane = element.closest<HTMLElement>("[data-side-chat-pane]");
+      const sideChatId = pane?.dataset.sideChatPane;
+      const readOnly = pane
+        ? pane.querySelector('[data-workspace-area="composer"] [contenteditable]') === null
+        : false;
       // Narrow windows draw the panel in a sheet outside the root.
       if (content.root.contains(element) || isActiveSideChat(sideChatId))
-        lastThreadFocus.set(threadKey, { sideChatId });
+        saveThreadFocus(threadKey, readOnly ? { sideChatId, readOnly } : { sideChatId });
     }
   };
   const onFocusIn = () => {
@@ -216,7 +255,7 @@ export function restoreFocusOnThreadEnter(
   content.root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
   content.root.ownerDocument.addEventListener("keydown", onKeyDown, true);
   const restore = () => {
-    const previous = lastThreadFocus.get(threadKey);
+    const previous = lastThreadFocus.get(threadKey) ?? readSavedSideChats()[threadKey];
     const drawer = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       threadRef,
@@ -225,6 +264,7 @@ export function restoreFocusOnThreadEnter(
     if (previous && "sideChatId" in previous) {
       content.focusComposer(
         isActiveSideChat(previous.sideChatId) ? previous.sideChatId : undefined,
+        previous.readOnly,
       );
     } else if (
       previous &&

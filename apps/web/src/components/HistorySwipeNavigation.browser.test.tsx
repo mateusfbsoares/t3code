@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 
 const navigateHistory = vi.hoisted(() => vi.fn());
@@ -198,5 +198,118 @@ describe("HistorySwipeNavigation", () => {
     }
 
     expect(navigateHistory).toHaveBeenCalledTimes(navigates ? 1 : 0);
+  });
+
+  // The desktop reports the fingers lifting as the scroll's end; only that navigates.
+  it.each([
+    [
+      "a Linux trackpad swipe back navigates once the fingers lift",
+      [-80, -80, -80, -80, -80, -64, -51, -41, -33, 0],
+      0,
+      true,
+    ],
+    [
+      "a Linux trackpad swipe forward navigates once the fingers lift",
+      Array.from({ length: 11 }, () => 30),
+      0,
+      true,
+    ],
+    // 150 px armed the old 120 px trigger; Linux now needs a longer pull.
+    ["a short Linux swipe only shows the arrow", [-30, -30, -30, -30, -30], 0, false],
+    [
+      "swiping back before lifting cancels",
+      [...Array.from({ length: 11 }, () => -30), 30, 30, 30],
+      0,
+      false,
+    ],
+    ["Linux mouse wheel tilt notches keep the thread", [-120, -120, -120], 120, false],
+  ] as const)("%s", async (_name, deltas, notch, navigates) => {
+    navigateHistory.mockReset();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    let scrollEnd = () => {};
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowZoomFactor: () => 1,
+      onTrackpadScrollBegin: () => () => {},
+      onTrackpadScrollEnd: (listener: () => void) => {
+        scrollEnd = listener;
+        return () => {};
+      },
+    });
+    await using screen = await render(<HistorySwipeNavigation />);
+    using _timers = fakeTimers();
+    const target = screen.container.appendChild(document.createElement("div"));
+    for (const deltaX of deltas) {
+      const wheelDeltaX = notch * Math.sign(-deltaX);
+      const init = { deltaX, wheelDeltaX, bubbles: true };
+      target.dispatchEvent(new WheelEvent("wheel", init));
+    }
+    // Fingers resting on the touchpad send nothing; the swipe waits for them to lift.
+    vi.advanceTimersByTime(1000);
+    expect(navigateHistory).not.toHaveBeenCalled();
+    await act(() => scrollEnd());
+    expect(navigateHistory).toHaveBeenCalledTimes(navigates ? 1 : 0);
+    if (navigates) {
+      expect(navigateHistory).toHaveBeenCalledWith(deltas[0]! < 0 ? "back" : "forward");
+
+      await act(() => {
+        target.dispatchEvent(new WheelEvent("wheel", { deltaX: deltas[0]!, bubbles: true }));
+      });
+      const indicator = screen.container.querySelector<HTMLElement>('div[aria-hidden="true"] > div');
+      expect(indicator?.style.opacity).toBe("0");
+      expect(navigateHistory).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it.each([
+    ["a fresh scroll begins", true],
+    ["the swipe is idle for 1.5 seconds", false],
+  ])("a Linux swipe with no end is canceled when %s", async (_name, begins) => {
+    navigateHistory.mockReset();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    let scrollBegin = () => {};
+    let scrollEnd = () => {};
+    using _bridge = stubGlobal("desktopBridge", {
+      getWindowZoomFactor: () => 1,
+      onTrackpadScrollBegin: (listener: () => void) => {
+        scrollBegin = listener;
+        return () => {};
+      },
+      onTrackpadScrollEnd: (listener: () => void) => {
+        scrollEnd = listener;
+        return () => {};
+      },
+    });
+    await using screen = await render(<HistorySwipeNavigation />);
+    using _timers = fakeTimers();
+    const target = screen.container.appendChild(document.createElement("div"));
+    const wheel = (deltaX: number) =>
+      target.dispatchEvent(new WheelEvent("wheel", { deltaX, bubbles: true }));
+    const indicator = () =>
+      screen.container.querySelector<HTMLElement>('div[aria-hidden="true"] > div');
+
+    await act(() => {
+      for (let event = 0; event < 11; event++) wheel(-30);
+    });
+    expect(indicator()?.style.opacity).toBe("1");
+    await act(() => {
+      if (begins) scrollBegin();
+      else vi.advanceTimersByTime(1500);
+    });
+    expect(indicator()?.style.opacity).toBe("0");
+
+    // A short swipe must not inherit the preceding swipe's armed distance.
+    await act(() => {
+      wheel(30);
+      scrollEnd();
+    });
+    expect(navigateHistory).not.toHaveBeenCalled();
+
+    await act(() => {
+      scrollBegin();
+      for (let event = 0; event < 11; event++) wheel(30);
+      scrollEnd();
+    });
+    expect(navigateHistory).toHaveBeenCalledTimes(1);
+    expect(navigateHistory).toHaveBeenCalledWith("forward");
   });
 });
