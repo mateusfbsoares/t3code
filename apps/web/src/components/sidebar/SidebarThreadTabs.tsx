@@ -1,0 +1,256 @@
+import { Tabs } from "@base-ui/react/tabs";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  CheckCheckIcon,
+  CircleDashedIcon,
+  ClockIcon,
+  InboxIcon,
+} from "lucide-react";
+import { useState } from "react";
+
+import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
+import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
+import { resolveThreadStatusPresentation, TopStatusIcon } from "./SidebarThreadRow";
+
+export const SidebarTabSchema = Schema.Literals([
+  "inbox",
+  "working",
+  "snoozed",
+  "archived",
+  "settled",
+]);
+export type SidebarTab = typeof SidebarTabSchema.Type;
+
+const PREVIEW_DELAY_MS = 250;
+const PREVIEW_THREAD_COUNT = 10;
+
+interface SidebarTabContent {
+  /** Can be more than `threads`, which holds the loaded ones only. */
+  readonly count: number;
+  readonly threads: readonly EnvironmentThreadShell[];
+}
+
+/** Which part of the thread list shows, with a live count on each tab and its threads on hover. */
+export function SidebarThreadTabs({
+  tab,
+  tabs,
+  projectNameOf,
+  environmentLabelOf,
+  onSelect,
+  onOpenThread,
+  onUnarchiveThread,
+}: {
+  tab: SidebarTab;
+  tabs: Readonly<Record<SidebarTab, SidebarTabContent>>;
+  projectNameOf: (thread: EnvironmentThreadShell) => string | null;
+  environmentLabelOf: (thread: EnvironmentThreadShell) => string | null;
+  onSelect: (tab: SidebarTab) => void;
+  onOpenThread: (thread: EnvironmentThreadShell) => void;
+  onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
+}) {
+  const gt = useGT();
+  const [previewed, setPreviewed] = useState<SidebarTab | null>(null);
+  // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
+  const entries = [
+    {
+      value: "inbox",
+      label: gt({ context: "sidebar section" })`Inbox`,
+      Icon: InboxIcon,
+      iconClass: "@max-[25rem]:hidden @max-[18rem]:block",
+      labelClass: "@max-[18rem]:hidden",
+      faint: false,
+    },
+    {
+      value: "working",
+      label: gt({ context: "sidebar section" })`Working`,
+      Icon: CircleDashedIcon,
+      iconClass: "@max-[15.5rem]:hidden",
+      labelClass: "",
+      faint: false,
+    },
+    {
+      value: "snoozed",
+      label: gt({ context: "sidebar section" })`Snoozed`,
+      Icon: ClockIcon,
+      iconClass: "",
+      labelClass: "@max-[21.5rem]:hidden",
+      faint: true,
+    },
+    {
+      value: "archived",
+      label: gt({ context: "sidebar section" })`Archived`,
+      Icon: ArchiveIcon,
+      iconClass: "",
+      labelClass: "@max-[25rem]:hidden",
+      faint: true,
+    },
+    {
+      value: "settled",
+      label: gt({ context: "sidebar section" })`Settled`,
+      Icon: CheckCheckIcon,
+      iconClass: "@max-[25rem]:hidden @max-[23.5rem]:block",
+      labelClass: "@max-[23.5rem]:hidden",
+      faint: true,
+    },
+  ] as const;
+  return (
+    <Tabs.Root className="@container mt-2" value={tab}>
+      <Tabs.List aria-label={gt`Threads`} className="flex items-center justify-between">
+        {entries.map(({ value, label, Icon, iconClass, labelClass, faint }) => {
+          const { count, threads } = tabs[value];
+          const isWorkingActive = value === "working" && count > 0;
+          const showIcon = value !== "working" || isWorkingActive;
+          // The open tab's threads are already listed right below.
+          const canPreview = value !== tab && threads.length > 0;
+          return (
+            <PreviewCard
+              key={value}
+              open={canPreview && previewed === value}
+              onOpenChange={(open) =>
+                setPreviewed((current) => (open ? value : current === value ? null : current))
+              }
+            >
+              <PreviewCardTrigger
+                delay={PREVIEW_DELAY_MS}
+                render={
+                  <Tabs.Tab
+                    value={value}
+                    aria-label={`${label} ${count}`}
+                    onClick={() => {
+                      setPreviewed(null);
+                      onSelect(value);
+                    }}
+                    data-testid={`sidebar-tab-${value}`}
+                    className={cn(
+                      "flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset @max-[18rem]:gap-0.5 @max-[18rem]:px-1 @max-[13rem]:gap-px @max-[13rem]:px-0.5",
+                      "text-[0.6875rem] @max-[28rem]:gap-0.5 @max-[28rem]:px-1",
+                      value === tab
+                        ? "bg-sidebar-row-active text-sidebar-foreground"
+                        : faint
+                          ? "text-sidebar-muted-foreground/60 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                          : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                      isWorkingActive && "text-info-foreground hover:text-info-foreground",
+                    )}
+                  />
+                }
+              >
+                {showIcon ? (
+                  <Icon aria-hidden className={cn("size-3 shrink-0 -translate-y-px", iconClass)} />
+                ) : null}
+                <span className={labelClass}>{label}</span>
+                <span
+                  className={cn(
+                    "tabular-nums",
+                    // The narrowest sidebar has no room for an archive count; hovering shows it.
+                    value === "archived" && "@max-[13rem]:hidden",
+                  )}
+                >
+                  {count}
+                </span>
+              </PreviewCardTrigger>
+              <PreviewCardPopup
+                side="bottom"
+                className="w-max min-w-72 max-w-[min(42rem,calc(100vw-2rem))]"
+              >
+                <div className="p-1">
+                  <p className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                    {label} <span className="tabular-nums">{count}</span>
+                  </p>
+                  <ul aria-label={label} data-testid="sidebar-tab-preview">
+                    {threads.slice(0, PREVIEW_THREAD_COUNT).map((thread) => (
+                      <li
+                        key={`${thread.environmentId}:${thread.id}`}
+                        className={value === "archived" ? "flex items-start gap-1" : undefined}
+                      >
+                        <PreviewThread
+                          thread={thread}
+                          projectName={projectNameOf(thread)}
+                          environmentLabel={environmentLabelOf(thread)}
+                          onOpen={() => {
+                            setPreviewed(null);
+                            onOpenThread(thread);
+                          }}
+                        />
+                        {value === "archived" ? (
+                          <button
+                            type="button"
+                            aria-label={gt`Unarchive`}
+                            title={gt`Unarchive without opening`}
+                            onClick={() => onUnarchiveThread(thread)}
+                            className="mt-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-hidden ring-ring hover:bg-accent hover:text-foreground focus-visible:ring-2"
+                          >
+                            <ArchiveRestoreIcon aria-hidden className="size-3.5" />
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {count > PREVIEW_THREAD_COUNT ? (
+                    <p className="px-2 py-1 text-xs text-muted-foreground">
+                      {gt`${{ count: count - PREVIEW_THREAD_COUNT }} more`}
+                    </p>
+                  ) : null}
+                </div>
+              </PreviewCardPopup>
+            </PreviewCard>
+          );
+        })}
+      </Tabs.List>
+    </Tabs.Root>
+  );
+}
+
+function PreviewThread({
+  thread,
+  projectName,
+  environmentLabel,
+  onOpen,
+}: {
+  thread: EnvironmentThreadShell;
+  projectName: string | null;
+  environmentLabel: string | null;
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const status = resolveThreadStatusPresentation(gt, {
+    status: resolveThreadListRowStatus(thread),
+    goal: thread.goal?.status === "active",
+    woke: false,
+    unread: false,
+  });
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex h-7 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-left text-xs outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+    >
+      {status ? (
+        <span role="img" aria-label={status.label} className={status.className}>
+          <TopStatusIcon icon={status.icon} />
+        </span>
+      ) : null}
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="min-w-0 truncate" dir={textDirection(thread.title) ?? "auto"}>
+          {thread.title}
+        </span>
+        {environmentLabel ? (
+          <span
+            className="max-w-36 shrink-0 truncate text-muted-foreground/60"
+            dir={textDirection(environmentLabel) ?? "auto"}
+          >
+            {environmentLabel}
+          </span>
+        ) : null}
+      </span>
+      {projectName ? (
+        <span className="max-w-48 shrink-0 truncate text-muted-foreground">{projectName}</span>
+      ) : null}
+    </button>
+  );
+}

@@ -14,6 +14,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "pin-tab"
+  | "unpin-tab"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -118,6 +120,7 @@ export interface ThreadActionMenuState {
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly isPinned: boolean;
+  readonly isTabPinned?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
@@ -169,6 +172,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "pin-tab",
+    "unpin-tab",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -257,7 +262,6 @@ export function buildGroupMenuItems(
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   popout: "thread.popout",
   settle: "thread.settle",
-  unsettle: "thread.settle",
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
@@ -387,6 +391,19 @@ export function buildSidebarThreadMenuItems(
                 label: resolve(msg({ context: "verb, unpin the thread" })`Unpin`),
               }
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
+        ]
+      : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? {
+                id: "unpin-tab" as const,
+                label: resolve(msg("Unpin tab")),
+              }
+            : {
+                id: "pin-tab" as const,
+                label: resolve(msg("Pin as tab")),
+              },
         ]
       : []),
     ...(state.supports.snooze
@@ -574,6 +591,13 @@ export function buildThreadActionMenuItems(
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
+        ]
+      : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? { id: "unpin-tab" as const, label: resolve(msg("Unpin tab")), icon: "pin-off" }
+            : { id: "pin-tab" as const, label: resolve(msg("Pin as tab")), icon: "pin" },
         ]
       : []),
     ...(state.supports.settlement

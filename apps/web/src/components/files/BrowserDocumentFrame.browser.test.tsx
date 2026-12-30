@@ -13,6 +13,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
+import { uiContextTracker } from "~/lib/uiContextTracker";
 import { render } from "../../../test/render";
 
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
@@ -605,6 +606,51 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
     else expect(scroller.scrollTop).toBeLessThan(scrollTop);
   },
 );
+
+it("forwards pointer hover, dwell, and clicks inside HtmlRenderDocument to uiContextTracker", async () => {
+  // 200x200 inline SVG data URL for an <img> with known natural dimensions.
+  const imgDataUrl =
+    "data:image/svg+xml," +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#eee"/></svg>',
+    );
+  const html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;display:flex;gap:16px">
+    <figure style="margin:0">
+      <img alt="Front mockup" src="${imgDataUrl}" style="display:block;width:100px;height:100px" />
+      <figcaption>Option B</figcaption>
+    </figure>
+    <svg id="shirt" viewBox="0 0 200 200" style="display:block;width:100px;height:100px">
+      <g id="collar"><rect data-testid="collar-rect" x="40" y="20" width="120" height="60" fill="#444" /></g>
+    </svg>
+  </body></html>`);
+  const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  uiContextTracker.reset();
+  uiContextTracker.start("typing");
+  using _reset = { [Symbol.dispose]: () => uiContextTracker.reset() };
+
+  await using screen = await render(
+    <HtmlRenderDocument src={src} title="T-shirt Mockups" className="block h-72 w-60" />,
+  );
+  const frameLocator = page.frameLocator(screen.getByTitle("T-shirt Mockups"));
+  const img = frameLocator.getByAltText("Front mockup");
+
+  await img.hover({ position: { x: 50, y: 25 } });
+  await vi.waitFor(() => {
+    const ctx = uiContextTracker.peekFormattedContext();
+    expect(ctx).toContain('[html-render "T-shirt Mockups"] img "Front mockup" (in "Option B")');
+    expect(ctx).toMatch(/el 50%,25%/);
+    expect(ctx).toMatch(/img 100,50 of 200x200px/);
+  });
+
+  const collar = frameLocator.getByTestId("collar-rect");
+  await collar.click({ position: { x: 30, y: 15 } });
+  await vi.waitFor(() => {
+    const ctx = uiContextTracker.peekFormattedContext();
+    expect(ctx).toContain('click [html-render "T-shirt Mockups"] svg#shirt > rect "collar-rect"');
+    expect(ctx).toContain("svg 100,50 of 200x200");
+  });
+});
 
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
