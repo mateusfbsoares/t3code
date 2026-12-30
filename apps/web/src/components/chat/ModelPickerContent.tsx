@@ -48,7 +48,7 @@ import {
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import {
@@ -332,6 +332,20 @@ function ModelPickerList({
       </ComboboxListVirtualized>
     </div>
   );
+}
+
+// Ctrl+Shift+J/K/H/L move through the model list and docked effort column, by key position so
+// any keyboard layout works.
+function modelPickerMotionKey(
+  event: KeyboardEvent,
+): "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" | null {
+  if (!event.ctrlKey || !event.shiftKey || event.metaKey || event.altKey) return null;
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.code === "KeyJ") return "ArrowDown";
+  if (event.code === "KeyK") return "ArrowUp";
+  if (event.code === "KeyH") return "ArrowLeft";
+  if (event.code === "KeyL") return "ArrowRight";
+  return null;
 }
 
 // Capture gives picker shortcuts priority over the composer.
@@ -928,6 +942,79 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+    const motion = modelPickerMotionKey(event);
+    if (motion !== null && !event.defaultPrevented && !isCommandPaletteOpen(view)) {
+      const activeElement = isElementOfAnyWindow(view.document.activeElement)
+        ? view.document.activeElement
+        : null;
+      const inEffortColumn = activeElement?.closest("[data-model-picker-effort]") !== null && activeElement !== null;
+      const inOptionMenu =
+        activeElement?.closest("[data-model-picker-option-menu]") !== null && activeElement !== null;
+      const dispatchArrow = (target: Element, key: "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight") => {
+        const TargetKeyboardEvent = target.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
+        target.dispatchEvent(
+          new TargetKeyboardEvent("keydown", {
+            key,
+            code: key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      };
+
+      if (motion === "ArrowRight") {
+        if (inOptionMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (inEffortColumn) {
+          event.preventDefault();
+          event.stopPropagation();
+          dispatchArrow(activeElement, "ArrowRight");
+          return;
+        }
+        if (!props.onFocusEffort) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const highlighted = highlightedModelKeyRef.current
+          ? parseModelPickerModelKey(highlightedModelKeyRef.current)
+          : null;
+        const pickedNew =
+          highlighted !== null &&
+          highlightedModelKeyRef.current !== activeModelKey &&
+          handleModelSelect(highlighted.slug, highlighted.instanceId) !== null;
+        if (!pickedNew) props.onFocusEffort();
+        return;
+      }
+
+      if (motion === "ArrowLeft") {
+        if (inOptionMenu) {
+          event.preventDefault();
+          event.stopPropagation();
+          dispatchArrow(activeElement, "ArrowLeft");
+          return;
+        }
+        if (!inEffortColumn && !props.onFocusEffort) return;
+        event.preventDefault();
+        event.stopPropagation();
+        searchInputRef.current?.focus({ preventScroll: true });
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      if (inEffortColumn || inOptionMenu) {
+        dispatchArrow(activeElement, motion);
+        return;
+      }
+      const input = searchInputRef.current;
+      if (!input) return;
+      if (input.ownerDocument.activeElement !== input) input.focus({ preventScroll: true });
+      // The combobox owns highlighting and virtual scrolling, so the motion replays its arrow key.
+      dispatchArrow(input, motion);
+      return;
+    }
     if (
       event.defaultPrevented ||
       event.repeat ||

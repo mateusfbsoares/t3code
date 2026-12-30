@@ -51,6 +51,10 @@ Choose **Resume** in an empty composer after reset. If the provider gives a rese
 
 On web or desktop send `/side <question>` or `/btw <question>`, or select reply text and choose **Ask in side chat**. The side chat shares the parent's folder, permissions and starting context. Find it under **Side chats** in thread details or above the mobile composer. Choose **Add to chat** to bring back results. Deleting or archiving the parent also affects its side chats.
 
+With focus in a side chat (web and desktop), the `thread.settle` key closes its tab and moves it under **Settled** in the **Side chats** list. Sending a message there, or choosing **Un-settle** in it, brings it back.
+
 ![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 
 Side chats and [subagents](./subagents.md) open beside the thread. Cmd/Ctrl-click to open in the main view. Change the default in **Settings → Chat**. For a separate desktop window enable **Settings → Labs → Thread pop-out windows** and choose **Pop out into window** from the thread menu.
+
+Pop-outs close with the main window. The ones that were open come back, at the size they had or maximized, the next time the app opens.
