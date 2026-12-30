@@ -8,6 +8,8 @@ import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
+import { ProviderLockButton } from "./ProviderLockButton";
+import { useProviderLock } from "./providerLocks";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
@@ -153,6 +155,7 @@ export function ComposerControlsBar(props: {
   const gt = useGT();
   const m = useMessages();
   const applyThreadModelPick = useApplyThreadModelPick();
+  const providerLock = useProviderLock(routeThreadRef.threadId);
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
     provider: selectedProvider,
@@ -212,7 +215,7 @@ export function ComposerControlsBar(props: {
           ? (activeThreadModelSelection?.model ?? selectedModelForPickerWithCustomFallback)
           : selectedModelForPickerWithCustomFallback
       }
-      lockedProvider={lockedProvider}
+      lockedProvider={providerLock ?? lockedProvider}
       lockedContinuationGroupKey={lockedContinuationGroupKey}
       instanceEntries={providerInstanceEntries}
       keybindings={keybindings}
@@ -270,6 +273,14 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
+      {multipleModelSelections === null && !providerCatalogPending ? (
+        <ProviderLockButton
+          threadId={routeThreadRef.threadId}
+          locked={providerLock}
+          selected={selectedProvider}
+          size={controlSize}
+        />
+      ) : null}
       {composerModelPicker}
 
       <>

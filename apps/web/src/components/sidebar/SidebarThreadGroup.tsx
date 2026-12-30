@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -242,8 +243,35 @@ export function useSidebarOutlines(input: {
   };
 }
 
+function GroupWorkingStatus() {
+  const gt = useGT();
+  return (
+    <span className="flex shrink-0 items-center">
+      <TopStatusIcon icon="working" className="text-info-foreground" />
+      <span className="sr-only">{gt({ context: "thread status" })`Working`}</span>
+    </span>
+  );
+}
+
+export function SidebarWorkingGroupHeading({ group }: { group: ThreadGroup }) {
+  return (
+    <li className="flex h-9 shrink-0 list-none items-center gap-2 ps-1.5 pe-2.5 pt-1 text-sm font-medium text-sidebar-foreground/75">
+      <span className="size-3 shrink-0" aria-hidden />
+      {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+      <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)} title={group.name}>
+        {group.name}
+      </span>
+      <GroupWorkingStatus />
+      <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums">
+        0
+      </span>
+    </li>
+  );
+}
+
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  hasWorkingThreads?: boolean | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -265,6 +293,9 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
+  const visibleMembers = members.filter(isVisibleThread);
+  // A group holding only placeholders has nothing to settle or snooze.
+  const canSettle = props.canSettle && visibleMembers.length > 0;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   const m = useMessages();
@@ -282,7 +313,7 @@ export function SidebarThreadGroup(props: {
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   let snoozeGateEdgeAt: number | null = null;
   if (menuOpen && !snoozed) {
-    for (const member of members) {
+    for (const member of visibleMembers) {
       const messageAt = Date.parse(member.latestUserMessageAt ?? "");
       if (Number.isNaN(messageAt)) continue;
       if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt ?? "" })) continue;
@@ -314,12 +345,12 @@ export function SidebarThreadGroup(props: {
     collapsed ? state.threadLastVisitedAtById : null,
   );
   const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
+    ? resolveHeadingStatus(visibleMembers, localLastVisitedAtById)
     : null;
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
-  const pullRequestCount = threadGroupPullRequestCount(members);
+  const pullRequestCount = threadGroupPullRequestCount(visibleMembers);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
@@ -377,9 +408,6 @@ export function SidebarThreadGroup(props: {
       <button
         type="button"
         data-sidebar-row={id}
-        data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
-        }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
         className={cn(
@@ -413,6 +441,7 @@ export function SidebarThreadGroup(props: {
         >
           {group.name}
         </SharedTooltipTrigger>
+        {props.hasWorkingThreads ? <GroupWorkingStatus /> : null}
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -426,26 +455,23 @@ export function SidebarThreadGroup(props: {
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
           </span>
         ) : null}
+        {status ? (
+          <span className="flex shrink-0 items-center">
+            <TopStatusIcon
+              icon={status.icon}
+              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+            />
+            <span className="sr-only">{status.label}</span>
+          </span>
+        ) : null}
         <span
           className={cn(
             "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-              />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
+          {visibleMembers.length}
+          {props.outline.partial ? "+" : null}
         </span>
       </button>
       <Menu
@@ -527,12 +553,12 @@ export function SidebarThreadGroup(props: {
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
           ) : null}
-          <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
+          <MenuItem disabled={!canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
           {snoozed ? (
-            <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
+            <MenuItem disabled={!canSettle} onClick={props.onWake}>
               <AlarmClockOffIcon />
               <T>Wake group</T>
             </MenuItem>
@@ -540,7 +566,7 @@ export function SidebarThreadGroup(props: {
             <MenuSub>
               <MenuSubTrigger
                 disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: snoozeGateNow }))
+                  !canSettle || !visibleMembers.every((t) => canSnooze(t, { now: snoozeGateNow }))
                 }
               >
                 <ClockIcon />
