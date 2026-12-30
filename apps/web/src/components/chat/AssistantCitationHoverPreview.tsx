@@ -101,6 +101,8 @@ function observeCitationHover(
   const update = () => {
     frame = null;
     const anchor = findAssistantCitationSourceAnchor(document, citation);
+    const range = anchor?.range;
+    const textRange = range && "getClientRects" in range ? range : undefined;
     const nextViewport = anchor?.viewport ?? findThreadViewport(document, citation);
     if (nextViewport !== viewport) {
       viewport?.removeEventListener("scroll", schedule, { capture: true });
@@ -125,8 +127,8 @@ function observeCitationHover(
     let direction: OffscreenPreview["direction"] | null;
     let passage: DOMRect | null = null;
     if (anchor) {
-      if (view.Highlight && registry) {
-        highlight = new view.Highlight(anchor.range);
+      if (textRange && view.Highlight && registry) {
+        highlight = new view.Highlight(textRange);
         registry.set(HOVER_HIGHLIGHT_NAME, highlight);
         document.body.setAttribute(HOVER_HIGHLIGHT_MARKER, "");
       }
@@ -144,7 +146,7 @@ function observeCitationHover(
         return;
       }
       // Starts under the passage's first line, kept inside the lane.
-      const firstLine = anchor?.range.getClientRects()[0] ?? passage;
+      const firstLine = textRange?.getClientRects()[0] ?? passage;
       const maxWidth = Math.min(INLINE_MAX_WIDTH, laneRight - laneLeft - 16);
       const left = Math.max(laneLeft + 8, Math.min(firstLine.left, laneRight - 8 - maxWidth));
       const roomBelow = bounds.bottom - passage.bottom;
