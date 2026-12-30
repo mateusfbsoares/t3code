@@ -1150,12 +1150,12 @@ export function resolveSidebarThreadStatus(
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : resolveThreadStatusPresentation(gt, {
+      : (resolveThreadStatusPresentation(gt, {
           status,
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
-        }) ?? resolveSideChatsStatusPresentation(gt, thread.workingSideChats?.length ?? 0);
+        }) ?? resolveSideChatsStatusPresentation(gt, thread.workingSideChats?.length ?? 0));
   return { status, topStatus, isWoke, isUnread };
 }
 
@@ -1263,10 +1263,20 @@ type SidebarThreadRowProps = {
   variant: "card" | "slim" | "folder" | "folder-multiline" | "outline";
   /** Outline rows: the last row ends the group's connector line. */
   lastInGroup?: boolean | undefined;
+  /** The row lists in a subgroup, and whether it is the subgroup's last row. */
+  subgroup?: "member" | "last" | undefined;
   /** The heading of this row's group is being dragged, and the row moves with it. */
   followsGroupDrag?: boolean | undefined;
   /** While this row is dragged: whether the drop puts it in a group. Null when it is not dragged. */
   dragInGroup?: boolean | null | undefined;
+  /** While this row is dragged: whether the drop puts it in a subgroup. Null when it is not dragged. */
+  dragInSubgroup?: boolean | null | undefined;
+  /** While this row is dragged: label describing a group/subgroup destination change. */
+  dragDestinationLabel?: string | null | undefined;
+  /** While this row is dragged: total number of selected threads moving together. */
+  dragCount?: number | undefined;
+  /** Another selected row is being dragged, and this row moves with it. */
+  followsMultiDrag?: boolean | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
   layout: SidebarRowLayout;
@@ -1304,7 +1314,9 @@ type SidebarThreadRowProps = {
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
-  onOpenSideChat?: ((threadRef: ScopedThreadRef, sideChatId: SidebarThreadSummary["id"]) => void) | undefined;
+  onOpenSideChat?:
+    | ((threadRef: ScopedThreadRef, sideChatId: SidebarThreadSummary["id"]) => void)
+    | undefined;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
@@ -1758,13 +1770,36 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : props.sweepAction === "unsnooze"
       ? "wake"
       : props.sweepAction;
+  const dragCountBadge =
+    props.dragCount !== undefined && props.dragCount > 1 ? (
+      <span className="inline-flex h-5 shrink-0 items-center rounded-sm bg-primary px-1.5 text-2xs font-semibold text-primary-foreground tabular-nums">
+        {props.dragCount}
+      </span>
+    ) : null;
   const dragDestination =
     destinationVerb !== null ? (
       <span
         role="status"
         className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
       >
+        {dragCountBadge}
         {dropVerbBadge[destinationVerb]}
+      </span>
+    ) : props.dragDestinationLabel ? (
+      <span
+        role="status"
+        className="pointer-events-none ml-auto inline-flex h-5 max-w-44 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+      >
+        {dragCountBadge}
+        <span className="truncate">{props.dragDestinationLabel}</span>
+      </span>
+    ) : dragCountBadge !== null ? (
+      <span
+        role="status"
+        className="pointer-events-none ml-auto inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 text-2xs font-medium text-primary"
+      >
+        {dragCountBadge}
+        <T>threads</T>
       </span>
     ) : null;
 
@@ -2438,12 +2473,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           !outline && skipOffscreenClassName,
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
+          props.followsMultiDrag && "opacity-45",
           // A dragged row sits at the depth the drop gives it.
-          (props.dragInGroup ?? outline) && "ps-5",
+          (props.dragInGroup ?? outline) &&
+            ((props.dragInSubgroup ?? (props.subgroup && props.dragInGroup == null))
+              ? "ps-9"
+              : "ps-5"),
           outline && "relative",
         )}
       >
-        {outline && props.dragInGroup !== false ? (
+        {outline && props.subgroup && props.dragInGroup == null ? (
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute start-3 -top-px bottom-0 w-6 text-sidebar-foreground",
+              props.activeGroup ? "opacity-40" : "opacity-20",
+            )}
+          >
+            {props.lastInGroup ? null : (
+              <span className="absolute inset-y-0 start-0 border-s border-current" />
+            )}
+            {props.subgroup === "last" ? null : (
+              <span className="absolute inset-y-0 start-4 border-s border-current" />
+            )}
+            <span className="absolute start-4 top-0 h-[calc(--spacing(4.5)+1px)] w-2 rounded-es border-s border-b border-current" />
+          </span>
+        ) : outline && props.dragInGroup !== false ? (
           // One opacity group: the rail and the branch share pixels where they meet, and two
           // translucent lines add up there. It ends at the row surface.
           <span
@@ -2760,7 +2815,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
-        props.dragInGroup && "ps-5",
+        props.followsMultiDrag && "opacity-45",
+        props.dragInGroup && (props.dragInSubgroup ? "ps-9" : "ps-5"),
       )}
       style={{
         ...sortableRootProps.style,
