@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 
+import { useHoverModal } from "~/lib/hoverModals";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { usePortalContainer } from "./portal-container";
@@ -48,6 +49,7 @@ function createTooltipHoverTracker() {
 
 type TooltipHoverTracker = ReturnType<typeof createTooltipHoverTracker>;
 const TooltipHoverContext = createContext<TooltipActionsRef | null>(null);
+const TooltipRootActionsContext = createContext<TooltipActionsRef | null>(null);
 const TooltipScrollContext = createContext<{
   tracker: TooltipHoverTracker;
   holdPositionOnExit: boolean;
@@ -96,11 +98,12 @@ function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
   const [describedTrigger, setDescribedTrigger] = useState<Element | null>(null);
 
   return (
+    <TooltipRootActionsContext value={actionsRef}>
     <TooltipHoverContext value={tracker ? actionsRef : null}>
       <TooltipDescribedTriggerContext value={describedTrigger}>
         <TooltipPrimitive.Root
           {...props}
-          actionsRef={tracker ? actionsRef : props.actionsRef}
+          actionsRef={actionsRef}
           onOpenChange={(open, details) => {
             props.onOpenChange?.(open, details);
             if (details.isCanceled) return;
@@ -110,6 +113,7 @@ function Tooltip<Payload>(props: TooltipPrimitive.Root.Props<Payload>) {
         />
       </TooltipDescribedTriggerContext>
     </TooltipHoverContext>
+    </TooltipRootActionsContext>
   );
 }
 
@@ -117,12 +121,16 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   const tracker = useTooltipScrollTracker();
   const actionsRef = use(TooltipHoverContext);
   if (!tracker || !actionsRef) {
-    return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+    return (
+      <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} delay={0} closeDelay={0} />
+    );
   }
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
       {...props}
+      delay={0}
+      closeDelay={0}
       onMouseEnter={(event) => {
         props.onMouseEnter?.(event);
         // Base UI also cancels delayed hover opens through this action.
@@ -169,6 +177,13 @@ function TooltipPositioner({
   );
 }
 
+/** Rendered inside a card's portal, so Escape closes it with the other hover modals. */
+function TooltipCardRegistration() {
+  const actionsRef = use(TooltipRootActionsContext);
+  useHoverModal(true, () => actionsRef?.current?.close());
+  return null;
+}
+
 function TooltipPath({ children }: { children: string }) {
   return (
     <span dir="ltr" className="whitespace-pre-wrap">
@@ -212,6 +227,7 @@ function TooltipPopup({
     // Read through the trigger's aria-describedby. Hiding only the popup would leave this
     // container at the end of the page as an empty "clickable" in NVDA.
     <TooltipPrimitive.Portal container={usePortalContainer()} aria-hidden="true">
+      {variant === "glass" ? <TooltipCardRegistration /> : null}
       <TooltipPositioner
         align={align}
         collisionAvoidance={collisionAvoidance}
