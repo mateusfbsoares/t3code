@@ -89,6 +89,7 @@ export function AssistantSelectionToolbar({
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const sideChatButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
@@ -128,20 +129,27 @@ export function AssistantSelectionToolbar({
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;
-    const citeButton = citeButtonRef.current;
-    if (citeButton && !citeButton.disabled) {
+    if (citeButtonRef.current || sideChatButtonRef.current) {
       const context = getShortcutContext?.(event.target) ?? {
         editableFocus: isEditableFocused(event.target),
       };
+      const command = resolveShortcutCommand(event, keybindings, { context });
+      const button =
+        command === "chat.citeSelection"
+          ? citeButtonRef.current
+          : command === "chat.askInSideChat"
+            ? sideChatButtonRef.current
+            : null;
       if (
-        resolveShortcutCommand(event, keybindings, { context }) === "chat.citeSelection" &&
+        button &&
+        !button.disabled &&
         // Screen readers can select reply text while focus stays in the composer.
         (!context.editableFocus ||
           (viewport !== null && captureAssistantTextSelection(viewport, view.getSelection())))
       ) {
         event.preventDefault();
         event.stopPropagation();
-        citeButton.click();
+        button.click();
         return;
       }
     }
@@ -440,7 +448,7 @@ export function AssistantSelectionToolbar({
       onDismiss: clear,
     });
     actionsRef.current = actions;
-    // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
+    // Cite and Ask in side chat belong to whichever visible timeline owns the selection; Tab stays foreground-only.
     if (!hiddenThread) view.document.addEventListener("keydown", handleKeyDown, true);
     view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
@@ -487,6 +495,7 @@ export function AssistantSelectionToolbar({
       ref={toolbarRef}
       headerSlot={slot}
       citeButtonRef={citeButtonRef}
+      sideChatButtonRef={sideChatButtonRef}
       tooLong={tooLong}
       onCite={onCite && cite}
       onAskInSideChat={onAskInSideChat && askInSideChat}
