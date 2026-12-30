@@ -1756,6 +1756,19 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     await screen.getByTestId("sidebar-tab-inbox").click();
     await expect.element(heading("active")).toHaveAttribute("aria-expanded", "true");
+
+    // A bulk delete must spare selected rows the list hides, here behind another tab.
+    const selection = useThreadSelectionStore.getState();
+    stack.defer(() => selection.clearSelection());
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.click(screen.getByText("active-1", { exact: true }), { modifiers: [modifier] });
+    await screen.getByTestId("sidebar-tab-snoozed").click();
+    await userEvent.click(screen.getByText("snoozed-1", { exact: true }), { modifiers: [modifier] });
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
+    await screen.getByTestId("sidebar-tab-inbox").click();
+    await userEvent.click(screen.getByText("active-1", { exact: true }), { button: "right" });
+    await expect.element(page.getByText("Delete (1)", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
   });
 });
 
