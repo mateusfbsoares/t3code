@@ -295,10 +295,18 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       assert.deepEqual(
-        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        persisted.filter((rule) => rule.key.endsWith("+tab") && rule.command.startsWith("thread.")),
         [
-          { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
-          { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
+          {
+            key: "ctrl+tab",
+            command: "thread.next",
+            when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+          },
+          {
+            key: "ctrl+shift+tab",
+            command: "thread.previous",
+            when: "isDesktop && threadSidebarOpen && !rightPanelFocus",
+          },
         ],
       );
       assert.deepEqual(

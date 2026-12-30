@@ -13,6 +13,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
+import { KeyboardChatLine } from "./KeyboardChatLine";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -156,12 +157,16 @@ export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
   const panels = [...(workspaceSurface ? [workspaceSurface] : []), ...attachmentSurfaces]
     .map((panel) => {
       const attachment = panel.kind === "file" ? panel.attachment : undefined;
+      // A scratch draft changes workspace on first send. The PDF viewer below
+      // already keys each document by absolute path, so preserve its parent.
+      const workspaceKey =
+        panel.kind === "file" && /\.pdf$/i.test(panel.relativePath)
+          ? `pdf:${scope}`
+          : files.workspaceRoot;
       return {
         panel,
         attachment,
-        key: `${props.environmentId}:${
-          attachment ? `attachment:${attachment.id}` : files.workspaceRoot
-        }`,
+        key: `${props.environmentId}:${attachment ? `attachment:${attachment.id}` : workspaceKey}`,
       };
     })
     .toSorted((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
@@ -232,6 +237,7 @@ function FilePanel(
       {...(attachment ? { attachment } : {})}
       keptDocumentPaths={props.keptDocumentPaths}
       revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+      revealDetail={surface.kind === "file" ? surface.revealDetail : undefined}
       revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
       onOpenFile={files.onOpenFile}
       onAttachFile={files.onAttachFile}
@@ -412,17 +418,19 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
-        <SideThreadPane
-          key={surface.id}
-          parentRef={threadRef}
-          surface={surface}
-          parentPanel={props.sideChatParentPanel}
-          onClose={() => onCloseSurface(surface)}
-          onBackToSubagents={props.onBackToSubagents}
-          onOpenInMainView={
-            props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
-          }
-        />
+        <div key={surface.id} className="relative h-full min-h-0">
+          <KeyboardChatLine sideThreadId={surface.threadId} />
+          <SideThreadPane
+            parentRef={threadRef}
+            surface={surface}
+            parentPanel={props.sideChatParentPanel}
+            onClose={() => onCloseSurface(surface)}
+            onBackToSubagents={props.onBackToSubagents}
+            onOpenInMainView={
+              props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
+            }
+          />
+        </div>
       );
     case "linked-thread":
       return (

@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -20,7 +21,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, useEffect, useRef } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
@@ -57,6 +58,7 @@ import {
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   SnoozeWakeLabel,
   TopStatusIcon,
+  resolveSideChatsStatusPresentation,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -188,6 +190,18 @@ const CollapsedGroupIds = Schema.Array(Schema.String);
 const MAX_COLLAPSED_GROUPS = 200;
 const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
 
+/** The collapse keys after closing the group in every section, or null when nothing changes. */
+function collapseEverywhere(ids: readonly string[], groupId: string) {
+  const next = new Set(ids);
+  for (const section of ["pinned", "active", "working", "snoozed", "settled"] as const) {
+    // A saved key opens a section that starts closed, so dropping it closes the group there.
+    if (startsCollapsed(section)) next.delete(collapseKey(section, groupId));
+    else next.add(collapseKey(section, groupId));
+  }
+  const changed = next.size !== ids.length || ids.some((id) => !next.has(id));
+  return changed ? [...next].slice(-MAX_COLLAPSED_GROUPS) : null;
+}
+
 /**
  * The sidebar's group outlines and the collapse state they depend on. This is a hook so that
  * its maps are frozen for the sidebar: a map built in the sidebar's render and read on both
@@ -202,6 +216,8 @@ export function useSidebarOutlines(input: {
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
   readonly loadedThreads: readonly Thread[];
+  /** The open thread and its group. Null on a draft or a page that lists no thread. */
+  readonly open: { readonly key: string; readonly groupId: string | null } | null;
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -218,6 +234,19 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const openKey = input.open?.key;
+  const openGroupId = input.open?.groupId;
+  const lastOpen = useRef<{ key: string; groupId: string | null } | null>(null);
+  useEffect(() => {
+    if (openKey === undefined || openGroupId === undefined) return;
+    const last = lastOpen.current;
+    lastOpen.current = { key: openKey, groupId: openGroupId };
+    // Only opening something else leaves a group, not regrouping the open thread.
+    if (!last?.groupId || last.key === openKey) return;
+    if (last.groupId === openGroupId) return;
+    const left = last.groupId;
+    setStored((ids) => collapseEverywhere(ids, left) ?? ids);
+  }, [openKey, openGroupId, setStored]);
   const outlines = sidebarOutlines(
     input.sections,
     new Set(stored),
@@ -235,15 +264,42 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
+    // The open thread keeps its place in a collapsed group, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
       (key) => key === routeKey || !outlines.get(key)?.collapsed,
     ),
   };
 }
 
+function GroupWorkingStatus() {
+  const gt = useGT();
+  return (
+    <span className="flex shrink-0 items-center">
+      <TopStatusIcon icon="working" className="text-info-foreground" />
+      <span className="sr-only">{gt({ context: "thread status" })`Working`}</span>
+    </span>
+  );
+}
+
+export function SidebarWorkingGroupHeading({ group }: { group: ThreadGroup }) {
+  return (
+    <li className="flex h-9 shrink-0 list-none items-center gap-2 ps-1.5 pe-2.5 pt-1 text-sm font-medium text-sidebar-foreground/75">
+      <span className="size-3 shrink-0" aria-hidden />
+      {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+      <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)} title={group.name}>
+        {group.name}
+      </span>
+      <GroupWorkingStatus />
+      <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums">
+        0
+      </span>
+    </li>
+  );
+}
+
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  hasWorkingThreads?: boolean | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -265,6 +321,9 @@ export function SidebarThreadGroup(props: {
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
+  const visibleMembers = members.filter(isVisibleThread);
+  // A group holding only placeholders has nothing to settle or snooze.
+  const canSettle = props.canSettle && visibleMembers.length > 0;
   const settled = section === "settled";
   const snoozed = section === "snoozed";
   const m = useMessages();
@@ -282,7 +341,7 @@ export function SidebarThreadGroup(props: {
   const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
   let snoozeGateEdgeAt: number | null = null;
   if (menuOpen && !snoozed) {
-    for (const member of members) {
+    for (const member of visibleMembers) {
       const messageAt = Date.parse(member.latestUserMessageAt ?? "");
       if (Number.isNaN(messageAt)) continue;
       if (!hasQueuedTurnStart(member, { now: member.latestUserMessageAt ?? "" })) continue;
@@ -314,12 +373,17 @@ export function SidebarThreadGroup(props: {
     collapsed ? state.threadLastVisitedAtById : null,
   );
   const headingStatus = localLastVisitedAtById
-    ? resolveHeadingStatus(members, localLastVisitedAtById)
+    ? resolveHeadingStatus(visibleMembers, localLastVisitedAtById)
     : null;
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
-    : null;
-  const pullRequestCount = threadGroupPullRequestCount(members);
+    : collapsed
+      ? resolveSideChatsStatusPresentation(
+          gt,
+          visibleMembers.reduce((sum, member) => sum + (member.workingSideChats?.length ?? 0), 0),
+        )
+      : null;
+  const pullRequestCount = threadGroupPullRequestCount(visibleMembers);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
@@ -377,10 +441,9 @@ export function SidebarThreadGroup(props: {
       <button
         type="button"
         data-sidebar-row={id}
-        data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
-        }
         aria-expanded={!collapsed}
+        // Collapsed, the open thread has no row, so its group's heading says where it is.
+        aria-current={collapsed && active ? "true" : undefined}
         onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
@@ -388,6 +451,7 @@ export function SidebarThreadGroup(props: {
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          collapsed && active && "bg-primary/10 hover:bg-primary/15",
         )}
       >
         <ChevronDownIcon
@@ -413,6 +477,7 @@ export function SidebarThreadGroup(props: {
         >
           {group.name}
         </SharedTooltipTrigger>
+        {props.hasWorkingThreads ? <GroupWorkingStatus /> : null}
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -426,26 +491,23 @@ export function SidebarThreadGroup(props: {
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
           </span>
         ) : null}
+        {status ? (
+          <span className="flex shrink-0 items-center">
+            <TopStatusIcon
+              icon={status.icon}
+              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+            />
+            <span className="sr-only">{status.label}</span>
+          </span>
+        ) : null}
         <span
           className={cn(
             "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-              />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
+          {visibleMembers.length}
+          {props.outline.partial ? "+" : null}
         </span>
       </button>
       <Menu
@@ -527,12 +589,12 @@ export function SidebarThreadGroup(props: {
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
             </MenuItem>
           ) : null}
-          <MenuItem disabled={!props.canSettle} onClick={props.onSettle}>
+          <MenuItem disabled={!canSettle} onClick={props.onSettle}>
             {settled ? <Undo2Icon /> : <CircleCheckIcon />}
             {settled ? <T>Reopen group</T> : <T>Settle group</T>}
           </MenuItem>
           {snoozed ? (
-            <MenuItem disabled={!props.canSettle} onClick={props.onWake}>
+            <MenuItem disabled={!canSettle} onClick={props.onWake}>
               <AlarmClockOffIcon />
               <T>Wake group</T>
             </MenuItem>
@@ -540,7 +602,7 @@ export function SidebarThreadGroup(props: {
             <MenuSub>
               <MenuSubTrigger
                 disabled={
-                  !props.canSettle || !members.every((t) => canSnooze(t, { now: snoozeGateNow }))
+                  !canSettle || !visibleMembers.every((t) => canSnooze(t, { now: snoozeGateNow }))
                 }
               >
                 <ClockIcon />
