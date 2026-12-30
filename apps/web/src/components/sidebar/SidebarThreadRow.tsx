@@ -1,11 +1,12 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
+import { useComposerDraftModelState } from "../../composerDraftStore";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
@@ -148,6 +149,7 @@ import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+import { getModelEffortLabel, withEffort } from "../chat/modelEffortLabel";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
@@ -270,11 +272,184 @@ const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 
+type ThreadModelInstanceId = SidebarThreadSummary["modelSelection"]["instanceId"];
+
+export interface SidebarThreadModelDisplay {
+  readonly displayInstanceId: ThreadModelInstanceId;
+  readonly currentLabel: string;
+  readonly nextInstanceId: ThreadModelInstanceId | null;
+  readonly nextLabel: string | null;
+  readonly currentEffort: string | null;
+  readonly nextEffort: string | null;
+  readonly label: string;
+}
+
+function formatSidebarModelLabel(
+  instanceId: string,
+  modelSlug: string,
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>,
+): string {
+  const providerEntry = providerEntryByInstanceId.get(instanceId) ?? null;
+  const selectedModel = providerEntry?.models.find((model) => model.slug === modelSlug);
+  return selectedModel
+    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+    : formatModelSlugName(modelSlug);
+}
+
+function sidebarModelEffort(
+  instanceId: string,
+  selection: SidebarThreadSummary["modelSelection"],
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>,
+): string | null {
+  const entry = providerEntryByInstanceId.get(instanceId);
+  return getModelEffortLabel(selection, entry?.models, entry?.driverKind);
+}
+
+export function resolveSidebarThreadModelLabel(
+  thread: Pick<SidebarThreadSummary, "modelSelection" | "runtime">,
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>,
+): string {
+  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  return formatSidebarModelLabel(
+    modelInstanceId,
+    thread.modelSelection.model,
+    providerEntryByInstanceId,
+  );
+}
+
+export function useSidebarThreadModel(
+  thread: Pick<
+    SidebarThreadSummary,
+    | "id"
+    | "environmentId"
+    | "modelSelection"
+    | "runtime"
+    | "hasActionableProposedPlan"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "pendingGuestMessageCount"
+    | "interactionMode"
+    | "latestRun"
+    | "remoteWorking"
+  >,
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>,
+): SidebarThreadModelDisplay {
+  const draftModelState = useComposerDraftModelState(
+    scopeThreadRef(thread.environmentId, thread.id),
+  );
+  const currentInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const currentModel = thread.modelSelection.model;
+  const currentLabel = formatSidebarModelLabel(
+    currentInstanceId,
+    currentModel,
+    providerEntryByInstanceId,
+  );
+  const currentEffort = sidebarModelEffort(
+    currentInstanceId,
+    thread.modelSelection,
+    providerEntryByInstanceId,
+  );
+  const queuedSelection =
+    draftModelState.modelSelectionExplicit && draftModelState.activeProvider !== null
+      ? (draftModelState.modelSelectionByProvider[draftModelState.activeProvider] ?? null)
+      : null;
+  const queuedEffort =
+    queuedSelection === null
+      ? null
+      : sidebarModelEffort(queuedSelection.instanceId, queuedSelection, providerEntryByInstanceId);
+  const hasDifferentQueued =
+    queuedSelection !== null &&
+    (queuedSelection.instanceId !== currentInstanceId ||
+      queuedSelection.model !== currentModel ||
+      queuedEffort !== currentEffort);
+
+  if (!hasDifferentQueued) {
+    return {
+      displayInstanceId: currentInstanceId,
+      currentLabel,
+      currentEffort,
+      nextInstanceId: null,
+      nextLabel: null,
+      nextEffort: null,
+      label: withEffort(currentLabel, currentEffort),
+    };
+  }
+
+  const nextLabel = formatSidebarModelLabel(
+    queuedSelection.instanceId,
+    queuedSelection.model,
+    providerEntryByInstanceId,
+  );
+  if (isThreadWorking(thread)) {
+    return {
+      displayInstanceId: currentInstanceId,
+      currentLabel,
+      currentEffort,
+      nextInstanceId: queuedSelection.instanceId,
+      nextLabel,
+      nextEffort: queuedEffort,
+      label: `${withEffort(currentLabel, currentEffort)} → ${withEffort(nextLabel, queuedEffort)}`,
+    };
+  }
+
+  return {
+    displayInstanceId: queuedSelection.instanceId,
+    currentLabel: nextLabel,
+    currentEffort: queuedEffort,
+    nextInstanceId: null,
+    nextLabel: null,
+    nextEffort: null,
+    label: withEffort(nextLabel, queuedEffort),
+  };
+}
+
+export function SidebarProviderSingleIcon(props: {
+  instanceId: ThreadModelInstanceId;
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+}) {
+  const entry = props.providerEntryByInstanceId.get(props.instanceId) ?? null;
+  if (entry === null) return null;
+  const showInstanceBadge = shouldShowInstanceBadge(
+    entry,
+    props.providerEntryByInstanceId.values(),
+  );
+  return (
+    <span className="inline-flex shrink-0 items-center">
+      <ProviderInstanceIcon
+        driverKind={entry.driverKind}
+        displayName={entry.displayName}
+        accentColor={entry.accentColor}
+        acpRegistryAgentId={entry.acpRegistryAgentId}
+        acpRegistryIconUrl={entry.acpRegistryIconUrl}
+        showBadge={showInstanceBadge}
+        size="compact"
+        iconClassName="opacity-60"
+      />
+    </span>
+  );
+}
+
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  overrideInstanceId?: ThreadModelInstanceId;
 }) {
-  const stack = resolveThreadProviderStack(props.thread);
+  const stack =
+    props.overrideInstanceId !== undefined &&
+    props.overrideInstanceId !==
+      (props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId)
+      ? resolveThreadProviderStack({
+          ...props.thread,
+          runtime: props.thread.runtime
+            ? { ...props.thread.runtime, providerInstanceId: props.overrideInstanceId }
+            : null,
+          modelSelection: {
+            ...props.thread.modelSelection,
+            instanceId: props.overrideInstanceId,
+          },
+        })
+      : resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
   const currentEntry = props.providerEntryByInstanceId.get(currentInstanceId) ?? null;
   if (currentEntry === null) return null;
@@ -1236,17 +1411,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
 
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const resolvedModel = useSidebarThreadModel(thread, props.providerEntryByInstanceId);
+  const modelInstanceId = resolvedModel.displayInstanceId;
   const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
   const showInstanceBadge =
     providerEntry !== null &&
     shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : formatModelSlugName(thread.modelSelection.model);
+  const modelLabel = resolvedModel.label;
 
   const lines = useThreadLines(thread, props.preview);
 
@@ -1767,6 +1938,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
+      overrideInstanceId={resolvedModel.displayInstanceId}
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
@@ -1859,8 +2031,42 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return issueBadge;
       case "agents":
         return (
-          <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
+          <span
+            aria-hidden
+            data-testid="sidebar-thread-model"
+            className="pointer-events-none inline-flex min-w-0 max-w-full shrink items-center gap-1"
+          >
             {providerIcon}
+            {resolvedModel.currentLabel ? (
+              <span className="max-w-32 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
+                {resolvedModel.currentLabel}
+              </span>
+            ) : null}
+            {resolvedModel.currentEffort ? (
+              <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
+                {resolvedModel.currentEffort}
+              </span>
+            ) : null}
+            {resolvedModel.nextLabel ? (
+              <>
+                <span className="shrink-0 text-2xs leading-none text-secondary-label/60">→</span>
+                {resolvedModel.nextInstanceId &&
+                resolvedModel.nextInstanceId !== resolvedModel.displayInstanceId ? (
+                  <SidebarProviderSingleIcon
+                    instanceId={resolvedModel.nextInstanceId}
+                    providerEntryByInstanceId={props.providerEntryByInstanceId}
+                  />
+                ) : null}
+                <span className="max-w-24 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
+                  {resolvedModel.nextLabel}
+                </span>
+                {resolvedModel.nextEffort ? (
+                  <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
+                    {resolvedModel.nextEffort}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
           </span>
         );
       case "spacer":
@@ -2682,9 +2888,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const selectedModel = providerEntry?.models.find(
     (model) => model.slug === thread.modelSelection.model,
   );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
+  const modelLabel = withEffort(
+    selectedModel
+      ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+      : thread.modelSelection.model,
+    sidebarModelEffort(modelInstanceId, thread.modelSelection, props.providerEntryByInstanceId),
+  );
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,

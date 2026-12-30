@@ -4112,6 +4112,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 environmentLabelOf={(thread) =>
                   environmentLabelById.get(thread.environmentId) ?? null
                 }
+                providerEntriesOf={(thread) =>
+                  providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+                }
                 timestampFormat={timestampFormat}
                 onSnoozeThread={(thread, choice) =>
                   attemptSnooze(scopeThreadRef(thread.environmentId, thread.id), choice)

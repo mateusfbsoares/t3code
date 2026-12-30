@@ -1353,7 +1353,7 @@ describe("sidebar thread card layout", () => {
         middle: ["title", "environment:compact"],
         bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
       },
-      heights: [64, 104, 82, 64, 64],
+      heights: [64, 124, 82, 64, 64],
       reserved: [64, 64, 82, 64, 64],
     },
     {
