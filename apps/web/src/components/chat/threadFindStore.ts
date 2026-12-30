@@ -10,6 +10,7 @@ import {
   isMessageWordStartAt,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
+import { createContext, use } from "react";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
@@ -66,10 +67,34 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
   return store;
 }
 
+/** The find of a thread preview, which starts on a search match and leaves the window's alone. */
+export const PreviewThreadFindContext = createContext<typeof useThreadFindStore | null>(null);
+
+export function createPreviewThreadFind(
+  threadKey: string,
+  find: PendingThreadFind,
+): typeof useThreadFindStore {
+  return create<ThreadFindState>(() => ({
+    ...CLOSED_THREAD_FIND,
+    threadKey,
+    query: find.query,
+    start: find.start,
+    navigationId: 1,
+    requestId: 1,
+  }));
+}
+
+/** The find shown here: the surrounding preview's, or the window's. */
+export function useShownThreadFindStore(): typeof useThreadFindStore {
+  const preview = use(PreviewThreadFindContext);
+  const view = useOwnerWindow();
+  return preview ?? threadFindStoreOf(view);
+}
+
 /** The find of the window that shows the thread. */
 function findStoreFor(threadKey: string): typeof useThreadFindStore {
   const threadRef = parseScopedThreadKey(threadKey);
-  const view = threadRef ? threadPopoutWindow(threadRef) : undefined;
+  const view = threadRef ? threadPopoutWindow(rightPanelHostRef(threadRef)) : undefined;
   return view ? threadFindStoreOf(view) : useThreadFindStore;
 }
 
@@ -230,7 +255,7 @@ export function retainThreadFindForRoute(route: {
 
 /** Whether find is open in `thread`, as long as find is available there. */
 export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boolean): boolean {
-  const openThreadKey = useStore(threadFindStoreOf(useOwnerWindow()), (state) => state.threadKey);
+  const openThreadKey = useStore(useShownThreadFindStore(), (state) => state.threadKey);
   return enabled && thread !== null && openThreadKey === scopedThreadKey(thread);
 }
 
