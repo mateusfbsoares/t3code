@@ -25,6 +25,8 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { headerThreadNotices } from "~/headerThreadNotices";
+import { headerNoticeHistory } from "~/headerNoticeHistory";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
@@ -49,6 +51,9 @@ export type ThreadToastData = {
   dismissAfterVisibleMs?: number;
   hideCopyButton?: boolean;
   copyText?: string;
+  placement?: "chat-header";
+  /** Makes the whole header notice clickable. */
+  open?: () => void;
   additionalActions?: ReadonlyArray<{
     id: string;
     props: ComponentPropsWithoutRef<"button">;
@@ -110,7 +115,60 @@ function createBufferedToastManager(): BaseToastManager {
   };
 }
 
-const toastManager = createBufferedToastManager();
+const bufferedToastManager = createBufferedToastManager();
+const headerToastIds = new Map<ToastId, number>();
+const toastManager: BaseToastManager = {
+  ...bufferedToastManager,
+  add(options) {
+    if (options.data?.placement === "chat-header" && typeof options.title === "string") {
+      headerNoticeHistory.record({
+        title: options.title,
+        description: typeof options.description === "string" ? options.description : "",
+        tone: options.type === "success" ? "success" : "warning",
+        ...(options.data.threadRef ? { threadRef: options.data.threadRef } : {}),
+      });
+    }
+    if (
+      options.data?.placement !== "chat-header" ||
+      options.type !== "success" ||
+      typeof options.title !== "string" ||
+      typeof options.description !== "string" ||
+      !headerThreadNotices.hasHost()
+    ) {
+      return bufferedToastManager.add(options);
+    }
+    const timeout = options.timeout ?? 0;
+    const noticeId = headerThreadNotices.add({
+      title: options.title,
+      description: options.description,
+      tone: "success",
+      icon: <CircleCheckIcon aria-hidden className="size-3.5" />,
+      ...(options.actionProps ? { actionProps: options.actionProps } : {}),
+      ...(options.data.open ? { open: options.data.open } : {}),
+      onRemove: () => {
+        if (timer !== undefined) clearTimeout(timer);
+        headerToastIds.delete(toastId);
+        options.onRemove?.();
+      },
+    });
+    const toastId = `chat-header-${noticeId}`;
+    const timer =
+      timeout > 0 ? setTimeout(() => headerThreadNotices.close(noticeId), timeout) : undefined;
+    headerToastIds.set(toastId, noticeId);
+    return toastId;
+  },
+  close(toastId) {
+    const noticeId = toastId === undefined ? undefined : headerToastIds.get(toastId);
+    if (noticeId !== undefined) {
+      headerThreadNotices.close(noticeId);
+      return;
+    }
+    if (toastId === undefined) {
+      for (const id of headerToastIds.values()) headerThreadNotices.close(id);
+    }
+    bufferedToastManager.close(toastId);
+  },
+};
 const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
