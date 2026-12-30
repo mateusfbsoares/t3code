@@ -421,14 +421,21 @@ export function PreviewThread({
       }}
       className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
     >
-      <span className="flex w-full items-start gap-2">
-        {status ? (
-          <span role="img" aria-label={status.label} className={status.className}>
-            <TopStatusIcon icon={status.icon} />
+      {/* Details wrap below the title instead of squeezing it into a narrow column. */}
+      <span className="flex w-full flex-wrap items-start gap-x-2 gap-y-0.5">
+        <span className="flex max-w-full min-w-0 items-start gap-2">
+          {status ? (
+            <span role="img" aria-label={status.label} className={status.className}>
+              <TopStatusIcon icon={status.icon} />
+            </span>
+          ) : null}
+          <span
+            data-testid="sidebar-tab-preview-title"
+            className="min-w-0 wrap-break-word"
+            dir={textDirection(displayTitle) ?? "auto"}
+          >
+            {displayTitle}
           </span>
-        ) : null}
-        <span className="min-w-0 wrap-break-word" dir={textDirection(displayTitle) ?? "auto"}>
-          {displayTitle}
         </span>
         {canEditSnooze ? (
           <SnoozeHoverPicker

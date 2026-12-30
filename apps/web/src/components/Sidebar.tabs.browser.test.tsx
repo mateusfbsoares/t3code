@@ -246,6 +246,40 @@ it("leaves this computer's sleep out of local working time and shows it as idle"
   vi.useRealTimers();
 });
 
+it("keeps a readable title in tab previews when the details are long", async () => {
+  setup();
+  await page.viewport(1753, 957);
+  vi.setSystemTime(NOW);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(environmentId);
+  window.localStorage.setItem(
+    "t3-patches:idle-time:v1",
+    JSON.stringify({ lastMark: NOW, spans: [[NOW - 90 * 60_000, NOW - 30 * 60_000]] }),
+  );
+  window.dispatchEvent(new Event("focus"));
+  const ago = new Date(NOW - 2 * 3_600_000).toISOString();
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("T3 Code local patches > Fixing failed alternate-send patch", {
+      runtime: { ...running.runtime, activeRunId: RunId.make("run") },
+      latestRun: {
+        runId: RunId.make("run"),
+        status: "running",
+        requestedAt: ago,
+        startedAt: ago,
+        completedAt: null,
+      } as NonNullable<EnvironmentThreadShell["latestRun"]>,
+    }),
+  ]);
+  await using screen = await render(ui(304));
+  await screen.getByRole("tab", { name: "Working 1" }).hover();
+  const title = page.getByTestId("sidebar-tab-preview-title");
+  await expect.element(title).toBeVisible();
+  await expect.poll(() => title.element().getBoundingClientRect().width).toBeGreaterThan(300);
+  vi.mocked(usePrimaryEnvironmentId).mockRestore();
+  window.localStorage.removeItem("t3-patches:idle-time:v1");
+  window.dispatchEvent(new Event("focus"));
+  vi.useRealTimers();
+});
+
 it("says when only the inbox is empty", async () => {
   setup();
   vi.mocked(useQuietThreadShells).mockReturnValue([threads[3]!]);
