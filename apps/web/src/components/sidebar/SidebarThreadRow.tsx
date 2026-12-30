@@ -182,6 +182,7 @@ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 import { useThreadLines } from "./threadSummaryStore";
 import { ThreadNotesCount } from "./ThreadNotesCount";
+import { SidebarThreadModelControls } from "./SidebarThreadModelPicker";
 
 // The fields thread rows show. Provider status pushes refresh `checkedAt`,
 // status and auth on every provider; leaving those out keeps each
@@ -1661,6 +1662,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
   const [snoozeHoverOpenRaw, setSnoozeHoverOpen] = useState(false);
   const [notesHoverOpen, setNotesHoverOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // If the turn isn't queued even at zero message age, no clock reading
   // could make it queued. Skip the clock reset and its extra render as the
   // thread streams. Otherwise keep the clock in state so the compiler can't freeze it.
@@ -2162,46 +2164,51 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         return issueBadge;
       case "agents":
         return (
-          <span
-            aria-hidden
-            data-testid="sidebar-thread-model"
-            className="pointer-events-none inline-flex min-w-0 max-w-full shrink items-center gap-1"
-          >
+          <span className="pointer-events-auto inline-flex min-w-0 max-w-full shrink items-center gap-1">
             <ThreadNotesCount
               threadKey={`${thread.environmentId}:${thread.id}`}
               onOpenChange={setNotesHoverOpen}
             />
-            {providerIcon}
-            {resolvedModel.currentLabel ? (
-              <span className="max-w-32 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
-                {resolvedModel.currentLabel}
-              </span>
-            ) : null}
-            {resolvedModel.currentEffort ? (
-              <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
-                {resolvedModel.currentEffort}
-              </span>
-            ) : null}
-            {resolvedModel.nextLabel ? (
-              <>
-                <span className="shrink-0 text-2xs leading-none text-secondary-label/60">→</span>
-                {resolvedModel.nextInstanceId &&
-                resolvedModel.nextInstanceId !== resolvedModel.displayInstanceId ? (
-                  <SidebarProviderSingleIcon
-                    instanceId={resolvedModel.nextInstanceId}
-                    providerEntryByInstanceId={props.providerEntryByInstanceId}
-                  />
-                ) : null}
-                <span className="max-w-24 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
-                  {resolvedModel.nextLabel}
+            <SidebarThreadModelControls
+              thread={thread}
+              resolvedModel={resolvedModel}
+              providerEntryByInstanceId={props.providerEntryByInstanceId}
+              disabled={props.preview}
+              testId="sidebar-thread-model"
+              onOpenChange={setModelPickerOpen}
+            >
+              {providerIcon}
+              {resolvedModel.currentLabel ? (
+                <span className="max-w-32 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
+                  {resolvedModel.currentLabel}
                 </span>
-                {resolvedModel.nextEffort ? (
-                  <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
-                    {resolvedModel.nextEffort}
+              ) : null}
+              {resolvedModel.currentEffort ? (
+                <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
+                  {resolvedModel.currentEffort}
+                </span>
+              ) : null}
+              {resolvedModel.nextLabel ? (
+                <>
+                  <span className="shrink-0 text-2xs leading-none text-secondary-label/60">→</span>
+                  {resolvedModel.nextInstanceId &&
+                  resolvedModel.nextInstanceId !== resolvedModel.displayInstanceId ? (
+                    <SidebarProviderSingleIcon
+                      instanceId={resolvedModel.nextInstanceId}
+                      providerEntryByInstanceId={props.providerEntryByInstanceId}
+                    />
+                  ) : null}
+                  <span className="max-w-24 min-w-0 truncate text-2xs leading-none font-normal text-secondary-label/80">
+                    {resolvedModel.nextLabel}
                   </span>
-                ) : null}
-              </>
-            ) : null}
+                  {resolvedModel.nextEffort ? (
+                    <span className="shrink-0 text-2xs leading-none font-normal text-secondary-label/60">
+                      {resolvedModel.nextEffort}
+                    </span>
+                  ) : null}
+                </>
+              ) : null}
+            </SidebarThreadModelControls>
           </span>
         );
       case "spacer":
@@ -2461,6 +2468,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             snoozeMenuOpen ||
             snoozeHoverOpen ||
             notesHoverOpen ||
+            modelPickerOpen ||
             sortable?.isDragging ||
             props.preview
           }
@@ -2762,7 +2770,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <ThreadHoverCardTrigger
         card={detailsTooltip}
         disabled={
-          isRenaming || snoozeMenuOpen || notesHoverOpen || sortable?.isDragging || props.preview
+          isRenaming ||
+          snoozeMenuOpen ||
+          notesHoverOpen ||
+          modelPickerOpen ||
+          sortable?.isDragging ||
+          props.preview
         }
         render={
           <div

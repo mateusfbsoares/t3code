@@ -8,6 +8,7 @@ import {
   createContext,
   memo,
   startTransition,
+  type ReactElement,
   type ReactNode,
   useContext,
   useEffect,
@@ -120,7 +121,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   disabled?: boolean;
   terminalOpen?: boolean;
   open?: boolean;
+  popupSide?: "top" | "bottom" | "left" | "right";
   popupAlign?: "start" | "end";
+  customTrigger?: ReactElement;
   triggerClassName?: string;
   triggerLabel?: string;
   /** The setting this model is for; screen readers hear it before the model. */
@@ -470,145 +473,149 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         if (open && docked && target) openTarget(target);
       }}
     >
-      <PopoverTrigger
-        onPointerEnter={(event) => {
-          if (
-            canPrepare &&
-            preparation === "idle" &&
-            event.buttons === 0 &&
-            event.pointerType === "mouse"
-          ) {
-            preparePicker();
-          }
-        }}
-        onPointerLeave={() => {
-          if (docked && preparation !== "done") setPreparation("idle");
-        }}
-        onPointerDown={(event) => {
-          openedOnPress.current =
-            docked &&
-            !isMenuOpen &&
-            !props.disabled &&
-            event.pointerType === "mouse" &&
-            event.button === 0 &&
-            // Virtual clicks can send a mouse pointerdown without a physical press.
-            event.buttons === 1 &&
-            event.pressure > 0 &&
-            !event.ctrlKey;
-          if (!openedOnPress.current) return;
-          // In a short window the popup opens under the cursor, and a release there would pick a model.
-          event.currentTarget.setPointerCapture(event.pointerId);
-          // Let the search field take focus without an intervening focus on the trigger.
-          event.preventDefault();
-          setIsMenuOpen(true);
-        }}
-        onClick={(event) => {
-          // Ignore the release of the opening mouse press, but keep keyboard and shortcut clicks.
-          if (event.detail > 0 && openedOnPress.current) {
-            openedOnPress.current = false;
+      {props.customTrigger ? (
+        <PopoverTrigger render={props.customTrigger} />
+      ) : (
+        <PopoverTrigger
+          onPointerEnter={(event) => {
+            if (
+              canPrepare &&
+              preparation === "idle" &&
+              event.buttons === 0 &&
+              event.pointerType === "mouse"
+            ) {
+              preparePicker();
+            }
+          }}
+          onPointerLeave={() => {
+            if (docked && preparation !== "done") setPreparation("idle");
+          }}
+          onPointerDown={(event) => {
+            openedOnPress.current =
+              docked &&
+              !isMenuOpen &&
+              !props.disabled &&
+              event.pointerType === "mouse" &&
+              event.button === 0 &&
+              // Virtual clicks can send a mouse pointerdown without a physical press.
+              event.buttons === 1 &&
+              event.pressure > 0 &&
+              !event.ctrlKey;
+            if (!openedOnPress.current) return;
+            // In a short window the popup opens under the cursor, and a release there would pick a model.
+            event.currentTarget.setPointerCapture(event.pointerId);
+            // Let the search field take focus without an intervening focus on the trigger.
+            event.preventDefault();
+            setIsMenuOpen(true);
+          }}
+          onClick={(event) => {
+            // Ignore the release of the opening mouse press, but keep keyboard and shortcut clicks.
+            if (event.detail > 0 && openedOnPress.current) {
+              openedOnPress.current = false;
+              event.preventBaseUIHandler();
+              return;
+            }
+            if (!isMenuOpen || !docked) return;
+            const target = takeOpenTarget(triggerRef.current);
+            if (!target) return;
+            // A shortcut aimed at the open picker moves within it instead of closing it.
             event.preventBaseUIHandler();
-            return;
+            openTarget(target);
+          }}
+          render={
+            <ComposerControl
+              ref={triggerRef}
+              aria-label={[
+                props.settingLabel
+                  ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
+                  : chosenLabel,
+                props.triggerDetail,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              size={size}
+              data-chat-provider-model-picker="true"
+              data-composer-shortcut={props.triggerShortcuts}
+              className={cn(
+                "min-w-0 shrink justify-between whitespace-nowrap",
+                props.compact
+                  ? "max-w-42 shrink-0"
+                  : !props.isComposerOwned && "max-w-48 sm:max-w-56",
+                props.triggerClassName,
+              )}
+              disabled={props.disabled}
+            />
           }
-          if (!isMenuOpen || !docked) return;
-          const target = takeOpenTarget(triggerRef.current);
-          if (!target) return;
-          // A shortcut aimed at the open picker moves within it instead of closing it.
-          event.preventBaseUIHandler();
-          openTarget(target);
-        }}
-        render={
-          <ComposerControl
-            ref={triggerRef}
-            aria-label={[
-              props.settingLabel
-                ? gt`${{ label: props.settingLabel }}: ${{ value: chosenLabel }}`
-                : chosenLabel,
-              props.triggerDetail,
-            ]
-              .filter(Boolean)
-              .join(", ")}
-            size={size}
-            data-chat-provider-model-picker="true"
-            data-composer-shortcut={props.triggerShortcuts}
-            className={cn(
-              "min-w-0 shrink justify-between whitespace-nowrap",
-              props.compact
-                ? "max-w-42 shrink-0"
-                : !props.isComposerOwned && "max-w-48 sm:max-w-56",
-              props.triggerClassName,
-            )}
-            disabled={props.disabled}
-          />
-        }
-      >
-        <span
-          className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
         >
-          {selectedEntries && props.triggerLabel === undefined ? (
-            <span
-              data-chat-provider-model-picker-icon
-              className="flex shrink-0 items-center -space-x-1"
-              aria-hidden="true"
-            >
-              {selectedEntries
-                .slice(0, 3)
-                .map((selection) =>
-                  selection.entry ? (
-                    <ProviderInstanceIcon
-                      key={`${selection.instanceId}:${selection.model}`}
-                      driverKind={selection.entry.driverKind}
-                      displayName={selection.entry.displayName}
-                      accentColor={selection.entry.accentColor}
-                      acpRegistryAgentId={selection.entry.acpRegistryAgentId}
-                      acpRegistryIconUrl={selection.entry.acpRegistryIconUrl}
-                      className="size-4 rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
-                      iconClassName="size-4"
-                    />
-                  ) : null,
-                )}
-              {selectedEntries.length > 3 ? (
-                <span className="relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))">
-                  +{selectedEntries.length - 3}
-                </span>
-              ) : null}
-            </span>
-          ) : activeEntry && props.triggerLabel === undefined ? (
-            // Narrow compacted composers hide the provider icon before truncating the name.
-            <span data-chat-provider-model-picker-icon className="contents">
-              <ProviderInstanceIcon
-                driverKind={activeEntry.driverKind}
-                displayName={activeEntry.displayName}
-                accentColor={activeEntry.accentColor}
-                acpRegistryAgentId={activeEntry.acpRegistryAgentId}
-                acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
-                showBadge={showInstanceBadge}
-                badgeText={instanceBadgeText}
-                className="h-4"
-                size="compact"
-                // The control's -mx-0.5 on SVGs would let the tab cover more of the logo.
-                iconClassName={cn("size-4 mx-0!", props.activeProviderIconClassName)}
-                indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
-              />
-            </span>
-          ) : null}
-          {props.isComposerOwned ? (
-            <span {...triggerTextProps}>{triggerText}</span>
-          ) : (
-            <SharedTooltipTrigger
-              render={<span {...triggerTextProps} />}
-              label={triggerTooltipContent}
-            >
-              {triggerText}
-            </SharedTooltipTrigger>
-          )}
-          {props.triggerSuffix}
-          {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
-            <Badge variant="outline" size="sm">
-              <T context="badge on a model that cannot be selected">Unavailable</T>
-            </Badge>
-          ) : null}
-        </span>
-      </PopoverTrigger>
+          <span
+            className={cn("flex min-w-0 flex-1 items-center", size === "xs" ? "gap-1" : "gap-1.5")}
+          >
+            {selectedEntries && props.triggerLabel === undefined ? (
+              <span
+                data-chat-provider-model-picker-icon
+                className="flex shrink-0 items-center -space-x-1"
+                aria-hidden="true"
+              >
+                {selectedEntries
+                  .slice(0, 3)
+                  .map((selection) =>
+                    selection.entry ? (
+                      <ProviderInstanceIcon
+                        key={`${selection.instanceId}:${selection.model}`}
+                        driverKind={selection.entry.driverKind}
+                        displayName={selection.entry.displayName}
+                        accentColor={selection.entry.accentColor}
+                        acpRegistryAgentId={selection.entry.acpRegistryAgentId}
+                        acpRegistryIconUrl={selection.entry.acpRegistryIconUrl}
+                        className="size-4 rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
+                        iconClassName="size-4"
+                      />
+                    ) : null,
+                  )}
+                {selectedEntries.length > 3 ? (
+                  <span className="relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))">
+                    +{selectedEntries.length - 3}
+                  </span>
+                ) : null}
+              </span>
+            ) : activeEntry && props.triggerLabel === undefined ? (
+              // Narrow compacted composers hide the provider icon before truncating the name.
+              <span data-chat-provider-model-picker-icon className="contents">
+                <ProviderInstanceIcon
+                  driverKind={activeEntry.driverKind}
+                  displayName={activeEntry.displayName}
+                  accentColor={activeEntry.accentColor}
+                  acpRegistryAgentId={activeEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                  showBadge={showInstanceBadge}
+                  badgeText={instanceBadgeText}
+                  className="h-4"
+                  size="compact"
+                  // The control's -mx-0.5 on SVGs would let the tab cover more of the logo.
+                  iconClassName={cn("size-4 mx-0!", props.activeProviderIconClassName)}
+                  indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
+                />
+              </span>
+            ) : null}
+            {props.isComposerOwned ? (
+              <span {...triggerTextProps}>{triggerText}</span>
+            ) : (
+              <SharedTooltipTrigger
+                render={<span {...triggerTextProps} />}
+                label={triggerTooltipContent}
+              >
+                {triggerText}
+              </SharedTooltipTrigger>
+            )}
+            {props.triggerSuffix}
+            {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
+              <Badge variant="outline" size="sm">
+                <T context="badge on a model that cannot be selected">Unavailable</T>
+              </Badge>
+            ) : null}
+          </span>
+        </PopoverTrigger>
+      )}
       <PopoverPopup
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         aria-label={gt`Choose model`}
@@ -625,8 +632,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
         {...(docked
-          ? { side: "top" as const, collisionAvoidance: { side: "shift", align: "shift" } as const }
-          : {})}
+          ? {
+              side: props.popupSide ?? ("top" as const),
+              collisionAvoidance: { side: "shift", align: "shift" } as const,
+            }
+          : props.popupSide
+            ? { side: props.popupSide }
+            : {})}
         className={cn(
           "before:hidden",
           // Keep Floating UI's placement updates from restyling every model and effort row.

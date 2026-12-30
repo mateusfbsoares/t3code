@@ -7,6 +7,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
+import { isModelPickerOpen } from "../modelPickerVisibility";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -3380,7 +3381,8 @@ export default function ChatView(props: ChatViewProps) {
       previewOpen: previewPanelOpen,
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
-      modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
+      modelPickerOpen:
+        (composerRef.current?.isModelPickerOpen() ?? false) || isModelPickerOpen(ownerDocument),
       composerFocus:
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
