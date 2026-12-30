@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { getTimelinePageScrollKey } from "./pageScrollController";
+import { createPageScrollController, getTimelinePageScrollKey } from "./pageScrollController";
 
 describe("page scroll helpers", () => {
   const composerPageScrollEvent = (
@@ -63,5 +63,35 @@ describe("page scroll helpers", () => {
     expect(
       getTimelinePageScrollKey(composerPageScrollEvent({ scrollHeight: 600, scrollTop: 400 })),
     ).toBe("PageDown");
+  });
+});
+
+describe("step scroll", () => {
+  test("moves a share of a page per press", () => {
+    const container = {
+      clientHeight: 536,
+      scrollHeight: 5000,
+      scrollTop: 1000,
+      getBoundingClientRect: () => ({ height: 536 }),
+    };
+    const controller = createPageScrollController({
+      getContainer: () => container,
+      getScrollPaddingBottomPx: () => 0,
+      distanceFactor: 0.25,
+      env: {
+        now: () => 0,
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame: () => {},
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        prefersReducedMotion: () => true,
+      },
+    });
+    // A page is the height minus the 36px alignment offset: 500px, so a quarter is 125px.
+    controller.handleKeyDown("PageDown");
+    expect(container.scrollTop).toBe(1125);
+    controller.releaseActiveKey();
+    controller.handleKeyDown("PageUp");
+    expect(container.scrollTop).toBe(1000);
   });
 });

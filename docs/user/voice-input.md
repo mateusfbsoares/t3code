@@ -2,6 +2,8 @@
 
 Press the microphone or `mod+shift+d` on web or desktop. **Stop** lets you review the draft. **Send** finishes and submits immediately. Escape discards. Browser recording needs HTTPS or localhost. Use desktop for remote HTTP hosts.
 
+On web and desktop, a dictation cut short by quitting, a crash or a lost connection is kept. T3 Code goes back to that draft or citation comment, adds the transcript and starts recording again. After more than 10 minutes, a tab above the composer offers **Recover** or **Dismiss** instead. To always be asked, turn off **Settings → Voice → Continue unfinished dictations automatically**. The audio stays on your device for up to 7 days, until its text is in the draft or you dismiss it. To stop saving it, turn off **Settings → Voice → Keep unfinished dictations**.
+
 ## Choose where audio goes
 
 Open **Settings → Voice → Transcribe with** (**Transcribe on** on mobile).

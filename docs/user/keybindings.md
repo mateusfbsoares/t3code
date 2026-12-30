@@ -12,6 +12,10 @@ On web and desktop, `F6` and `Shift+F6` cycle workspace or Settings areas. Add `
 
 `mod+f` searches the focused thread, diff, PDF or desktop browser page. Only loaded diff files are searched. `mod+shift+c` copies the open PR URL or thread link. `mod+shift+k` copies the PR number.
 
+With reply text selected, `mod+alt+c` (`chat.askInSideChat`), and `mod+shift+s` once `thread.settle` uses another key, opens a side chat quoting it.
+
+`mod+shift+r` (`chat.readFromHere`) reads a reply aloud from the selected text, or from the word closest to the mouse. Press it again to read from somewhere else and `Escape` to stop. In the desktop app, `F5` reloads the window.
+
 Set **Settings → Chat → Send shortcut** for Enter. Shift+Enter inserts a newline. See [queueing and steering](./composer.md#send-while-the-agent-is-working).
 
 ## Hardware keyboards on iPad and Android
