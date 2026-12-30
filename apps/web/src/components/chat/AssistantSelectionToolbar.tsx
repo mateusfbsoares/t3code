@@ -10,9 +10,11 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -22,6 +24,9 @@ import {
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
+import { useClientSettings } from "~/hooks/useSettings";
+import { distanceToRect, lastPointer, type Point, trackPointer } from "~/lib/lastPointer";
+import { markReadAloudStart, nearestSpokenWord } from "~/speech/readAloudHighlight";
 import {
   intersectSelectionRects,
   isSelectionRectVisible,
@@ -31,10 +36,18 @@ import {
   selectionClipRects,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { findSelectionActionsSlot, isInSelectionActionsSlot } from "~/lib/selectionActionsSlot";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { AssistantSelectionMenu } from "./AssistantSelectionMenu";
 import { usePortalContainer } from "../ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+
+/** Reads the highlighted reply text on demand, also while the toolbar itself is not showing. */
+export type CitableSelectionHandle = {
+  /** The highlighted text, or null when nothing citable is highlighted on screen. */
+  read: () => { citation: AssistantCitation; sourceAnchor: AssistantCitationSourceAnchor } | null;
+  clear: () => void;
+};
 
 export function AssistantSelectionToolbar({
   viewport,
@@ -44,6 +57,7 @@ export function AssistantSelectionToolbar({
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
+  citableSelectionRef,
 }: {
   viewport: HTMLElement | null;
   isWorking: boolean;
@@ -57,6 +71,7 @@ export function AssistantSelectionToolbar({
     readonly canRead: (messageId: MessageId) => boolean;
     readonly read: (messageId: MessageId, node: Node, offset: number) => void;
   };
+  citableSelectionRef?: Ref<CitableSelectionHandle> | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
@@ -74,6 +89,36 @@ export function AssistantSelectionToolbar({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
+  useImperativeHandle(citableSelectionRef, () => ({
+    read: () => {
+      if (!viewport || hiddenThread) return null;
+      const captured = captureAssistantTextSelection(viewport, view.getSelection());
+      const messageId = captured?.source.dataset.assistantCitationSource;
+      if (
+        !captured ||
+        !messageId ||
+        !isSelectionRectVisible(captured.range.getBoundingClientRect(), [
+          viewport.getBoundingClientRect(),
+        ])
+      ) {
+        return null;
+      }
+      return {
+        citation: {
+          version: 1,
+          ...threadRef,
+          messageId: MessageId.make(messageId),
+          ...captured.selector,
+        },
+        sourceAnchor: { source: captured.source, range: captured.range, viewport },
+      };
+    },
+    clear: () => {
+      view.getSelection()?.removeAllRanges();
+      actionsRef.current?.cancel();
+      setSelection(null);
+    },
+  }));
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const toolbar = toolbarRef.current;
     if (!toolbar || event.isComposing || event.defaultPrevented) return;
@@ -115,7 +160,7 @@ export function AssistantSelectionToolbar({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and places it beside the selection before paint; its size follows the actions shown
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
+    if (!toolbar || !selection || isInSelectionActionsSlot(toolbar)) return;
     const viewport = { width: view.innerWidth, height: view.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
@@ -129,6 +174,59 @@ export function AssistantSelectionToolbar({
     toolbar.style.left = `${position.x}px`;
     toolbar.style.top = `${position.y}px`;
   });
+
+  const skipCodeBlocks = useClientSettings((settings) => settings.readAloud.skipCodeBlocks);
+  const handleReadShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!viewport || !readFromHere || event.isComposing || event.defaultPrevented) return;
+    const context = getShortcutContext?.(event.target) ?? {
+      editableFocus: isEditableFocused(event.target),
+    };
+    if (resolveShortcutCommand(event, keybindings, { context }) !== "chat.readFromHere") return;
+    const pointer = lastPointer(view);
+    // The main chat and a side chat both listen. The selection picks one, or else the mouse.
+    if (readingViewport(view, pointer) !== viewport) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    const selected = captureAssistantTextSelection(viewport, view.getSelection());
+    const selectedId = selected?.source.dataset.assistantCitationSource;
+    if (selected && selectedId && readFromHere.canRead(MessageId.make(selectedId))) {
+      const { startContainer, startOffset } = selected.range;
+      readFromHere.read(MessageId.make(selectedId), startContainer, startOffset);
+      markReadAloudStart(startContainer, startOffset);
+      view.getSelection()?.removeAllRanges();
+      actionsRef.current?.cancel();
+      setSelection(null);
+      return;
+    }
+    const readable = [
+      ...viewport.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+    ].filter((source) =>
+      readFromHere.canRead(MessageId.make(source.dataset.assistantCitationSource!)),
+    );
+    const bounds = viewport.getBoundingClientRect();
+    const word = nearestSpokenWord(
+      readable,
+      bounds,
+      pointer ?? { x: bounds.left, y: bounds.top },
+      skipCodeBlocks,
+    );
+    if (!word) return;
+    readFromHere.read(
+      MessageId.make(word.source.dataset.assistantCitationSource!),
+      word.node,
+      word.offset,
+    );
+    markReadAloudStart(word.node, word.offset);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document keydown while this timeline is on screen
+  useEffect(() => {
+    if (hiddenThread) return;
+    trackPointer(view);
+    const doc = view.document;
+    doc.addEventListener("keydown", handleReadShortcut, true);
+    return () => doc.removeEventListener("keydown", handleReadShortcut, true);
+  }, [hiddenThread, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
   useEffect(() => {
@@ -237,8 +335,11 @@ export function AssistantSelectionToolbar({
     setSelection(null);
   };
   const cite = (event: MouseEvent<HTMLButtonElement>) => {
-    if (tooLong || !onCite?.(selection.citation, withCiteClick(selection.sourceAnchor, event)))
-      return false;
+    // Keep the comment beside the selection when Cite was clicked in the header.
+    const sourceAnchor = isInSelectionActionsSlot(event.currentTarget)
+      ? selection.sourceAnchor
+      : withCiteClick(selection.sourceAnchor, event);
+    if (tooLong || !onCite?.(selection.citation, sourceAnchor)) return false;
     view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
@@ -257,9 +358,11 @@ export function AssistantSelectionToolbar({
     dismiss();
   };
   if (!onCite && !onAskInSideChat && !readable) return null;
+  const slot = viewport && findSelectionActionsSlot(viewport);
   return createPortal(
     <AssistantSelectionMenu
       ref={toolbarRef}
+      headerSlot={slot}
       citeButtonRef={citeButtonRef}
       tooLong={tooLong}
       onCite={onCite && cite}
@@ -267,6 +370,19 @@ export function AssistantSelectionToolbar({
       onRead={readable ? read : undefined}
       dismiss={dismiss}
     />,
-    portalContainer ?? document.body,
+    slot ?? portalContainer ?? document.body,
   );
+}
+
+/** The visible timeline that holds the selection, or else the one at or nearest to the mouse. */
+function readingViewport(view: Window, pointer: Point | null) {
+  const viewports = [
+    ...view.document.querySelectorAll<HTMLElement>("[data-assistant-citation-viewport]"),
+  ].filter((element) => element.checkVisibility({ visibilityProperty: true }));
+  const selection = view.getSelection();
+  const selected = viewports.find((element) => captureAssistantTextSelection(element, selection));
+  if (selected || !pointer) return selected ?? viewports[0];
+  const distance = (element: HTMLElement) =>
+    distanceToRect(pointer, element.getBoundingClientRect());
+  return viewports.toSorted((a, b) => distance(a) - distance(b))[0];
 }

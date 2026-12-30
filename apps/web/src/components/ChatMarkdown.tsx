@@ -1217,7 +1217,12 @@ function useChatMarkdownState(
       return;
     }
     const openAt = (path: string) =>
-      openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
+      openFileLink(
+        threadRef,
+        resolvePanelFilePath(threadRef, path, cwd),
+        fileLinkMeta.line,
+        fileLinkMeta.endLine === undefined ? undefined : { endLine: fileLinkMeta.endLine },
+      );
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
