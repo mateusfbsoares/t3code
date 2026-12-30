@@ -11,10 +11,11 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { useDeskNowItems, useNowThreadsStore } from "~/nowThreadsStore";
 import { pinThreadTab, usePinnedThreadTabsStore } from "~/pinnedThreadTabsStore";
+import { SidebarThreadHoverPreviewPortal } from "./SidebarThreadHoverPreview";
 import { render } from "../../../test/render";
 import { PinnedThreadTabs } from "./PinnedThreadTabs";
 
@@ -24,6 +25,12 @@ vi.mock("../../state/entities", async (importOriginal) => ({
   useThreadShell: (ref: { threadId: string } | null) => shells.get(ref?.threadId ?? "") ?? null,
   useThreadRefs: () =>
     ["thread-0", "thread-1"].map((threadId) => ({ environmentId: "environment", threadId })),
+}));
+
+vi.mock("./ThreadPreviewChat", () => ({
+  ThreadPreviewChat: ({ threadRef }: { threadRef: { threadId: string } }) => (
+    <div>Preview of {threadRef.threadId}</div>
+  ),
 }));
 
 function pinTabs(count: number) {
@@ -208,4 +215,37 @@ it("shows Now threads first with their countdown, once each", async () => {
   );
   useNowThreadsStore.setState({ entries: [] });
   useDeskNowItems.setState({ items: [] });
+});
+
+it("previews a Now thread beside the sidebar while Ctrl is held", async () => {
+  // The preview needs room to the right of the sidebar.
+  await page.viewport(1400, 900);
+  pinTabs(0);
+  vi.spyOn(window, "fetch").mockRejectedValue(new Error("no service in tests"));
+  useDeskNowItems.setState({ items: [] });
+  useNowThreadsStore.setState({
+    entries: [{ threadId: "thread-1", until: null, reason: "", addedAt: "2026-12-26T00:00:00Z" }],
+  });
+  await using _tabs = await render(
+    <>
+      <div data-slot="sidebar-container" style={{ display: "flex", width: 300, height: 72 }}>
+        <div style={{ display: "flex", width: 160 }}>
+          <PinnedThreadTabs onBackdrop={false} />
+        </div>
+      </div>
+      <SidebarThreadHoverPreviewPortal />
+    </>,
+  );
+  const preview = page.getByTestId("sidebar-thread-hover-preview");
+  await page.getByRole("button", { name: /^Open Now thread/ }).hover();
+  expect(preview.elements()).toHaveLength(0);
+  await userEvent.keyboard("{Control>}");
+  await expect.element(preview).toHaveTextContent("Preview of thread-1");
+  const sidebar = document.querySelector('[data-slot="sidebar-container"]')!;
+  expect(preview.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    sidebar.getBoundingClientRect().right,
+  );
+  await userEvent.keyboard("{/Control}");
+  await vi.waitFor(() => expect(preview.elements()).toHaveLength(0));
+  useNowThreadsStore.setState({ entries: [] });
 });

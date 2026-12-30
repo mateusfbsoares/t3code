@@ -7,6 +7,7 @@ import { useGT } from "gt-react";
 import { InboxIcon, PinIcon, TriangleAlertIcon, XIcon, ZapIcon } from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
   useState,
@@ -37,6 +38,11 @@ import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  closeSidebarThreadHoverPreview,
+  leaveSidebarThreadHoverPreview,
+  openSidebarThreadHoverPreview,
+} from "./SidebarThreadHoverPreview";
 import { resolveSidebarThreadStatus, TopStatusIcon } from "./SidebarThreadRow";
 
 /** Minimum width per tab when there are several columns. */
@@ -205,8 +211,23 @@ function NowThreadTabButton({
   const { level, label } = nowBadge(entry.until, time);
   if (level === "later") return null;
   const removeLabel = gt`Remove from Now`;
+  // The same preview as a sidebar row, placed beside the sidebar so it does not cover it.
+  const openPreview = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const tab = event.currentTarget;
+    const rect = tab.getBoundingClientRect();
+    const sidebar = tab.closest('[data-slot="sidebar-container"]')?.getBoundingClientRect();
+    openSidebarThreadHoverPreview({
+      threadRef,
+      row: tab,
+      anchorRight: sidebar?.right ?? rect.right,
+      anchorTop: rect.top,
+      onOpenThread: onActivate,
+    });
+  };
   return (
     <div
+      onPointerEnter={openPreview}
+      onPointerLeave={leaveSidebarThreadHoverPreview}
       className="group/pinned-tab relative flex h-4 min-w-0 items-center [-webkit-app-region:no-drag]"
       data-active={active ? "true" : undefined}
       data-now-thread-tab={level}
@@ -221,8 +242,14 @@ function NowThreadTabButton({
               "flex h-full w-full min-w-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-left text-3xs leading-none outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               NOW_TAB_CLASS[level],
             )}
-            onClick={onActivate}
-            onContextMenu={(event) => void showNowTabMenu(event, entry.threadId, removeLabel)}
+            onClick={() => {
+              closeSidebarThreadHoverPreview();
+              onActivate();
+            }}
+            onContextMenu={(event) => {
+              closeSidebarThreadHoverPreview();
+              void showNowTabMenu(event, entry.threadId, removeLabel);
+            }}
           />
         }
         label={entry.reason ? `${title} · ${entry.reason}` : title}
