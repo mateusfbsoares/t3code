@@ -44,7 +44,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -68,6 +68,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
@@ -165,6 +166,155 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       return actual.prepareImageForAttachment(...args);
     },
   };
+});
+
+import {
+  stripUiContextFromPrompt,
+  uiContextTracker,
+  uiContextWriter,
+} from "~/lib/uiContextTracker";
+
+// Official tests check exact messages and attachments, so typing in them records no UI context.
+// Patch checks record context, so they answer the local writer here instead of reaching it.
+let uiContextWrites: string[] = [];
+beforeEach(({ task }) => {
+  if (task.name.startsWith("patch gate")) {
+    uiContextWrites = [];
+    const writer = vi.spyOn(uiContextWriter, "send").mockImplementation(async (body) => {
+      uiContextWrites.push(body);
+      return new Response(null, { status: 204 });
+    });
+    return () => writer.mockRestore();
+  }
+  const recording = vi.spyOn(uiContextTracker, "peekFormattedContext").mockReturnValue(null);
+  return () => recording.mockRestore();
+});
+
+it("patch gate observes real draft updates and clearing", async () => {
+  using _environment = installFakeEnvironment([]);
+  await using _app = await openApp("/");
+  const store = useComposerDraftStore.getState();
+  const draft = DraftId.make("patch-draft");
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+    threadId: ThreadId.make("patch-thread"),
+  });
+  expect(uiContextTracker.isActive()).toBe(false);
+  store.setPrompt(draft, "abc");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.setPrompt(draft, "abcdef");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.clearComposerContent(draft);
+  expect(uiContextTracker.isActive()).toBe(false);
+});
+
+it.each(["start", "peekFormattedContext"] as const)(
+  "patch gate survives %s failure",
+  async (method) => {
+    const thread = threadWithHistory("patch-fault", 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    using fault = vi.spyOn(uiContextTracker, method).mockImplementation(() => {
+      throw new Error("private diagnostic sentinel");
+    });
+    const store = useComposerDraftStore.getState();
+    if (method === "start") {
+      const draft = DraftId.make("fault-draft");
+      store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+        threadId: ThreadId.make("fault-thread"),
+      });
+      store.setPrompt(draft, "first");
+      expect(fault).toHaveBeenCalledTimes(1);
+      store.clearComposerContent(draft);
+    }
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await userEvent.keyboard("ac{ArrowLeft}b{Enter}");
+    await vi.waitFor(() =>
+      expect(
+        dispatchedCommands().flatMap((command) =>
+          command.type === "message.dispatch" ? [command.text] : [],
+        ),
+      ).toEqual(["abc"]),
+    );
+    expect(fault).toHaveBeenCalledTimes(1);
+    const incident = localStorage.getItem("t3-patches:last-ui-context-incident");
+    expect(incident).toContain(method === "start" ? "draft update" : "formatting");
+    expect(incident).not.toContain("private diagnostic sentinel");
+  },
+);
+
+it("patch gate sends UI context to the local writer, not the message", async () => {
+  const thread = threadWithHistory("patch-writer", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("abc{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "abc" }),
+    ),
+  );
+  const dispatched = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  expect(JSON.stringify(dispatched)).not.toContain("t3-ui-context");
+  expect(uiContextWrites).toHaveLength(1);
+  expect(JSON.parse(uiContextWrites[0] ?? "")).toMatchObject({
+    threadId: thread.id,
+    prompt: "abc",
+    context: expect.stringContaining("<t3_ui_context>"),
+  });
+});
+
+it("patch gate records pointer gestures with the layout regions", async () => {
+  const thread = threadWithHistory("patch-gesture", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("ab");
+  const area = document
+    .querySelector('[data-workspace-area="conversation"]')!
+    .getBoundingClientRect();
+  const cx = area.left + area.width / 2;
+  const cy = area.top + area.height / 3;
+  for (let i = 0; i <= 48; i++) {
+    const angle = (i / 24) * 2 * Math.PI;
+    const x = cx + 50 * Math.cos(angle);
+    const y = cy + 50 * Math.sin(angle);
+    (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const context = JSON.parse(uiContextWrites[0] ?? "").context as string;
+  expect(context).toMatch(/Layout \(window \d+x\d+, x,y px from top-left\): .*composer .*timeline/);
+  expect(context).toMatch(/circled 2x (counter)?clockwise over .*centered in timeline/);
+  expect(context).toMatch(/rested until send \d+\.\ds at .* timeline/);
+});
+
+it("patch gate sends UI context for /side under the new side chat id", async () => {
+  const thread = threadWithHistory("patch-side-ui", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side check here{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const written = JSON.parse(uiContextWrites[0] ?? "") as {
+    threadId: string;
+    prompt: string;
+    context: string;
+  };
+  expect(written.threadId).not.toBe(thread.id);
+  expect(written.prompt).toBe("check here");
+  expect(written.context).toContain("<t3_ui_context>");
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
@@ -791,12 +941,13 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer dismisses usage limits before stopping the turn", async () => {
+it("Escape dismisses usage limits before leaving a working thread without stopping it", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
     providers: [
       {
         ...CODEX_PROVIDER,
@@ -807,7 +958,9 @@ it("Escape in the empty composer dismisses usage limits before stopping the turn
       },
     ],
   });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
@@ -823,16 +976,32 @@ it("Escape in the empty composer dismisses usage limits before stopping the turn
 
   await userEvent.keyboard("{Escape}");
 
-  await vi.waitFor(() =>
-    expect(dispatchedCommands()).toContainEqual(
-      expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
-    ),
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(dispatchedCommands().map((command) => command.type)).not.toContainEqual(
+    expect.stringMatching(/^(thread\.stop|run\.interrupt)$/),
   );
-  // The accepted interrupt's events never arrive, so the run stays active, as it does while
-  // the provider is still stopping.
-  await expect
-    .element(page.getByRole("button", { name: "Stopping" }), { timeout: 2_000 })
-    .toBeDisabled();
+});
+
+it("Escape on an idle thread leaves it for a new thread without a project", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("leave-idle", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    scratchWorkspaceRoot: "/workspace/scratch",
+  });
+  const openScratch = vi.fn(() => Effect.succeed({ projectId: PROJECT_ID }));
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, openScratch);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const currentRow = () => document.querySelector('[data-sidebar-row][aria-current="page"]');
+  await vi.waitFor(() => expect(currentRow()).not.toBe(null));
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() => expect(app.router.history.location.pathname).toMatch(/^\/draft\//));
+  expect(openScratch).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(currentRow()).toBe(null));
+  expect(document.activeElement?.closest("[data-sidebar-row]") ?? null).toBe(null);
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {
@@ -947,7 +1116,7 @@ it("/fork from the command menu leaves a draft with an image alone, as sending /
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
 });
 
-it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
+it("/side in a thread pop-out starts a side chat in the pop-out's panel", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
@@ -965,14 +1134,14 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   });
   send.click();
 
-  // The text once went to the thread as an ordinary message.
   await vi.waitFor(() =>
-    expect(`${document.body.textContent}${popout.body.textContent}`).toContain(
-      "Side chat not started",
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "what is this?" }),
     ),
   );
-  expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
-  expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+  expect(dispatchedCommands().map((sent) => sent.type)).toContain("thread.fork");
+  await vi.waitFor(() => expect(popout.querySelector("[data-side-chat-pane]")).not.toBeNull());
+  expect(readComposerDraftPrompt(threadRef)).toBe("");
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {
@@ -1479,6 +1648,98 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await expect.element(editor).toHaveFocus();
 });
 
+it.each(["row click", "keyboard"] as const)(
+  "returning to a thread focuses the chat that had focus before leaving by %s",
+  async (leaveBy) => {
+    await page.viewport(1400, 900);
+    const slug = leaveBy.replaceAll(" ", "-");
+    const parent = threadWithHistory(`return-parent-${slug}`, 1);
+    const sideChat = { ...threadWithHistory(`return-side-${slug}`, 1), sideChatOf: parent.id };
+    const other = threadWithHistory(`return-other-${slug}`, 1);
+    using _environment = installFakeEnvironment([parent, sideChat, other]);
+    using focus = new DisposableStack();
+    await using app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`, (router) => {
+      // The app starts this outside AppRoot.
+      focus.defer(startWorkspaceFocus(router));
+    });
+    const { router } = app;
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    act(() =>
+      useRightPanelStore
+        .getState()
+        .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+    );
+    await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+    const open = async (threadId: ThreadId) => {
+      if (leaveBy === "row click") {
+        const key = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, threadId));
+        await userEvent.click(
+          document.querySelector(`[role="button"][data-sidebar-row="${key}"]`)!,
+        );
+      } else {
+        // A shortcut leaves focus in the chat until it unmounts.
+        await router.navigate({ to: `/${ENVIRONMENT_ID}/${threadId}` });
+      }
+      await expect.element(page.getByText(`Answer 0 for ${threadId}.`)).toBeVisible();
+    };
+    const mainEditor = page.getByRole("textbox", { name: `Message ${parent.title}`, exact: true });
+    const sideEditor = page.getByRole("textbox", {
+      name: `Message ${sideChat.title}`,
+      exact: true,
+    });
+    const otherEditor = page.getByRole("textbox", { name: `Message ${other.title}`, exact: true });
+
+    for (const editor of [sideEditor, mainEditor, sideEditor]) {
+      await userEvent.click(editor);
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(editor).toHaveFocus();
+    }
+
+    // Reading the side chat counts too, and so does a second trip without touching it.
+    await userEvent.click(page.getByText(`Answer 0 for ${sideChat.id}.`));
+    for (let trip = 0; trip < 2; trip += 1) {
+      await open(other.id);
+      await expect.element(otherEditor).toHaveFocus();
+      await open(parent.id);
+      await expect.element(sideEditor).toHaveFocus();
+    }
+
+    // A side chat closed meanwhile leaves the main chat's composer.
+    await open(other.id);
+    act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, parent.id)));
+    await open(parent.id);
+    await expect.element(mainEditor).toHaveFocus();
+  },
+);
+
+it("restores focus to the side chat after a reload or restart", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("return-reload-parent", 1);
+  const sideChat = { ...threadWithHistory("return-reload-side", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const parentKey = scopedThreadKey(parentRef);
+  window.localStorage.setItem(
+    "t3-patches:side-chat-focus",
+    JSON.stringify({ [parentKey]: { sideChatId: sideChat.id } }),
+  );
+  using _environment = installFakeEnvironment([parent, sideChat]);
+  act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+  using focus = new DisposableStack();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`, (router) => {
+    focus.defer(startWorkspaceFocus(router));
+  });
+  await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+  const sideEditor = page.getByRole("textbox", {
+    name: `Message ${sideChat.title}`,
+    exact: true,
+  });
+  await expect.element(sideEditor).toHaveFocus();
+  window.localStorage.removeItem("t3-patches:side-chat-focus");
+});
+
 it("F2 right after clicking the open thread's sidebar row still starts its rename", async () => {
   await page.viewport(1400, 900);
   const alpha = threadWithHistory("rename-alpha", 1);
@@ -1589,6 +1850,39 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it.each(["side", "btw"])(
+  "/%s in an embedded side chat starts another side chat of the main thread",
+  async (command) => {
+    await page.viewport(1400, 900);
+    const parent = threadWithHistory(`parent-sibling-${command}`, 1);
+    const sideChat = { ...threadWithHistory(`side-sibling-${command}`, 1), sideChatOf: parent.id };
+    const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+    using _environment = installFakeEnvironment([parent, sideChat], { acceptCommands: true });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+    act(() => useRightPanelStore.getState().openThread(parentRef, sideChat.id));
+    await expect.element(page.getByText(`Answer 0 for ${sideChat.id}.`)).toBeVisible();
+
+    const sideEditor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+    await userEvent.click(sideEditor);
+    await insertText(`/${command} and this?`);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands()).toContainEqual(
+        expect.objectContaining({ type: "message.dispatch", text: "and this?" }),
+      ),
+    );
+    expect(dispatchedCommands().find((sent) => sent.type === "thread.fork")).toEqual(
+      expect.objectContaining({ sourceThreadId: parent.id }),
+    );
+    // The new side chat's tab takes over in the main thread's panel.
+    await expect
+      .element(page.getByRole("textbox", { name: `Message ${sideChat.title}`, exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(page.getByTestId("side-thread-pane")).toBeVisible();
+  },
+);
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -1693,7 +1987,12 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   const messages = () =>
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch"
-        ? [{ text: command.text, instanceId: command.modelSelection?.instanceId }]
+        ? [
+            {
+              text: stripUiContextFromPrompt(command.text).text,
+              instanceId: command.modelSelection?.instanceId,
+            },
+          ]
         : [],
     );
   const sent = { text: "keep going", instanceId: CODEX_PROVIDER.instanceId };
@@ -1813,6 +2112,22 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+it("an archived thread opens read-only and only its button unarchives it", async () => {
+  const archived = { ...threadWithHistory("thread-archived", 1), archived: true as const };
+  using _environment = installFakeEnvironment([archived], { acceptCommands: true });
+  await page.viewport(1400, 900);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${archived.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${archived.id}.`)).toBeVisible();
+  await expect.element(page.getByText("This thread is archived")).toBeVisible();
+  expect(app.router.state.location.pathname).toContain(archived.id);
+  const unarchives = () =>
+    dispatchedCommands().filter((command) => command.type === "thread.unarchive");
+  expect(unarchives()).toEqual([]);
+
+  await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+  await vi.waitFor(() => expect(unarchives()).toHaveLength(1));
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.
