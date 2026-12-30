@@ -441,6 +441,53 @@ export function shortcutLabelForCommand(
   return shortcut ? formatShortcutLabel(shortcut, platform) : null;
 }
 
+function hasShortcutModifiers(
+  shortcut: KeybindingShortcut | null | undefined,
+): shortcut is KeybindingShortcut {
+  return Boolean(
+    shortcut &&
+      (shortcut.modKey ||
+        shortcut.metaKey ||
+        shortcut.ctrlKey ||
+        shortcut.shiftKey ||
+        shortcut.altKey),
+  );
+}
+
+export function matchesAlternateSendModifiers(
+  modifiers: ShortcutModifierStateLike,
+  shortcut: KeybindingShortcut | null | undefined,
+  platform = navigator.platform,
+): boolean {
+  if (hasShortcutModifiers(shortcut)) {
+    return matchesKeybindingShortcutModifiers(modifiers, shortcut, platform);
+  }
+  return isMacPlatform(platform) ? modifiers.metaKey : modifiers.ctrlKey;
+}
+
+export function formatAlternateSendModifierLabel(
+  shortcut: KeybindingShortcut | null | undefined,
+  platform = navigator.platform,
+): string {
+  const isMac = isMacPlatform(platform);
+  if (!hasShortcutModifiers(shortcut)) {
+    return isMac ? "⌘" : "Ctrl";
+  }
+  const parts: string[] = [];
+  if (isMac) {
+    if (shortcut.ctrlKey) parts.push("⌃");
+    if (shortcut.altKey) parts.push("⌥");
+    if (shortcut.shiftKey) parts.push("⇧");
+    if (shortcut.metaKey || shortcut.modKey) parts.push("⌘");
+    return parts.join("");
+  }
+  if (shortcut.ctrlKey || shortcut.modKey) parts.push("Ctrl");
+  if (shortcut.altKey) parts.push("Alt");
+  if (shortcut.shiftKey) parts.push("Shift");
+  if (shortcut.metaKey) parts.push("Meta");
+  return parts.join("+");
+}
+
 export function threadJumpCommandForIndex(index: number): ThreadJumpKeybindingCommand | null {
   return THREAD_JUMP_KEYBINDING_COMMANDS[index] ?? null;
 }
