@@ -75,6 +75,7 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
+import { stripUiContextFromPrompt } from "../../lib/uiContextTracker";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
@@ -759,7 +760,9 @@ function UserTimelineRow({
     sender?.title?.trim();
   const senderLabel =
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
-  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+  const { text: userVisibleText, uiContext } = stripUiContextFromPrompt(userMessage.text);
+  const [uiContextExpanded, setUiContextExpanded] = useState(false);
+  const resolvedContext = resolveUserMessageContext({ ...row.message, text: userVisibleText });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
@@ -1429,6 +1432,33 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
+      {uiContext ? (
+        <div
+          className="mt-1 flex w-full max-w-[80%] min-w-0 flex-col items-end"
+          data-thread-find-ignore
+        >
+          <button
+            type="button"
+            onClick={() => setUiContextExpanded((open) => !open)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+            aria-expanded={uiContextExpanded}
+          >
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={cn(
+                "size-3 transition-transform duration-150",
+                uiContextExpanded && "rotate-180",
+              )}
+            />
+            <span>{gt`UI context`}</span>
+          </button>
+          {uiContextExpanded ? (
+            <pre className="mt-1 max-h-56 w-full overflow-auto rounded-lg border border-border/60 bg-muted/40 px-2.5 py-2 text-left font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground">
+              {uiContext}
+            </pre>
+          ) : null}
+        </div>
+      ) : null}
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}

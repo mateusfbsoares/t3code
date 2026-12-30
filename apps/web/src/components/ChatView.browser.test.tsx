@@ -44,7 +44,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -165,6 +165,145 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       return actual.prepareImageForAttachment(...args);
     },
   };
+});
+
+import {
+  stripUiContextFromPrompt,
+  uiContextTracker,
+  uiContextWriter,
+} from "~/lib/uiContextTracker";
+
+// Official tests check exact messages and attachments, so typing in them records no UI context.
+// Patch checks record context, so they answer the local writer here instead of reaching it.
+let uiContextWrites: string[] = [];
+beforeEach(({ task }) => {
+  if (task.name.startsWith("patch gate")) {
+    uiContextWrites = [];
+    const writer = vi.spyOn(uiContextWriter, "send").mockImplementation(async (body) => {
+      uiContextWrites.push(body);
+      return new Response(null, { status: 204 });
+    });
+    return () => writer.mockRestore();
+  }
+  const recording = vi.spyOn(uiContextTracker, "peekFormattedContext").mockReturnValue(null);
+  return () => recording.mockRestore();
+});
+
+it("patch gate observes real draft updates and clearing", async () => {
+  using _environment = installFakeEnvironment([]);
+  await using _app = await openApp("/");
+  const store = useComposerDraftStore.getState();
+  const draft = DraftId.make("patch-draft");
+  store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+    threadId: ThreadId.make("patch-thread"),
+  });
+  expect(uiContextTracker.isActive()).toBe(false);
+  store.setPrompt(draft, "abc");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.setPrompt(draft, "abcdef");
+  expect(uiContextTracker.isActive()).toBe(true);
+  store.clearComposerContent(draft);
+  expect(uiContextTracker.isActive()).toBe(false);
+});
+
+it.each(["start", "peekFormattedContext"] as const)("patch gate survives %s failure", async method => {
+  const thread = threadWithHistory("patch-fault", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  using fault = vi.spyOn(uiContextTracker, method).mockImplementation(() => {
+    throw new Error("private diagnostic sentinel");
+  });
+  const store = useComposerDraftStore.getState();
+  if (method === "start") {
+    const draft = DraftId.make("fault-draft");
+    store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+      threadId: ThreadId.make("fault-thread"),
+    });
+    store.setPrompt(draft, "first");
+    expect(fault).toHaveBeenCalledTimes(1);
+    store.clearComposerContent(draft);
+  }
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("ac{ArrowLeft}b{Enter}");
+  await vi.waitFor(() => expect(dispatchedCommands().flatMap(command =>
+    command.type === "message.dispatch" ? [command.text] : [])).toEqual(["abc"]));
+  expect(fault).toHaveBeenCalledTimes(1);
+  const incident = localStorage.getItem("t3-patches:last-ui-context-incident");
+  expect(incident).toContain(method === "start" ? "draft update" : "formatting");
+  expect(incident).not.toContain("private diagnostic sentinel");
+});
+
+it("patch gate sends UI context to the local writer, not the message", async () => {
+  const thread = threadWithHistory("patch-writer", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("abc{Enter}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "abc" }),
+    ),
+  );
+  const dispatched = dispatchedCommands().find((command) => command.type === "message.dispatch");
+  expect(JSON.stringify(dispatched)).not.toContain("t3-ui-context");
+  expect(uiContextWrites).toHaveLength(1);
+  expect(JSON.parse(uiContextWrites[0] ?? "")).toMatchObject({
+    threadId: thread.id,
+    prompt: "abc",
+    context: expect.stringContaining("<t3_ui_context>"),
+  });
+});
+
+it("patch gate records pointer gestures with the layout regions", async () => {
+  const thread = threadWithHistory("patch-gesture", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("ab");
+  const area = document.querySelector('[data-workspace-area="conversation"]')!.getBoundingClientRect();
+  const cx = area.left + area.width / 2;
+  const cy = area.top + area.height / 3;
+  for (let i = 0; i <= 48; i++) {
+    const angle = (i / 24) * 2 * Math.PI;
+    const x = cx + 50 * Math.cos(angle);
+    const y = cy + 50 * Math.sin(angle);
+    (document.elementFromPoint(x, y) ?? document.body).dispatchEvent(
+      new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const context = JSON.parse(uiContextWrites[0] ?? "").context as string;
+  expect(context).toMatch(/Layout \(window \d+x\d+, x,y px from top-left\): .*composer .*timeline/);
+  expect(context).toMatch(/circled 2x (counter)?clockwise over .*centered in timeline/);
+  expect(context).toMatch(/rested until send \d+\.\ds at .* timeline/);
+});
+
+it("patch gate sends UI context for /side under the new side chat id", async () => {
+  const thread = threadWithHistory("patch-side-ui", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("/side check here{Enter}");
+  await vi.waitFor(() => expect(uiContextWrites).toHaveLength(1));
+  const written = JSON.parse(uiContextWrites[0] ?? "") as {
+    threadId: string;
+    prompt: string;
+    context: string;
+  };
+  expect(written.threadId).not.toBe(thread.id);
+  expect(written.prompt).toBe("check here");
+  expect(written.context).toContain("<t3_ui_context>");
 });
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
@@ -1693,7 +1832,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   const messages = () =>
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch"
-        ? [{ text: command.text, instanceId: command.modelSelection?.instanceId }]
+        ? [{ text: stripUiContextFromPrompt(command.text).text, instanceId: command.modelSelection?.instanceId }]
         : [],
     );
   const sent = { text: "keep going", instanceId: CODEX_PROVIDER.instanceId };

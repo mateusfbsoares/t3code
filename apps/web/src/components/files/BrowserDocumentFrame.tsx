@@ -70,6 +70,12 @@ import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { optionalRecording } from "~/lib/uiContextBoundary";
+import {
+  readHtmlRenderPointerEvent,
+  useHtmlRenderPointerBridgeSrc,
+} from "~/lib/uiContextHtmlRender";
+import { recordHtmlRenderPointerEvent } from "~/lib/uiContextTracker";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
@@ -422,10 +428,11 @@ export function HtmlRenderDocument(props: {
   };
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
-  const [src] = useState(
+  const [rawSrc] = useState(
     () =>
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
+  const src = useHtmlRenderPointerBridgeSrc(rawSrc);
   const [loaded, setLoaded] = useState(false);
   const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
@@ -541,6 +548,13 @@ export function HtmlRenderDocument(props: {
       });
       return;
     }
+    const pointer = readHtmlRenderPointerEvent(event.data);
+    if (pointer !== undefined) {
+      optionalRecording("hover", () =>
+        recordHtmlRenderPointerEvent(frame, props.title, pointer),
+      );
+      return;
+    }
     const active = frame.ownerDocument.activeElement;
     if (props.onCite || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
@@ -606,7 +620,7 @@ export function HtmlRenderDocument(props: {
     <>
       <iframe
         ref={frameRef}
-        src={src}
+        src={src ?? undefined}
         title={props.title}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
         sandbox="allow-scripts allow-forms"
@@ -614,6 +628,7 @@ export function HtmlRenderDocument(props: {
         allow="fullscreen"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
+          if (src === null) return;
           setLoaded(true);
           setSelection(null);
           report("hasLoaded");

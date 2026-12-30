@@ -456,6 +456,7 @@ export class VoiceInputSession {
   private publish(snapshot: VoiceInputSessionSnapshot): void {
     this.snapshot = snapshot;
     for (const listener of this.listeners) listener();
+    for (const listener of globalVoiceSnapshotListeners) listener(snapshot);
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
@@ -659,4 +660,13 @@ export function hasPresentedActiveVoiceInput(): boolean {
     }
   }
   return false;
+}
+
+const globalVoiceSnapshotListeners = new Set<(snapshot: VoiceInputSessionSnapshot) => void>();
+
+export function subscribeGlobalVoiceInputSnapshot(
+  listener: (snapshot: VoiceInputSessionSnapshot) => void,
+): () => void {
+  globalVoiceSnapshotListeners.add(listener);
+  return () => globalVoiceSnapshotListeners.delete(listener);
 }
