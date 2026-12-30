@@ -1,6 +1,9 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { useRef } from "react";
 
+import { createContext, use, useState } from "react";
+
+import { useHoverModal } from "~/lib/hoverModals";
 import { cn } from "~/lib/utils";
 
 import { renderClosingPositioner } from "./closing-positioner";
@@ -13,16 +16,36 @@ const PopoverCreateHandle = PopoverPrimitive.createHandle;
 
 function Popover<Payload = unknown>(props: PopoverPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
+  const [openedByHover, setOpenedByHover] = useState(false);
   return (
     <PopupActionsProvider value={actionsRef}>
-      <PopoverPrimitive.Root {...props} actionsRef={actionsRef} />
+      <DismissHoverContext value={openedByHover ? () => actionsRef.current?.close() : null}>
+        <PopoverPrimitive.Root
+          {...props}
+          actionsRef={actionsRef}
+          onOpenChange={(open, details) => {
+            if (open) setOpenedByHover(details.reason === "trigger-hover");
+            props.onOpenChange?.(open, details);
+          }}
+        />
+      </DismissHoverContext>
     </PopupActionsProvider>
   );
 }
 
+/** Closes the surrounding popover, or null when a press opened it. */
+const DismissHoverContext = createContext<(() => void) | null>(null);
+
+/** Rendered inside the portal, so it is mounted exactly while the popover is open. */
+function HoverModalRegistration() {
+  const dismiss = use(DismissHoverContext);
+  useHoverModal(dismiss !== null, () => dismiss?.());
+  return null;
+}
+
 function PopoverTrigger({ className, children, ...props }: PopoverPrimitive.Trigger.Props) {
   return (
-    <PopoverPrimitive.Trigger className={className} data-slot="popover-trigger" {...props}>
+    <PopoverPrimitive.Trigger className={className} data-slot="popover-trigger" {...props} delay={0} closeDelay={0}>
       {children}
     </PopoverPrimitive.Trigger>
   );
@@ -102,6 +125,7 @@ function PopoverPopup({
     <PopoverPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
       {keepMounted ? null : <OpenPopupRegistration />}
+      {keepMounted ? null : <HoverModalRegistration />}
       {touchBackdrop ? (
         // On touch, the backdrop consumes outside taps so closing cannot also activate the control beneath.
         <PopoverPrimitive.Backdrop

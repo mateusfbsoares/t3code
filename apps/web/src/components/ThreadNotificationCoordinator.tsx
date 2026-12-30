@@ -59,6 +59,9 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { headerThreadNotices } from "../headerThreadNotices";
+import { headerNoticeHistory } from "../headerNoticeHistory";
+import { threadSettledByUser } from "../threadSettledByUser";
 import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -77,6 +80,8 @@ interface NotificationState extends ThreadNotificationObservation {
 }
 
 type ToastId = ReturnType<typeof toastManager.add>;
+// Header notices use numeric ids beside the toast ids.
+type NoticeId = ToastId | number;
 /** A shown notification; on Windows desktop it lives in the main process and has no events here. */
 type PendingNotification = Pick<Notification, "close"> &
   Partial<Pick<Notification, "addEventListener">> & { nativeId?: string };
@@ -175,6 +180,21 @@ export function startThreadNotifications(
   };
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  /** Whether you are looking at the thread right now, here or in its own window. */
+  const isViewing = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const threadRef = { environmentId, threadId: thread.id };
+    if (isThreadPopoutFocused(threadRef)) return true;
+    return (
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      isOnScreen(environmentId, thread) &&
+      !isThreadPoppedOut(threadRef)
+    );
+  };
+  // Nothing to announce about these: completions you watched happen, by thread key, and
+  // threads you settled, or saw being settled, until they are un-settled.
+  const watchedCompletions = new Map<string, number>();
+  const settledByYou = new Set<string>();
   const forgetNotification = (tag: string, notification: PendingNotification) => {
     if (pending.get(tag)?.notification !== notification) return;
     pending.delete(tag);
@@ -203,7 +223,15 @@ export function startThreadNotifications(
       notification.addEventListener?.("close", () => forgetNotification(tag, notification));
     }
   };
+  // When each thread had last been read as its newest notice was shown.
+  const noticeVisitedAtMs = new Map<string, number>();
   const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const key = threadKey({ environmentId, threadId: thread.id });
+    const shownAt = noticeVisitedAtMs.get(key);
+    if (shownAt !== undefined && visitedAtMs(thread) > shownAt) {
+      noticeVisitedAtMs.delete(key);
+      closeToasts((other) => other === key);
+    }
     const tag = threadNotificationTag(environmentId, thread.id);
     const entry = pending.get(tag);
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
@@ -219,8 +247,8 @@ export function startThreadNotifications(
     forgetNotification(tag, entry.notification);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
-  const openToasts = new Map<string, Array<ToastId>>();
-  const forgetToast = (key: string, toastId: ToastId) => {
+  const openToasts = new Map<string, Array<NoticeId>>();
+  const forgetToast = (key: string, toastId: NoticeId) => {
     const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
     if (remaining.length === 0) openToasts.delete(key);
     else openToasts.set(key, remaining);
@@ -228,7 +256,10 @@ export function startThreadNotifications(
   const closeToasts = (shouldClose: (key: string) => boolean) => {
     for (const [key, toastIds] of openToasts) {
       if (!shouldClose(key)) continue;
-      for (const toastId of toastIds) toastManager.close(toastId);
+      for (const toastId of toastIds) {
+        if (typeof toastId === "number") headerThreadNotices.close(toastId);
+        else toastManager.close(toastId);
+      }
       openToasts.delete(key);
     }
   };
@@ -243,6 +274,13 @@ export function startThreadNotifications(
     }
     if (count !== badged.size) setNotificationBadge(badged.size);
   };
+  const dismissSettled = (key: string) => {
+    settledByYou.add(key);
+    closeMatchingNotifications((other) => other === key);
+  };
+  const unsubscribeSettledByUser = threadSettledByUser.subscribe((threadRef) =>
+    dismissSettled(threadKey(threadRef)),
+  );
   const closeThreadNotifications = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const opened = threadKey({ environmentId, threadId });
     closeToasts((key) => key === opened);
@@ -412,7 +450,10 @@ export function startThreadNotifications(
         : notificationMode;
     const title =
       kind === "completion"
-        ? m(msg("Thread completed"))
+        ? // The header pill adds its own live label instead.
+          thread.settledOverride === "settled" && !headerThreadNotices.hasHost()
+          ? m(msg("Thread completed and settled"))
+          : m(msg("Thread completed"))
         : status === "approval"
           ? m(msg("Approval needed"))
           : status === "limited"
@@ -430,6 +471,15 @@ export function startThreadNotifications(
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
+    // Kept however it is delivered: header, toast or system notification.
+    if (!isViewing(environmentId, thread)) {
+      headerNoticeHistory.record({
+        title,
+        description: thread.title,
+        tone: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+        threadRef,
+      });
+    }
     const openThread = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
@@ -443,6 +493,34 @@ export function startThreadNotifications(
       (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
     ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
+      noticeVisitedAtMs.set(toastKey, visitedAtMs(thread));
+      if (headerThreadNotices.hasHost()) {
+        const noticeId = headerThreadNotices.add({
+          onRemove: () => forgetToast(toastKey, noticeId),
+          tone: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+          title,
+          description: thread.title,
+          ...(kind === "completion" ? { completedThread: threadRef } : {}),
+          icon:
+            kind === "completion" ? (
+              <CircleCheckIcon aria-hidden className="size-3.5 text-success-foreground" />
+            ) : status === "failed" ? (
+              <CircleAlertIcon aria-hidden className="size-3.5 text-destructive-foreground" />
+            ) : status === "approval" ? (
+              <ShieldQuestionIcon aria-hidden className="size-3.5 text-warning-foreground" />
+            ) : status === "limited" ? (
+              <CircleAlertIcon aria-hidden className="size-3.5 text-warning-foreground" />
+            ) : (
+              <MessageCircleQuestionIcon aria-hidden className="size-3.5 text-info-foreground" />
+            ),
+          open: () => {
+            if (revealThreadPopout(threadRef)) return;
+            openThread();
+          },
+        });
+        openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), noticeId]);
+        return;
+      }
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
         type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -604,6 +682,15 @@ export function startThreadNotifications(
         completedAt: settled ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
+      const key = threadKey({ environmentId, threadId: thread.id });
+      const wasSettled = prior?.thread.settledOverride === "settled";
+      if (prior && wasSettled !== (thread.settledOverride === "settled")) {
+        if (wasSettled) settledByYou.delete(key);
+        else if (isViewing(environmentId, thread)) dismissSettled(key);
+      }
+      if (prior && state.completedAt !== null && isViewing(environmentId, thread)) {
+        watchedCompletions.set(key, state.completedAt);
+      }
       next.set(thread.id, state);
       changed.push([newResult ? NOTHING_ANNOUNCED : prior, state]);
       closeVisitedPending(environmentId, thread);
@@ -645,6 +732,18 @@ export function startThreadNotifications(
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
+          const key = threadKey({ environmentId, threadId });
+          // Only news: not a completion you watched, already read, or settled yourself.
+          if (
+            kind === "completion" &&
+            current &&
+            (settledByYou.has(key) ||
+              (current.completedAt !== null &&
+                (watchedCompletions.get(key) === current.completedAt ||
+                  visitedAtMs(current.thread) >= current.completedAt)))
+          ) {
+            return;
+          }
           if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
             present(environmentId, state, kind, m);
           }
@@ -835,6 +934,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribeSettledByUser();
     unsubscribePanel();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();

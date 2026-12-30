@@ -6,6 +6,7 @@ import { recordingFile } from "../files/voiceWaveform";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { ComposerDictationRecovery } from "./ComposerDictationRecovery";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
@@ -38,7 +39,10 @@ import {
   trackPendingUserInputRequest,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
@@ -74,6 +78,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
 import type {
   EnvironmentConnectionPresentation,
   IndirectUploadRoute,
@@ -119,6 +124,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -133,6 +139,8 @@ import {
   sendAndNextChordMeanings,
   composerStateAtPromptEnd,
   detectComposerTrigger,
+  enterFinishesDictation,
+  enterSendsDictation,
   expandCollapsedComposerCursor,
   formatAssistantCitationForComposer,
   isComposerMenuShown,
@@ -170,6 +178,8 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { useThreadSummaryTitle } from "../sidebar/threadSummaryStore";
+import { useThreadTitle } from "../../state/threadTitles";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -210,7 +220,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
-import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useDictationShortcut, type DictationHandover } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -224,6 +234,9 @@ import {
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import {
   resolveChatShortcutCommand,
+  effectiveShortcutsForCommand,
+  formatShortcutLabel,
+  matchesAlternateSendModifiers,
   shortcutLabelForCommand,
   type ShortcutMatchContext,
 } from "../../keybindings";
@@ -277,6 +290,7 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
+import { readThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -327,6 +341,7 @@ import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+import type { CitableSelectionHandle } from "./AssistantSelectionToolbar";
 import { toastManager } from "../ui/toast";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
@@ -620,6 +635,7 @@ export interface ChatComposerProps {
   composerFilesRef: React.RefObject<ComposerFileAttachment[]>;
   composerTerminalContextsRef: React.RefObject<TerminalContextDraft[]>;
   composerRef: React.RefObject<ChatComposerHandle | null>;
+  citableSelectionRef?: React.RefObject<CitableSelectionHandle | null>;
   onPageScrollKeyDown: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
@@ -826,6 +842,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onComposerOverlayHeightChange,
     promptRef,
     composerRef,
+    citableSelectionRef,
     composerImagesRef,
     composerFilesRef,
     composerTerminalContextsRef,
@@ -2579,6 +2596,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  const citeSelectionForDictation = (dictation: DictationHandover) => {
+    // Until a destination is chosen, the press sets the microphone up, which a comment cannot do.
+    if (speechInput.transcriptionEnvironmentLabel === null) return false;
+    const selection = citableSelectionRef?.current?.read();
+    if (!selection) return false;
+    if (selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      toastManager.add({ type: "warning", title: gt`Selection is too long to cite` });
+      return false;
+    }
+    const cited =
+      composerRef.current?.citeAssistantText(selection.citation, {
+        ...selection.sourceAnchor,
+        dictation,
+      }) ?? false;
+    if (cited) citableSelectionRef?.current?.clear();
+    return cited;
+  };
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2586,6 +2620,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     isModelPickerOpen: modelPickerOpen.getState,
+    citableSelection: {
+      exists: () => Boolean(citableSelectionRef?.current?.read()),
+      cite: citeSelectionForDictation,
+    },
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
   const dictationLevelFloats =
@@ -2915,7 +2953,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (trigger.kind !== "path") return;
       const shell = readThreadShell(item.thread);
       if (!shell) return;
-      const record = threadContextRecord(item.thread, shell.title);
+      const record = threadContextRecord(
+        item.thread,
+        readThreadSummaryTitle(item.thread.environmentId, item.thread.threadId) ?? shell.title,
+      );
       const replacement = `${formatInlineContextReference(threadContextReference(record))} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
@@ -3233,9 +3274,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerRef, submitComposerStable]);
+  // Like Claude and Codex, plain Enter while recording only finishes the recording into the
+  // composer; a second Enter sends, queued until transcription settles if it is still running.
+  // Every key path checks this first: the window listener, and the editor before its own Enter
+  // handling, which would otherwise keep recording in a code block or under a Mod+Enter shortcut.
+  const finishDictationOnEnter = (event: KeyboardEvent) => {
+    if (voiceInputActive && enterSendsDictation(event)) {
+      event.preventDefault();
+      const running = phase === "running" || phase === "connecting";
+      submitComposer(
+        undefined,
+        resolveComposerDispatchMode({
+          running,
+          alternateModifier: event.shiftKey,
+          canSteer,
+          activeTurnDefault: followUpBehavior,
+        }),
+        running && event.shiftKey ? "alternate" : "foreground",
+      );
+      return true;
+    }
+    if (
+      !voiceInputActive ||
+      !enterFinishesDictation({
+        event,
+        phase: speechInput.state.phase,
+        isSoftwareKeyboardOpen,
+        hasSoftwareKeyboard,
+      })
+    ) {
+      return false;
+    }
+    event.preventDefault();
+    void speechInput.stop();
+    return true;
+  };
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
+      if (finishDictationOnEnter(event)) {
+        event.stopImmediatePropagation();
+        return;
+      }
       const intent = composerSubmissionIntentForKey({
         event,
         keybindings,
@@ -3259,13 +3339,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent === "next" && readSendAndNextChord(event).staysInThread ? "foreground" : intent,
+        { fromShortcut: true },
       );
     },
   });
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
-    const alternateModifier = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const alternateShortcut =
+      effectiveShortcutsForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+          composerRequiresModifier: composerRequiresModifier(
+            settings.sendShortcut,
+            promptRef.current,
+          ),
+        },
+      })[0] ?? null;
+    const alternateModifier = matchesAlternateSendModifiers(event, alternateShortcut);
     submitComposer(
       event,
       resolveComposerDispatchMode({
@@ -3397,6 +3490,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    if (finishDictationOnEnter(event)) return true;
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
@@ -3446,13 +3540,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     })(key, event, isTaskItem);
   };
 
+  const summaryThreadTitle = useThreadSummaryTitle(environmentId, activeThreadId ?? null);
+  const liveThreadTitle = useThreadTitle(
+    activeThreadId ? routeThreadRef : null,
+    environmentId,
+  );
+  const currentThreadDisplayTitle =
+    summaryThreadTitle ?? liveThreadTitle ?? activeThread?.title ?? null;
+
   const {
-    stashQueue,
+    visibleStashQueue,
+    threadStashQueue,
+    globalStashQueue,
+    openStashScope,
+    setStashMenuScope,
     isStashMenuOpen,
     closeStashMenu,
     stashPulseKey,
     restoreStashEntryStable,
     deleteStashEntryStable,
+    updateStashEntryCommentStable,
     toggleStashMenuStable,
   } = useComposerStash({
     environmentId,
@@ -3475,6 +3582,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerReviewComments,
     composerThreadContexts,
     attachmentTargetKey,
+    sourceThreadTitle: currentThreadDisplayTitle,
     hasPendingKeys: keys.length > 0,
     isComposerDraftTargetOpen: (key) =>
       composerMountedRef.current && composerDraftTargetKeyRef.current === key,
@@ -3855,10 +3963,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       runtimeMode: compatibleRuntimeMode,
       runtimeModeCeilingDenial,
       runtimeModeLimits,
-      // Writing to customAnswer clears selected options and is ignored when selections are required.
+      // Writing to customAnswer is not enough where selections are required.
       canInsertComposerText:
         acceptsComposerText &&
-        (activePendingProgress?.selectedOptionValues.length ?? 0) === 0 &&
         !requiresSelections,
       target,
     });
@@ -4031,6 +4138,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
+  const finishDictationOnEnterStable = useStableCallback(finishDictationOnEnter);
   const isPathQueryActiveStable = useStableCallback(
     () => resolveActiveComposerTrigger().trigger?.kind === "path",
   );
@@ -5121,18 +5229,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
-  const alternateSendShortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    "composer.sendAlternate",
-    {
-      context: {
-        composerFocus: true,
-        draftThreadRoute: routeKind === "draft",
-        turnRunning: true,
-        composerRequiresModifier: composerRequiresModifier(settings.sendShortcut, prompt),
-      },
-    },
+  const alternateSendRequiresModifier = composerRequiresModifier(settings.sendShortcut, prompt);
+  const alternateSendShortcut = useMemo(
+    () =>
+      effectiveShortcutsForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+          composerRequiresModifier: alternateSendRequiresModifier,
+        },
+      })[0] ?? null,
+    [keybindings, routeKind, alternateSendRequiresModifier],
   );
+  const alternateSendShortcutLabel = alternateSendShortcut
+    ? formatShortcutLabel(alternateSendShortcut, navigator.platform)
+    : null;
   const stopShortcutLabel = backgroundThread
     ? null
     : shortcutLabelForCommand(keybindings, "thread.stop", {
@@ -5232,7 +5344,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       answers={activePendingDraftAnswers}
                       questionIndex={activePendingQuestionIndex}
                       onToggleOption={onSelectActivePendingUserInputOption}
-                      onAdvance={onAdvanceActivePendingUserInput}
                       onDismiss={onDismissActivePendingUserInput}
                     />
                   </FileLinkOpenerContext>
@@ -5241,11 +5352,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
+        <ComposerDictationRecovery
+          ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+          isNewThread={routeKind === "draft" || activeThread?.latestUserMessageAt === null}
+          busy={voiceInputActive || speechInput.busyElsewhere}
+          canRecover={speechInput.canRecover && !dictationDisabled}
+          canContinue={speechInput.canContinue}
+          onRecover={(saved) => void speechInput.recover(saved)}
+          onOpenCitation={(cited) => composerEditorRef.current?.openCitationComment(cited) ?? false}
+        />
         <ComposerStashBadge
-          count={stashQueue.length}
+          threadCount={threadStashQueue.length}
+          globalCount={globalStashQueue.length}
           menuOpen={isStashMenuOpen}
           pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
+          onToggleMenu={() => toggleStashMenuStable()}
         />
       </ComposerBanner.Dock>
       {showComposerAttachAction && !speechInput.freezesEditor ? (
@@ -5378,16 +5499,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerStashMenu
                     environmentId={environmentId}
                     composerFormRef={composerFormRef}
-                    entries={stashQueue}
-                    stashShortcutLabel={shortcutLabelForCommand(keybindings, "composer.stash", {
-                      context: {
-                        terminalFocus: false,
-                        terminalOpen,
-                        modelPickerOpen: false,
+                    entries={visibleStashQueue}
+                    scope={openStashScope ?? "thread"}
+                    threadCount={threadStashQueue.length}
+                    globalCount={globalStashQueue.length}
+                    onChangeScope={setStashMenuScope}
+                    stashShortcutLabel={shortcutLabelForCommand(
+                      keybindings,
+                      openStashScope === "global" ? "composer.stashGlobal" : "composer.stash",
+                      {
+                        context: {
+                          terminalFocus: false,
+                          terminalOpen,
+                          modelPickerOpen: false,
+                        },
                       },
-                    })}
+                    )}
                     onRestore={restoreStashEntryStable}
                     onDelete={deleteStashEntryStable}
+                    onUpdateComment={updateStashEntryCommentStable}
+                    onOpenThread={(targetThreadId, targetEnvironmentId) => {
+                      closeStashMenu();
+                      void navigate({
+                        to: "/$environmentId/$threadId",
+                        params: buildThreadRouteParams({
+                          environmentId: targetEnvironmentId,
+                          threadId: targetThreadId,
+                        }),
+                      });
+                    }}
                     onClose={closeStashMenu}
                   />
                 </ComposerCommandMenuLayer>
@@ -5482,6 +5622,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
+                    onEnterBeforeEdit={finishDictationOnEnterStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
                     onPageScrollKeyUp={onPageScrollKeyUp}
                     onPageScrollRelease={onPageScrollRelease}
@@ -5499,7 +5640,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose an option above`
                             : activePendingProgress.activeQuestion?.options.length === 0
                               ? gt`Type your answer`
-                              : gt`Type your own answer, or leave this blank to use the selected option`
+                              : gt`Add a note to your choice, or type your own answer`
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
@@ -5645,6 +5786,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     runId={activeThread?.runtime?.activeRunId ?? null}
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
+                    alternateShortcut={alternateSendShortcut}
                     alternateShortcutLabel={alternateSendShortcutLabel}
                     stopShortcutLabel={stopShortcutLabel}
                     voiceInputActive={voiceInputActive}
