@@ -429,11 +429,8 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
-      if (
-        !props.transientPreview &&
-        readAloudController.getSnapshot().id?.startsWith(`${props.routeThreadKey}:`)
-      ) {
-        readAloudController.stop();
+      if (!props.transientPreview) {
+        readAloudController.stopMatching((id) => id.startsWith(`${props.routeThreadKey}:`));
       }
     },
     [props.routeThreadKey, props.transientPreview],
@@ -2156,11 +2153,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
             {timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
+                environmentId={activeThreadEnvironmentId}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
+                onMarksRegroup={scheduleMinimapRefresh}
                 onSelect={selectMinimapItem}
                 onStepBack={stepBackToPrompt}
               />
