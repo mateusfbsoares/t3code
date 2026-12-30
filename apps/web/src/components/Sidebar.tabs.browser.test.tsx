@@ -674,3 +674,30 @@ it("closes the thread preview while a preview row's snooze picker is open", asyn
   await expect.element(page.getByTestId("snooze-hover-picker")).toBeVisible();
   await expect.element(page.getByTestId("sidebar-thread-hover-preview")).not.toBeInTheDocument();
 });
+
+it("lists a group's and a subgroup's threads when their headings are hovered", async () => {
+  setup();
+  await page.viewport(1753, 957);
+  const group = { id: "hovered", name: "Hovered group" };
+  const nested = thread("Nested member", { group });
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread("Idle member", { group }),
+    thread("Working member", { group, ...running }),
+    nested,
+    thread("Only member", { group: { id: "busy", name: "Busy group" }, ...running }),
+  ]);
+  assignSubgroupIn([nested], group.id, "Nested");
+  await using screen = await render(ui(304));
+  const preview = page.getByTestId("sidebar-group-preview");
+  const shown = () => preview.element().textContent;
+
+  await userEvent.hover(screen.getByText("Hovered group", { exact: true }).element());
+  await expect.poll(shown).toContain("Working member");
+  expect(shown()).toContain("Idle member");
+  expect(shown()).toContain("Nested member");
+  await userEvent.hover(screen.getByText("Nested", { exact: true }).element());
+  await expect.poll(shown).not.toContain("Idle member");
+  expect(shown()).toContain("Nested member");
+  await userEvent.hover(screen.getByText("Busy group", { exact: true }).element());
+  await expect.poll(shown).toContain("Only member");
+});

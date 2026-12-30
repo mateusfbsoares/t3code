@@ -83,6 +83,7 @@ import {
   resolveCompletionVisitedAt,
   unacknowledgedDoneThreads,
 } from "./SidebarDoneHoverPreview";
+import { SidebarGroupHoverPreview } from "./SidebarGroupHoverPreview";
 import { useMarkThreadVisited } from "../../hooks/useThreadActions";
 
 function useCreateEmptyGroup() {
@@ -169,6 +170,8 @@ export function SidebarSubgroupHeading(props: {
     | ((thread: EnvironmentThreadShell) => ReadonlyMap<string, SidebarProviderEntry>)
     | undefined;
   onOpenThread?: ((thread: EnvironmentThreadShell) => void) | undefined;
+  /** Listed when the heading is hovered. */
+  previewThreads?: readonly EnvironmentThreadShell[] | undefined;
 }) {
   const gt = useGT();
   const { sortableId, groupId, name, collapsed, active, members } = props;
@@ -213,6 +216,7 @@ export function SidebarSubgroupHeading(props: {
       .filter((candidate) => candidate.id !== groupId);
     setTargetGroups(listed);
   };
+  const [donePreviewOpen, setDonePreviewOpen] = useState(false);
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
@@ -285,15 +289,26 @@ export function SidebarSubgroupHeading(props: {
         )}
         <span className="absolute start-0 top-0 h-1/2 w-full rounded-es border-s border-b border-current" />
       </span>
-      <button
-        type="button"
-        data-sidebar-row={sortableId}
-        aria-expanded={!collapsed}
+      <SidebarGroupHoverPreview
+        name={name}
+        previewThreads={props.previewThreads}
+        projectNameOf={props.projectNameOf}
+        environmentLabelOf={props.environmentLabelOf}
+        providerEntriesOf={props.providerEntriesOf}
+        onOpenThread={props.onOpenThread}
+        suppressed={menuOpen || isDragging || donePreviewOpen}
         onClick={() => toggleSubgroup(groupId, name)}
-        className={cn(
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium text-sidebar-foreground/75 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active && "bg-primary/10 text-sidebar-foreground hover:bg-primary/15",
-        )}
+        trigger={
+          <button
+            type="button"
+            data-sidebar-row={sortableId}
+            aria-expanded={!collapsed}
+            className={cn(
+              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium text-sidebar-foreground/75 outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              active && "bg-primary/10 text-sidebar-foreground hover:bg-primary/15",
+            )}
+          />
+        }
       >
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
@@ -314,6 +329,7 @@ export function SidebarSubgroupHeading(props: {
               onAcknowledgeAll={() => {
                 for (const thread of doneThreads) acknowledgeDoneThread(thread);
               }}
+              onOpenChange={setDonePreviewOpen}
               triggerClassName="-m-0.5 rounded-sm p-0.5 hover:bg-success/15"
             >
               <TopStatusIcon icon={status.icon} className={status.className} />
@@ -332,7 +348,7 @@ export function SidebarSubgroupHeading(props: {
         <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-any-hover/thread-subgroup:opacity-0">
           {visibleMembers.length}
         </span>
-      </button>
+      </SidebarGroupHoverPreview>
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {
@@ -364,7 +380,8 @@ export function SidebarSubgroupHeading(props: {
           {...(menuPoint
             ? {
                 anchor: {
-                  getBoundingClientRect: () => DOMRect.fromRect({ ...menuPoint, width: 0, height: 0 }),
+                  getBoundingClientRect: () =>
+                    DOMRect.fromRect({ ...menuPoint, width: 0, height: 0 }),
                 },
               }
             : {})}

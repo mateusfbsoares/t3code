@@ -1974,6 +1974,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         groupOutlinesByGroup.has(groupId) ? [] : [members[0]!.group!],
       )
     : [];
+  // A heading's popup lists the whole group, running threads included; Snoozed and Settled, theirs.
+  const openGroupThreads = (groupId: string) =>
+    [...new Set([...pinnedThreads, ...activeThreads, ...workingThreads])].filter(
+      (thread) => thread.group?.id === groupId && isVisibleThread(thread),
+    );
+  const previewThreadsOf = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
+    outline.section === "snoozed" || outline.section === "settled"
+      ? outline.members.filter(isVisibleThread)
+      : openGroupThreads(outline.group.id);
   // An archived, deleted or filtered row takes its editor along without a blur. End the rename, or
   // the editor would take focus when the row returns.
   if (renamingThreadKey !== null && !orderedThreadKeys.includes(renamingThreadKey)) {
@@ -2554,7 +2563,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The ref write stops the compiler memoizing this, and every row receives it.
   const startThreadRename = useStableCallback((threadRef: ScopedThreadRef, title: string) => {
     if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    const initialTitle = readThreadSummaryTitle(threadRef.environmentId, threadRef.threadId) ?? title;
+    const initialTitle =
+      readThreadSummaryTitle(threadRef.environmentId, threadRef.threadId) ?? title;
     setRenamingThreadRef(threadRef);
     setRenamingSection(sectionByThreadKey.get(scopedThreadKey(threadRef)) ?? "active");
     setRenamingTitle(initialTitle);
@@ -5336,6 +5346,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const pinTargets = groupPinTargets(outline);
                         items.push(
                           <SidebarThreadGroup
+                            previewThreads={previewThreadsOf(outline)}
                             key={outline.id}
                             outline={outline}
                             canEdit={canOperateThreads(outline.members)}
@@ -5438,9 +5449,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         if (!sub) continue;
                         const closed = item.collapsed === true;
                         const nextItem = sidebarListItems[itemIndex + 1];
-                        const hasVisibleFollowing =
-                          !closed &&
-                          sub.members.some(isVisibleThread);
+                        const hasVisibleFollowing = !closed && sub.members.some(isVisibleThread);
                         const nextInSameGroup =
                           nextItem !== undefined &&
                           (nextItem.kind === "subgroup" ||
@@ -5448,6 +5457,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           nextItem.group === item.group;
                         items.push(
                           <SidebarSubgroupHeading
+                            previewThreads={previewThreadsOf(sub.outline).filter(
+                              (thread) => subgroupOf(thread, subgroupByThread) === item.subgroup,
+                            )}
                             key={item.key}
                             sortableId={item.key}
                             groupId={item.group}
@@ -5592,7 +5604,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                     }
                     for (const group of workingOnlyGroups) {
-                      items.push(<SidebarWorkingGroupHeading key={group.id} group={group} />);
+                      items.push(
+                        <SidebarWorkingGroupHeading
+                          key={group.id}
+                          group={group}
+                          previewThreads={openGroupThreads(group.id)}
+                          projectNameOf={(thread) =>
+                            projectDisplayNameByKey.get(
+                              `${thread.environmentId}:${thread.projectId}`,
+                            ) ?? null
+                          }
+                          environmentLabelOf={(thread) =>
+                            environmentLabelById.get(thread.environmentId) ?? null
+                          }
+                          providerEntriesOf={(thread) =>
+                            providerEntriesByEnvironment.get(thread.environmentId) ??
+                            EMPTY_PROVIDER_ENTRIES
+                          }
+                          onOpenThread={(thread) =>
+                            void navigateToThread(scopeThreadRef(thread.environmentId, thread.id))
+                          }
+                        />,
+                      );
                     }
                     return items;
                   })()}

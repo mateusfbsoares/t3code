@@ -95,6 +95,7 @@ export function SidebarDoneHoverPreview({
   onAcknowledgeThread,
   onAcknowledgeAll,
   triggerClassName,
+  onOpenChange,
   children,
 }: {
   groupName: string;
@@ -108,6 +109,7 @@ export function SidebarDoneHoverPreview({
   onAcknowledgeThread: (thread: EnvironmentThreadShell) => void;
   onAcknowledgeAll: () => void;
   triggerClassName?: string | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
@@ -122,6 +124,7 @@ export function SidebarDoneHoverPreview({
       onOpenChange={(next) => {
         if (!next && modelPickerOpen) return;
         setOpen(next);
+        onOpenChange?.(next);
       }}
     >
       <PreviewCardTrigger
@@ -164,6 +167,7 @@ export function SidebarDoneHoverPreview({
                 event.stopPropagation();
                 setModelPickerOpen(false);
                 setOpen(false);
+                onOpenChange?.(false);
                 onAcknowledgeAll();
               }}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium text-success-foreground outline-hidden ring-ring transition-colors hover:bg-success/15 focus-visible:ring-2"
@@ -174,17 +178,12 @@ export function SidebarDoneHoverPreview({
           </div>
           <ul aria-label={gt`Finished threads`} data-testid="sidebar-done-preview">
             {threads.map((thread) => (
-              <li
-                key={`${thread.environmentId}:${thread.id}`}
-                className="flex items-start gap-1"
-              >
+              <li key={`${thread.environmentId}:${thread.id}`} className="flex items-start gap-1">
                 <DonePreviewThread
                   thread={thread}
                   projectName={projectNameOf?.(thread) ?? null}
                   environmentLabel={environmentLabelOf?.(thread) ?? null}
-                  providerEntryByInstanceId={
-                    providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES
-                  }
+                  providerEntryByInstanceId={providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES}
                   onModelPickerOpenChange={setModelPickerOpen}
                   onOpen={() => {
                     setModelPickerOpen(false);

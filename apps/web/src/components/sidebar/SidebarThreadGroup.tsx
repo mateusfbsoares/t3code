@@ -73,6 +73,10 @@ import {
   resolveCompletionVisitedAt,
   unacknowledgedDoneThreads,
 } from "./SidebarDoneHoverPreview";
+import {
+  SidebarGroupHoverPreview,
+  type SidebarGroupPreviewSource,
+} from "./SidebarGroupHoverPreview";
 import { useMarkThreadVisited } from "../../hooks/useThreadActions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -294,18 +298,29 @@ function GroupWorkingStatus() {
   );
 }
 
-export function SidebarWorkingGroupHeading({ group }: { group: ThreadGroup }) {
+export function SidebarWorkingGroupHeading({
+  group,
+  ...preview
+}: SidebarGroupPreviewSource & { group: ThreadGroup }) {
   return (
-    <li className="flex h-9 shrink-0 list-none items-center gap-2 ps-1.5 pe-2.5 pt-1 text-sm font-medium text-sidebar-foreground/75">
-      <span className="size-3 shrink-0" aria-hidden />
-      {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-      <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)} title={group.name}>
-        {group.name}
-      </span>
-      <GroupWorkingStatus />
-      <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums">
-        0
-      </span>
+    <li className="flex h-9 shrink-0 list-none pt-1">
+      <SidebarGroupHoverPreview
+        {...preview}
+        name={group.name}
+        trigger={
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md ps-1.5 pe-2.5 text-sm font-medium text-sidebar-foreground/75 hover:bg-sidebar-row-hover" />
+        }
+      >
+        <span className="size-3 shrink-0" aria-hidden />
+        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+        <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)}>
+          {group.name}
+        </span>
+        <GroupWorkingStatus />
+        <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums">
+          0
+        </span>
+      </SidebarGroupHoverPreview>
     </li>
   );
 }
@@ -335,6 +350,8 @@ export function SidebarThreadGroup(props: {
   environmentLabelOf?: ((thread: Thread) => string | null) | undefined;
   providerEntriesOf?: ((thread: Thread) => ReadonlyMap<string, SidebarProviderEntry>) | undefined;
   onOpenThread?: ((thread: Thread) => void) | undefined;
+  /** Listed when the heading is hovered. */
+  previewThreads?: readonly Thread[] | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -427,6 +444,7 @@ export function SidebarThreadGroup(props: {
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+  const [donePreviewOpen, setDonePreviewOpen] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
@@ -476,21 +494,32 @@ export function SidebarThreadGroup(props: {
         setMenuOpen(true);
       }}
     >
-      <button
-        type="button"
-        data-sidebar-row={id}
-        aria-expanded={!collapsed}
-        // Collapsed, the open thread has no row, so its group's heading says where it is.
-        aria-current={collapsed && active ? "true" : undefined}
+      <SidebarGroupHoverPreview
+        name={group.name}
+        previewThreads={props.previewThreads}
+        projectNameOf={props.projectNameOf}
+        environmentLabelOf={props.environmentLabelOf}
+        providerEntriesOf={props.providerEntriesOf}
+        onOpenThread={props.onOpenThread}
+        suppressed={menuOpen || isDragging || donePreviewOpen}
         onClick={props.onToggle}
-        className={cn(
-          // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
-          "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          active
-            ? "text-sidebar-foreground"
-            : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
-          collapsed && active && "bg-primary/10 hover:bg-primary/15",
-        )}
+        trigger={
+          <button
+            type="button"
+            data-sidebar-row={id}
+            aria-expanded={!collapsed}
+            // Collapsed, the open thread has no row, so its group's heading says where it is.
+            aria-current={collapsed && active ? "true" : undefined}
+            className={cn(
+              // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
+              "flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md ps-1.5 pe-2.5 any-pointer-coarse:pe-9 text-left text-sm font-medium outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              active
+                ? "text-sidebar-foreground"
+                : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+              collapsed && active && "bg-primary/10 hover:bg-primary/15",
+            )}
+          />
+        }
       >
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
@@ -511,7 +540,12 @@ export function SidebarThreadGroup(props: {
           }
           label={group.name}
           align="start"
-          disabled={cutOffName !== group.name || isDragging || menuOpen}
+          disabled={
+            cutOffName !== group.name ||
+            isDragging ||
+            menuOpen ||
+            (props.previewThreads?.length ?? 0) > 0
+          }
         >
           {group.name}
         </SharedTooltipTrigger>
@@ -542,6 +576,7 @@ export function SidebarThreadGroup(props: {
               onAcknowledgeAll={() => {
                 for (const thread of doneThreads) acknowledgeDoneThread(thread);
               }}
+              onOpenChange={setDonePreviewOpen}
               triggerClassName="-m-0.5 rounded-sm p-0.5 hover:bg-success/15"
             >
               <TopStatusIcon icon={status.icon} className={status.className} />
@@ -566,7 +601,7 @@ export function SidebarThreadGroup(props: {
           {visibleMembers.length}
           {props.outline.partial ? "+" : null}
         </span>
-      </button>
+      </SidebarGroupHoverPreview>
       <Menu
         open={menuOpen}
         onOpenChange={(open) => {
