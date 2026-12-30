@@ -38,7 +38,10 @@ import {
   trackPendingUserInputRequest,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
-import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+} from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type {
   EnvironmentId,
@@ -74,6 +77,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+
 import type {
   EnvironmentConnectionPresentation,
   IndirectUploadRoute,
@@ -210,7 +214,7 @@ import {
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
-import { useDictationShortcut } from "../../speech/useDictationShortcut";
+import { useDictationShortcut, type DictationHandover } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import {
   useEnvironmentSpeechInput,
@@ -327,6 +331,7 @@ import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+import type { CitableSelectionHandle } from "./AssistantSelectionToolbar";
 import { toastManager } from "../ui/toast";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
@@ -621,6 +626,7 @@ export interface ChatComposerProps {
   composerFilesRef: React.RefObject<ComposerFileAttachment[]>;
   composerTerminalContextsRef: React.RefObject<TerminalContextDraft[]>;
   composerRef: React.RefObject<ChatComposerHandle | null>;
+  citableSelectionRef?: React.RefObject<CitableSelectionHandle | null>;
   onPageScrollKeyDown: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
@@ -827,6 +833,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onComposerOverlayHeightChange,
     promptRef,
     composerRef,
+    citableSelectionRef,
     composerImagesRef,
     composerFilesRef,
     composerTerminalContextsRef,
@@ -2580,6 +2587,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionsVisible =
     composerMenuOpen && !hiddenThread && !speechInput.freezesEditor;
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
+  const citeSelectionForDictation = (dictation: DictationHandover) => {
+    // Until a destination is chosen, the press sets the microphone up, which a comment cannot do.
+    if (speechInput.transcriptionEnvironmentLabel === null) return false;
+    const selection = citableSelectionRef?.current?.read();
+    if (!selection) return false;
+    if (selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+      toastManager.add({ type: "warning", title: gt`Selection is too long to cite` });
+      return false;
+    }
+    const cited =
+      composerRef.current?.citeAssistantText(selection.citation, {
+        ...selection.sourceAnchor,
+        dictation,
+      }) ?? false;
+    if (cited) citableSelectionRef?.current?.clear();
+    return cited;
+  };
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2587,6 +2611,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     disabled: dictationDisabled,
     terminalOpen,
     isModelPickerOpen: modelPickerOpen.getState,
+    citableSelection: {
+      exists: () => Boolean(citableSelectionRef?.current?.read()),
+      cite: citeSelectionForDictation,
+    },
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
   const dictationLevelFloats =
