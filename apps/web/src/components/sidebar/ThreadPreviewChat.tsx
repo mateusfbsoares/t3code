@@ -3,7 +3,7 @@ import { T } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { ComposerHandleContext } from "~/composerHandleContext";
-import { useQuietThreadShell } from "~/state/entities";
+import { useQuietThreadShell, useThreadUpdatedAt } from "~/state/entities";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 
 const ChatView = lazy(() => import("../ChatView"));
@@ -46,7 +46,9 @@ function LoadedThreadPreviewChat({
   onClose,
 }: Parameters<typeof ThreadPreviewChat>[0]) {
   const shell = useQuietThreadShell(threadRef);
-  if (shell === null) return loadingThread;
+  // No thread list holds an archived thread, so wait for its own data instead.
+  const unlistedUpdatedAt = useThreadUpdatedAt(shell === null ? threadRef : null);
+  if (shell === null && unlistedUpdatedAt === null) return loadingThread;
   return (
     <Suspense fallback={loadingThread}>
       <BackgroundThreadContext value>

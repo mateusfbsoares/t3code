@@ -13,15 +13,19 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { openApp } from "../../../test/openApp";
+import { openSidebarThreadHoverPreview } from "./SidebarThreadHoverPreview";
 
-vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
-  const [actual, { fakeDriver }, Layer] = await Promise.all([
-    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
-    import("../../../test/fakeEnvironment"),
-    import("effect/Layer"),
-  ]);
-  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
-});
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
 it("shows the real conversation and composer in a sidebar hover", async () => {
   await page.viewport(1400, 900);
@@ -76,4 +80,25 @@ it("shows the real conversation and composer in a sidebar hover", async () => {
   await editor.click();
   await userEvent.keyboard("{Escape}");
   await expect.element(preview).not.toBeInTheDocument();
+});
+
+it("loads the preview of an archived thread, which no thread list holds", async () => {
+  await page.viewport(1400, 900);
+  const open = threadWithHistory("hover-current", 1);
+  const archived = { ...threadWithHistory("hover-archived", 1), archived: true as const };
+  using _environment = installFakeEnvironment([open, archived], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${open.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${open.id}.`)).toBeVisible();
+
+  openSidebarThreadHoverPreview({
+    threadRef: scopeThreadRef(ENVIRONMENT_ID, archived.id),
+    row: document.body,
+    anchorRight: 260,
+    anchorTop: 200,
+    onOpenThread: () => {},
+  });
+
+  const preview = page.getByTestId("sidebar-thread-hover-preview");
+  await expect.element(preview.getByText(`Answer 0 for ${archived.id}.`)).toBeVisible();
+  await expect.element(preview.getByText("This thread is archived")).toBeVisible();
 });
