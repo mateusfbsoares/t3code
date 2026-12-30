@@ -14,6 +14,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "pin-tab"
+  | "unpin-tab"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -24,6 +26,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | GroupMenuId
   | "rename"
+  | "use-generated-title"
   | "regenerate-title"
   | "mark-unread"
   | "organize"
@@ -118,11 +121,14 @@ export interface ThreadActionMenuState {
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly isPinned: boolean;
+  readonly isTabPinned?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
+  /** True when the user manually renamed the thread and locked its title against generated titles. */
+  readonly hasManualTitle?: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
@@ -169,6 +175,9 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "organize",
     "hand-off",
     "popout",
+    "pin-tab",
+    "unpin-tab",
+    "use-generated-title",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -257,7 +266,6 @@ export function buildGroupMenuItems(
 export const THREAD_ACTION_SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   popout: "thread.popout",
   settle: "thread.settle",
-  unsettle: "thread.settle",
   pin: "thread.pin",
   unpin: "thread.pin",
   "regenerate-title": "thread.regenerateTitle",
@@ -389,6 +397,19 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? {
+                id: "unpin-tab" as const,
+                label: resolve(msg("Unpin tab")),
+              }
+            : {
+                id: "pin-tab" as const,
+                label: resolve(msg("Pin as tab")),
+              },
+        ]
+      : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -475,6 +496,14 @@ export function buildSidebarThreadMenuItems(
         label: resolve(msg("Rename…")),
         disabled: state.canRename === false,
       },
+      ...(state.hasManualTitle
+        ? [
+            {
+              id: "use-generated-title" as const,
+              label: "Resume generated title",
+            },
+          ]
+        : []),
       ...(state.supports.titleRegeneration
         ? [
             {
@@ -576,6 +605,13 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.isTabPinned !== undefined && (state.isTabPinned || !state.isSettled)
+      ? [
+          state.isTabPinned
+            ? { id: "unpin-tab" as const, label: resolve(msg("Unpin tab")), icon: "pin-off" }
+            : { id: "pin-tab" as const, label: resolve(msg("Pin as tab")), icon: "pin" },
+        ]
+      : []),
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -610,6 +646,15 @@ export function buildThreadActionMenuItems(
       disabled: state.canRename === false,
       separatorBefore: true,
     },
+    ...(state.hasManualTitle
+      ? [
+          {
+            id: "use-generated-title" as const,
+            label: "Resume generated title",
+            icon: "refresh-cw",
+          },
+        ]
+      : []),
     ...(state.supports.titleRegeneration
       ? [
           {

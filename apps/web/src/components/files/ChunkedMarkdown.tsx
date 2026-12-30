@@ -5,7 +5,13 @@ import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import type { Nodes, Root } from "hast";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import {
   markdownFileChips,
@@ -15,13 +21,22 @@ import {
 import { renderedMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
+import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownFileLinkMeta, normalizeMarkdownLinkHrefKey } from "~/markdown-links";
 import { serverEnvironment } from "~/state/server";
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { countLineBreaks } from "./fullFileText";
-import { findMarkdownFragment, type MarkdownPiece } from "./markdownPieces";
+import { findMarkdownFragment, markdownPieces, type MarkdownPiece } from "./markdownPieces";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import {
+  compactText,
+  findQuotedText,
+  findRenderedLines,
+  holdRevealedRange,
+  paintRenderedReveal,
+  locateRenderedLine,
+} from "./renderedLineReveal";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const ESTIMATED_LINE_PX = 24;
@@ -236,6 +251,37 @@ function useSelectedRowIndices(container: HTMLElement | null) {
   return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
 }
 
+/** The piece a quote starts in, matching its rendered text, or at least its first line. */
+function quotedPieceIndex(
+  pieces: readonly MarkdownPiece[],
+  quote: string,
+  shownText: (piece: MarkdownPiece) => string,
+): number {
+  const full = compactText(quote);
+  const firstLine = compactText(quote.split("\n").find((line) => line.trim()) ?? "");
+  if (!full) return -1;
+  let text = "";
+  let firstLineRow = -1;
+  const starts: number[] = [];
+  for (const [index, piece] of pieces.entries()) {
+    const from = Math.max(0, text.length - full.length);
+    starts.push(text.length);
+    text += compactText(shownText(piece));
+    const found = text.indexOf(full, from);
+    if (found >= 0) return starts.findLastIndex((start) => start <= found);
+    if (firstLineRow < 0 && text.indexOf(firstLine, starts[index]) >= 0) firstLineRow = index;
+  }
+  return firstLineRow;
+}
+
+export interface RenderedReveal {
+  readonly line: number | null;
+  readonly endLine: number | null;
+  /** Rendered text to find when the reference has no source line. */
+  readonly text: string | null;
+  readonly requestId: number;
+}
+
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   /** The whole file, which copying all of it copies. */
@@ -250,6 +296,10 @@ export function ChunkedMarkdown(props: {
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
+  /** File lines a link points at, shown and tinted in the rendered text. */
+  readonly reveal?: RenderedReveal | null | undefined;
+  /** Whether the reveal found its lines; when not, the caller can show the source instead. */
+  readonly onRevealDone?: ((requestId: number, found: boolean) => void) | undefined;
 }) {
   const { text, pieces } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -285,6 +335,116 @@ export function ChunkedMarkdown(props: {
     props.cwd,
     props.relativePath,
   );
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const revealDone = useEffectEvent((requestId: number, found: boolean) =>
+    props.onRevealDone?.(requestId, found),
+  );
+  const handledRevealId = useRef<number | null>(null);
+  const clearRevealPaint = useRef<(() => void) | null>(null);
+  const revealRequestId = props.reveal?.requestId ?? null;
+  const revealLine = props.reveal?.line ?? null;
+  const revealEndLine = props.reveal?.endLine ?? null;
+  const revealText = props.reveal?.text ?? null;
+  const loading = props.loading === true;
+  const { cwd, relativePath } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list to the linked lines and paints them with a CSS highlight
+  useEffect(() => {
+    if (revealRequestId === null || !container) return;
+    if (revealLine === null && revealText === null) return;
+    if (handledRevealId.current === revealRequestId) return;
+    const reveal = { requestId: revealRequestId, line: revealLine ?? 1, endLine: revealEndLine };
+    const base: MarkdownLinkBase = {
+      cwd,
+      dir: fileMarkdownBaseDir(cwd, relativePath),
+      homeDirectory,
+      windowsDrivePaths,
+    };
+    const shownText = (piece: MarkdownPiece) =>
+      piece.plainText ?? renderedMarkdownText(piece.tree, base);
+    // Each line's expected position renders all the lines before it, so keep what was rendered.
+    const rendered = new Map<string, string>();
+    const render = (markdown: string) => {
+      let shown = rendered.get(markdown);
+      if (shown === undefined) {
+        shown = markdownPieces(markdown, math).map(shownText).join("\0");
+        rendered.set(markdown, shown);
+      }
+      return shown;
+    };
+    const lines = revealLine === null ? [] : text.split(/\r\n|\r|\n/);
+    const target = {
+      lines,
+      start: reveal.line - 1,
+      end: Math.min((reveal.endLine ?? reveal.line) - 1, lines.length - 1),
+    };
+    const found =
+      revealLine === null ? null : locateRenderedLine(pieces.map(shownText), target, render);
+    const row =
+      revealLine === null
+        ? quotedPieceIndex(pieces, revealText ?? "", shownText)
+        : (found?.row ?? -1);
+    if (row < 0) {
+      if (loading) return;
+      handledRevealId.current = reveal.requestId;
+      revealDone(reveal.requestId, false);
+      return;
+    }
+    let cancelled = false;
+    let frameId = 0;
+    const rowElement = () => container.querySelector(`[data-markdown-find-row="${row}"]`);
+    const locate = () => {
+      const element = rowElement();
+      if (!element) return null;
+      return revealLine === null
+        ? findQuotedText(container, revealText ?? "", { from: element, partial: true })
+        : findRenderedLines(element, target, found!.rowStart, render);
+    };
+    const paint = (range: Range) => {
+      clearRevealPaint.current?.();
+      clearRevealPaint.current = paintRenderedReveal(range, container);
+    };
+    const finish = (range: Range | null) => {
+      handledRevealId.current = reveal.requestId;
+      if (range) {
+        paint(range);
+        holdRevealedRange(range, container, locate, paint);
+      }
+      revealDone(reveal.requestId, range !== null);
+    };
+    const attempt = (tries: number) => {
+      frameId = requestAnimationFrame(() => {
+        if (cancelled) return;
+        const element = rowElement();
+        const range = locate();
+        // Rows mount a frame or two after the scroll, and their images and math a little later.
+        if (range || tries >= (element ? 10 : 60)) finish(range);
+        else attempt(tries + 1);
+      });
+    };
+    void listRef.current?.scrollToIndex({ index: row, viewPosition: 0.3, animated: false });
+    attempt(0);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frameId);
+    };
+  }, [
+    revealRequestId,
+    revealLine,
+    revealEndLine,
+    revealText,
+    container,
+    text,
+    pieces,
+    loading,
+    cwd,
+    relativePath,
+    homeDirectory,
+    windowsDrivePaths,
+    math,
+  ]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes the CSS highlight this list painted
+  useEffect(() => () => clearRevealPaint.current?.(), []);
+
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved piece to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
@@ -359,6 +519,10 @@ export function ChunkedMarkdown(props: {
         return () => ownerDocument.removeEventListener("copy", copyWholeFile);
       }}
       className="flex min-h-0 flex-1 flex-col"
+      onPointerDownCapture={() => {
+        clearRevealPaint.current?.();
+        clearRevealPaint.current = null;
+      }}
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
     >
