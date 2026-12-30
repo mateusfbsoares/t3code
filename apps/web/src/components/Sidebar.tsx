@@ -208,6 +208,7 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -278,7 +279,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
-import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarThreadActions, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1154,6 +1155,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  // The search row stays hidden until the search button opens it.
+  const [searchRevealed, setSearchRevealed] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
@@ -3489,6 +3492,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : {}),
                 branch: thread.branch ?? null,
                 isPinned,
+                isTabPinned: isThreadTabPinned(threadRef),
                 isSettled,
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
@@ -3574,6 +3578,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "pin-tab":
+            pinThreadTab(threadRef);
+            return;
+          case "unpin-tab":
+            unpinThreadTab(threadRef);
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
@@ -3837,7 +3847,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader
+        isElectron={isElectron}
+        actions={
+          <SidebarThreadActions
+            hasProjects={projects.length > 0 || excludedIds.length > 0}
+            projectScope={
+              <SidebarProjectScopeMenu
+                triggerRef={projectScopeTriggerRef}
+                environments={environments}
+                excludedEnvironmentIds={excludedEnvironmentIds}
+                onChangeEnvironmentFilter={changeEnvironmentFilter}
+                scopeGroups={scopeGroups}
+                scopedProjectGroups={scopedProjectGroups}
+                projectScopeKeys={projectScopeKeys}
+                showProjectEnvironments={showProjectEnvironments}
+                primaryEnvironmentId={primaryEnvironmentId}
+                environmentMachineById={environmentMachineById}
+                keybindings={keybindings}
+                onSetProjectScopeKeys={setProjectScopeKeys}
+                onToggleProjectScopeKey={toggleProjectScopeKey}
+                onOpenProjectSettings={openProjectSettings}
+                onOpenAddProject={openAddProjectCommandPalette}
+              />
+            }
+            onNewThread={handleNewThreadClick}
+            newThreadDisabled={projects.length === 0}
+            newThreadShortcutLabel={newThreadShortcutLabel}
+            newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+            showNewThreadInProjectHint={!canReuseCurrentProject}
+            onOpenSearch={() => {
+              setSearchRevealed(true);
+              threadSearchInputRef.current?.focus();
+            }}
+          />
+        }
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -3862,35 +3907,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 return;
               }
               setSearchFocused(false);
+              if (!isSearchingThreads) setSearchRevealed(false);
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
             <SidebarThreadHeader
-              hasProjects={projects.length > 0 || excludedIds.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  triggerRef={projectScopeTriggerRef}
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={!canReuseCurrentProject}
+              searchOpen={searchRevealed || searchFocused || isSearchingThreads}
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
