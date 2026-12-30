@@ -18,7 +18,6 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { useComposerDraftModelState } from "../../composerDraftStore";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
-import { projectIconTintClassName } from "../../projectIconColors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
@@ -51,7 +50,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -826,8 +824,6 @@ type SortableThreadRowBag = Pick<
 >;
 
 export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
-/** Stronger inside a colored group, whose own tint mutes the amber. */
-const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
@@ -1294,8 +1290,6 @@ type SidebarThreadRowProps = {
   followsMultiDrag?: boolean | undefined;
   /** Outline rows: the open thread is in this group. */
   activeGroup?: boolean | undefined;
-  /** Outline rows: the group's color, drawn behind the row. */
-  groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
@@ -1773,9 +1767,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
-  // A thread dragged on its own can land in another group, so it drops its tint.
-  const groupTint =
-    variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
@@ -1786,10 +1777,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
-          ? cn(
-              groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
-              "text-sidebar-foreground",
-            )
+          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
           : shouldRecede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -1925,7 +1913,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
         className={cn(
           "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-          shouldRecede ? "font-normal" : "font-medium",
+          // A wrapped title keeps one weight: a heavier selected one can take a second line.
+          shouldRecede || titleWraps ? "font-normal" : "font-medium",
           isRegeneratingTitle
             ? cn("relative text-muted-foreground", titleOverflowClassName)
             : variant !== "slim"
@@ -2580,12 +2569,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ? "ps-9"
               : "ps-5"),
           outline && "relative",
-          groupTint &&
-            cn(
-              "isolate before:absolute before:inset-x-0 before:-top-px before:bottom-0 before:-z-10",
-              props.lastInGroup && "before:rounded-b-md",
-              projectIconTintClassName(groupTint),
-            ),
         )}
       >
         {outline && props.subgroup && props.dragInGroup == null ? (
