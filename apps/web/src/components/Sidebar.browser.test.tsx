@@ -1755,6 +1755,47 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
+  it("keeps placeholder-only groups and counts only visible threads", async () => {
+    const proj = project("active");
+    const group = { id: "mixed-group", name: "Mixed group" };
+    const emptyGroup = { id: "placeholder-group", name: "Placeholder group" };
+    const thread = (id: string, title: string, threadGroup?: typeof group) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        projectId: proj.id,
+        id: ThreadId.make(id),
+        title,
+        ...(threadGroup ? { group: threadGroup } : {}),
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("emoji-placeholder", "📌", group),
+      thread("text-placeholder", "Pin", emptyGroup),
+      thread("loose-placeholder", "pin"),
+      thread("real-thread", "Pin troubleshooting", group),
+    ]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect
+      .element(screen.getByTestId("sidebar-tab-inbox"))
+      .toHaveAttribute("aria-label", "Inbox 1");
+    const heading = (id: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:active:${id}"]`,
+      )?.textContent;
+    await expect.poll(() => heading(group.id)).toMatch(/1$/);
+    await expect.poll(() => heading(emptyGroup.id)).toMatch(/0$/);
+    await expect.element(screen.getByText("Pin troubleshooting", { exact: true })).toBeVisible();
+    for (const title of ["📌", "Pin", "pin"]) {
+      await expect.element(screen.getByText(title, { exact: true })).not.toBeInTheDocument();
+    }
+  });
+
   // regression: #62559 grouped rows drew the project icon after the layout hid it
   it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
