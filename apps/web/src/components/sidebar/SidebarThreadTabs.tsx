@@ -1,6 +1,7 @@
 import { Tabs } from "@base-ui/react/tabs";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread-status";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import {
@@ -15,12 +16,14 @@ import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import type { SnoozePreset } from "../Sidebar.snooze";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
   resolveThreadStatusPresentation,
   ThreadStateTime,
   TopStatusIcon,
 } from "./SidebarThreadRow";
+import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { useThreadLines } from "./threadSummaryStore";
 
 export const SidebarTabSchema = Schema.Literals([
@@ -47,20 +50,30 @@ export function SidebarThreadTabs({
   tabs,
   projectNameOf,
   environmentLabelOf,
+  timestampFormat,
   onSelect,
   onOpenThread,
   onUnarchiveThread,
+  onSnoozeThread,
+  onUnsnoozeThread,
 }: {
   tab: SidebarTab;
   tabs: Readonly<Record<SidebarTab, SidebarTabContent>>;
   projectNameOf: (thread: EnvironmentThreadShell) => string | null;
   environmentLabelOf: (thread: EnvironmentThreadShell) => string | null;
+  timestampFormat?: TimestampFormat;
   onSelect: (tab: SidebarTab) => void;
   onOpenThread: (thread: EnvironmentThreadShell) => void;
   onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
+  onSnoozeThread?: (
+    thread: EnvironmentThreadShell,
+    preset: Pick<SnoozePreset, "snoozedUntil">,
+  ) => void;
+  onUnsnoozeThread?: (thread: EnvironmentThreadShell) => void;
 }) {
   const gt = useGT();
   const [previewed, setPreviewed] = useState<SidebarTab | null>(null);
+  const [snoozePickerOpen, setSnoozePickerOpen] = useState(false);
   // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
   const entries = [
     {
@@ -113,10 +126,11 @@ export function SidebarThreadTabs({
           const showIcon = value !== "working" || isWorkingActive;
           // The open tab's threads are already listed right below.
           const canPreview = value !== tab && threads.length > 0;
+          const keepOpenForPicker = value === "snoozed" && snoozePickerOpen;
           return (
             <PreviewCard
               key={value}
-              open={canPreview && previewed === value}
+              open={canPreview && (previewed === value || keepOpenForPicker)}
               onOpenChange={(open) =>
                 setPreviewed((current) => (open ? value : current === value ? null : current))
               }
@@ -161,6 +175,7 @@ export function SidebarThreadTabs({
               </PreviewCardTrigger>
               <PreviewCardPopup
                 side="bottom"
+                onPointerEnter={() => setPreviewed(value)}
                 className="max-h-(--available-height) w-max max-w-[min(42rem,calc(100vw-2rem))] min-w-72 overflow-y-auto"
               >
                 <div className="p-1">
@@ -177,7 +192,18 @@ export function SidebarThreadTabs({
                           thread={thread}
                           projectName={projectNameOf(thread)}
                           environmentLabel={environmentLabelOf(thread)}
+                          timestampFormat={timestampFormat}
+                          onSnooze={
+                            onSnoozeThread ? (preset) => onSnoozeThread(thread, preset) : undefined
+                          }
+                          onUnsnooze={
+                            onUnsnoozeThread ? () => onUnsnoozeThread(thread) : undefined
+                          }
+                          onSnoozePickerOpenChange={
+                            value === "snoozed" ? setSnoozePickerOpen : undefined
+                          }
                           onOpen={() => {
+                            setSnoozePickerOpen(false);
                             setPreviewed(null);
                             onOpenThread(thread);
                           }}
@@ -215,11 +241,19 @@ function PreviewThread({
   thread,
   projectName,
   environmentLabel,
+  timestampFormat,
+  onSnooze,
+  onUnsnooze,
+  onSnoozePickerOpenChange,
   onOpen,
 }: {
   thread: EnvironmentThreadShell;
   projectName: string | null;
   environmentLabel: string | null;
+  timestampFormat?: TimestampFormat | undefined;
+  onSnooze?: ((preset: Pick<SnoozePreset, "snoozedUntil">) => void) | undefined;
+  onUnsnooze?: (() => void) | undefined;
+  onSnoozePickerOpenChange?: ((open: boolean) => void) | undefined;
   onOpen: () => void;
 }) {
   const gt = useGT();
@@ -231,10 +265,23 @@ function PreviewThread({
   });
   const lines = useThreadLines(thread);
   const displayTitle = lines.title ?? thread.title;
+  const canEditSnooze =
+    thread.snoozedUntil != null &&
+    onSnooze != null &&
+    onUnsnooze != null &&
+    timestampFormat != null &&
+    Date.parse(thread.snoozedUntil) > Date.now();
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onOpen}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
       className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
     >
       <span className="flex w-full items-start gap-2">
@@ -246,7 +293,24 @@ function PreviewThread({
         <span className="min-w-0 wrap-break-word" dir={textDirection(displayTitle) ?? "auto"}>
           {displayTitle}
         </span>
-        <ThreadStateTime thread={thread} />
+        {canEditSnooze ? (
+          <SnoozeHoverPicker
+            snoozedUntil={thread.snoozedUntil!}
+            environmentId={thread.environmentId}
+            timestampFormat={timestampFormat}
+            onSnooze={onSnooze}
+            onUnsnooze={onUnsnooze}
+            onOpenChange={onSnoozePickerOpenChange}
+            side="right"
+            align="start"
+            sideOffset={10}
+            className="-mx-1 px-1 transition-colors hover:bg-info/15"
+          >
+            <ThreadStateTime thread={thread} />
+          </SnoozeHoverPicker>
+        ) : (
+          <ThreadStateTime thread={thread} />
+        )}
         {environmentLabel ? (
           <span
             className="max-w-36 shrink-0 truncate text-muted-foreground/60"
@@ -268,6 +332,6 @@ function PreviewThread({
           {lines.description}
         </span>
       ) : null}
-    </button>
+    </div>
   );
 }
