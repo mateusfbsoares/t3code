@@ -3064,3 +3064,11 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Nothing fades or waits on the way in or out of a hover. */
+:is([class*="hover:"], [class*="group-hover"], [class*="peer-hover"]),
+:is([data-slot="tooltip-positioner"], [data-slot="tooltip-popup"], [data-slot="popover-popup"]),
+:is([data-slot="preview-card-popup"], [data-slot="scroll-area-scrollbar"]) {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}

@@ -8,10 +8,11 @@ import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
 import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react";
 import { SendHorizontalIcon } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 
+import { trackSafePolygon } from "~/lib/safePolygon";
 import { cn, newMessageId } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { readEnvironmentScope } from "~/state/session";
@@ -40,17 +41,16 @@ const useSidebarThreadHoverPreviewStore = create<SidebarThreadHoverPreviewState>
   pointerInside: false,
 }));
 
-let closeTimer: ReturnType<typeof setTimeout> | null = null;
+let pathGuard: { stop: () => void } | null = null;
+let lastRow: HTMLElement | null = null;
 
-function cancelCloseTimer() {
-  if (closeTimer !== null) {
-    clearTimeout(closeTimer);
-    closeTimer = null;
-  }
+function stopPathGuard() {
+  pathGuard?.stop();
+  pathGuard = null;
 }
 
 export function openSidebarThreadHoverPreview(entry: SidebarThreadHoverPreviewEntry) {
-  cancelCloseTimer();
+  stopPathGuard();
   const prev = useSidebarThreadHoverPreviewStore.getState().active;
   if (prev?.keepTabOpen && prev.keepTabOpen !== entry.keepTabOpen) {
     prev.keepTabOpen(false);
@@ -62,19 +62,43 @@ export function openSidebarThreadHoverPreview(entry: SidebarThreadHoverPreviewEn
   useSidebarThreadHoverPreviewStore.setState({ active: entry });
 }
 
-export function scheduleCloseSidebarThreadHoverPreview(delayMs = 160) {
-  cancelCloseTimer();
-  closeTimer = setTimeout(() => {
-    closeTimer = null;
-    const state = useSidebarThreadHoverPreviewStore.getState();
-    if (state.pointerInside) return;
-    state.active?.keepTabOpen?.(false);
-    useSidebarThreadHoverPreviewStore.setState({ active: null });
-  }, delayMs);
+/** Closes at once, unless the pointer is on its way from a row to the preview or back. */
+export function leaveSidebarThreadHoverPreview(
+  event: PointerEvent<HTMLElement>,
+  from: "row" | "preview" = "row",
+) {
+  stopPathGuard();
+  if (from === "row") lastRow = event.currentTarget;
+  const preview = document.querySelector<HTMLElement>(
+    "[data-testid='sidebar-thread-hover-preview']",
+  );
+  const floating = from === "row" ? preview : lastRow;
+  if (!floating?.isConnected) return closeSidebarThreadHoverPreview();
+  const tracker = trackSafePolygon({
+    reference: event.currentTarget,
+    floating,
+    side: from === "row" ? "right" : "left",
+    origin: { x: event.clientX, y: event.clientY },
+    leaveEvent: {
+      type: event.type,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      target: event.target,
+      relatedTarget: event.relatedTarget,
+    },
+    onLand: () => {
+      pathGuard = null;
+    },
+    onClose: () => {
+      pathGuard = null;
+      closeSidebarThreadHoverPreview();
+    },
+  });
+  if (tracker.active) pathGuard = tracker;
 }
 
 export function closeSidebarThreadHoverPreview() {
-  cancelCloseTimer();
+  stopPathGuard();
   const state = useSidebarThreadHoverPreviewStore.getState();
   state.active?.keepTabOpen?.(false);
   useSidebarThreadHoverPreviewStore.setState({ active: null, pointerInside: false });
@@ -283,14 +307,13 @@ export function SidebarThreadHoverPreviewPortal() {
       data-testid="sidebar-thread-hover-preview"
       style={{ position: "fixed", left, top, width, height }}
       onPointerEnter={() => {
-        cancelCloseTimer();
+        stopPathGuard();
         useSidebarThreadHoverPreviewStore.setState({ pointerInside: true });
         active.keepTabOpen?.(true);
       }}
-      onPointerLeave={() => {
+      onPointerLeave={(event) => {
         useSidebarThreadHoverPreviewStore.setState({ pointerInside: false });
-        active.keepTabOpen?.(false);
-        scheduleCloseSidebarThreadHoverPreview(120);
+        leaveSidebarThreadHoverPreview(event, "preview");
       }}
       className="z-50 flex overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl"
     >

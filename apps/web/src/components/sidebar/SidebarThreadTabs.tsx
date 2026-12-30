@@ -25,7 +25,7 @@ import { ThreadHoverCard } from "../ThreadHoverCard";
 import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
-  scheduleCloseSidebarThreadHoverPreview,
+  leaveSidebarThreadHoverPreview,
 } from "./SidebarThreadHoverPreview";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -408,9 +408,7 @@ export function PreviewThread({
           ),
         });
       }}
-      onPointerLeave={() => {
-        scheduleCloseSidebarThreadHoverPreview(160);
-      }}
+      onPointerLeave={leaveSidebarThreadHoverPreview}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();

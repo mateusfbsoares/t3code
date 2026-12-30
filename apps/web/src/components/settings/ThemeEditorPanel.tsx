@@ -503,7 +503,7 @@ export function ThemeEditorPanel({
         if (hoverTarget !== target || !target.isConnected) return;
         const inspection = inspectThemeRoleAtElement(target);
         if (inspection) showInspection(inspection);
-      }, 140);
+      }, 0);
     };
     const handlePointerOut = (event: PointerEvent) => {
       if (event.relatedTarget === null) clearHover();

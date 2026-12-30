@@ -8,7 +8,7 @@ import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
-  scheduleCloseSidebarThreadHoverPreview,
+  leaveSidebarThreadHoverPreview,
   useIsSidebarHoverPreviewActive,
 } from "./SidebarThreadHoverPreview";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
@@ -2490,9 +2490,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       metadataCard: detailsTooltip,
     });
   };
-  const handleRowPointerLeave = () => {
+  const handleRowPointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
     intentPrefetch.onPointerLeave?.();
-    scheduleCloseSidebarThreadHoverPreview(160);
+    leaveSidebarThreadHoverPreview(event);
   };
 
   if (variant !== "card") {

@@ -32,12 +32,6 @@ import {
   useTooltipScrollTracker,
 } from "./tooltip";
 
-// Base UI's tooltip timing: open after a rest, reopen at once right after another closed.
-const OPEN_DELAY_MS = 600;
-const REOPEN_WINDOW_MS = 400;
-// Time to travel from the trigger into a hoverable popup.
-const CLOSE_GRACE_MS = 100;
-
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
   /** Comparable key that changes whenever `render()` output changes while open. */
@@ -78,7 +72,7 @@ interface SafePolygonGuard {
 interface SharedTooltipApi {
   hover(anchor: HTMLElement, content: SharedTooltipContent, onHover: () => void): void;
   leave(anchor: HTMLElement, event: SafePolygonLeaveEvent): void;
-  show(anchor: HTMLElement, content: SharedTooltipContent, immediate: boolean): void;
+  show(anchor: HTMLElement, content: SharedTooltipContent): void;
   refresh(anchor: HTMLElement, content: SharedTooltipContent): void;
   hide(anchor: HTMLElement): void;
   blur(anchor: HTMLElement, next: EventTarget | null): void;
@@ -131,9 +125,6 @@ const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
 export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const popupId = useId();
   const [state, setState] = useState<SharedTooltipState | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pending = useRef<SharedTooltipState | null>(null);
-  const lastClosedAt = useRef(0);
   const current = useRef<SharedTooltipState | null>(null);
   const hovered = useRef<WeakMap<HTMLElement, HoveredTrigger>>(new WeakMap());
   const popupRef = useRef<HTMLDivElement | null>(null);
@@ -142,11 +133,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const commit = (next: SharedTooltipState | null) => {
     current.current = next;
     setState(next);
-  };
-  const clearTimer = () => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
-    pending.current = null;
   };
   const stopSafePolygon = () => {
     const active = safePolygon.current;
@@ -162,10 +148,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     return selection?.isCollapsed === false && popup?.contains(selection.anchorNode) === true;
   };
   const closeNow = (anchor: HTMLElement) => {
-    clearTimer();
     if (holdsSelection()) return;
     if (current.current?.anchor !== anchor || !current.current.open) return;
-    lastClosedAt.current = performance.now();
     current.current.positionAnchor?.freeze();
     commit({ ...current.current, open: false });
   };
@@ -183,9 +167,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     return null;
   };
   const [api] = useState<SharedTooltipApi>(() => {
-    const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
+    const show: SharedTooltipApi["show"] = (anchor, content) => {
       stopSafePolygon();
-      clearTimer();
       const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
@@ -196,18 +179,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
-      const open = current.current?.open === true && !holdsSelection();
-      const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
-      if (immediate || content.delay === 0 || open || reopen) {
-        commit(next);
-        return;
-      }
-      pending.current = next;
-      timer.current = setTimeout(() => {
-        const next = pending.current;
-        pending.current = null;
-        if (next) commit(next);
-      }, content.delay ?? OPEN_DELAY_MS);
+      commit(next);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
       hovered.current.set(anchor, { content, onHover });
@@ -215,7 +187,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       if (guard) {
         if (guard.anchor === anchor) {
           stopSafePolygon();
-          clearTimer();
           current.current?.positionAnchor?.resume();
           onHover();
           return;
@@ -223,24 +194,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         guard.pending = anchor;
         return;
       }
-      show(anchor, content, false);
+      show(anchor, content);
       onHover();
     };
     const hide: SharedTooltipApi["hide"] = (anchor) => {
       if (safePolygon.current?.anchor === anchor) stopSafePolygon();
-      if (pending.current?.anchor === anchor) {
-        clearTimer();
-        return;
-      }
       if (current.current?.anchor !== anchor || !current.current.open) return;
       // Hover-only triggers can move as soon as the pointer leaves, during the close grace period.
       current.current.positionAnchor?.freeze();
-      clearTimer();
-      timer.current = setTimeout(() => {
-        if (holdsSelection()) return;
-        if (current.current?.open) lastClosedAt.current = performance.now();
-        if (current.current) commit({ ...current.current, open: false });
-      }, CLOSE_GRACE_MS);
+      if (holdsSelection()) return;
+      commit({ ...current.current, open: false });
     };
     return {
       hover,
@@ -256,7 +219,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         }
         const active = current.current;
         const isOwnActive = active?.anchor === anchor && active.open;
-        const isOwnPending = pending.current?.anchor === anchor;
         if (isOwnActive && active.hoverable === false) {
           closeNow(anchor);
           return;
@@ -303,7 +265,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           }
           return;
         }
-        if (isOwnActive || isOwnPending) {
+        if (isOwnActive) {
           // Moving back onto an enclosing trigger fires no pointerenter there, so restore it here.
           const ancestor = findHoveredAncestor(event.relatedTarget);
           if (ancestor) {
@@ -318,9 +280,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       refresh(anchor, content) {
         const existingHover = hovered.current.get(anchor);
         if (existingHover) hovered.current.set(anchor, { ...existingHover, content });
-        if (pending.current?.anchor === anchor) {
-          pending.current = { ...pending.current, ...content };
-        }
         const active = current.current;
         if (!active || active.anchor !== anchor) return;
         if (
@@ -352,18 +311,15 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         hide(anchor);
       },
       dismiss(anchor) {
-        clearTimer();
         if (safePolygon.current) {
           stopSafePolygon();
           if (current.current?.open) {
-            lastClosedAt.current = 0;
             current.current.positionAnchor?.freeze();
             commit({ ...current.current, open: false });
           }
           return;
         }
         if (current.current?.anchor !== anchor) return;
-        if (current.current.open) lastClosedAt.current = 0;
         current.current.positionAnchor?.freeze();
         commit({ ...current.current, open: false });
       },
@@ -371,7 +327,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         hovered.current.delete(anchor);
         if (safePolygon.current?.anchor === anchor) stopSafePolygon();
         else if (safePolygon.current?.pending === anchor) safePolygon.current.pending = null;
-        if (pending.current?.anchor === anchor) clearTimer();
         if (current.current?.anchor === anchor && current.current.open) {
           current.current.positionAnchor?.freeze();
           commit({ ...current.current, open: false });
@@ -379,7 +334,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       holdOpen() {
         stopSafePolygon();
-        clearTimer();
       },
       stopSafePolygon,
     };
@@ -533,7 +487,7 @@ export function useSharedTooltip(
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
       if (enabled && focused.matches(":focus-visible")) {
         anchorRef.current = event.currentTarget;
-        api.show(event.currentTarget, content, true);
+        api.show(event.currentTarget, content);
       }
     },
     onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),

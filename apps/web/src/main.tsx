@@ -15,8 +15,11 @@ import { AppRoot } from "./AppRoot";
 import { preloadConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialogHost";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { installInstantTitles } from "./lib/instantTitles";
 import "./patchReport";
 
+const stopInstantTitles = installInstantTitles();
+import.meta.hot?.dispose(stopInstantTitles);
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
