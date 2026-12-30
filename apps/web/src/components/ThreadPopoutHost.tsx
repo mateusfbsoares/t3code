@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
+import { isBrowserSurfaceFocused } from "../lib/previewFocus";
 import { startShiftSelection } from "../lib/shiftSelection";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
@@ -47,10 +48,11 @@ import {
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { startLinkHints } from "../lib/linkHints";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
-import { dispatchPreviewAction } from "./preview/previewActionBus";
+import { dispatchPreviewAction, type PreviewAction } from "./preview/previewActionBus";
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { installInstantTitles } from "~/lib/instantTitles";
@@ -86,6 +88,8 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "usage.open",
+  "theme.select",
+  "themeEditor.toggle",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 
 /**
@@ -100,13 +104,16 @@ function startPopoutWindow(view: Window): () => void {
       void window.desktopBridge?.revealWindow();
     };
   }
-  // The main window's handler acts on the thread of its route. This window's panel hears the
+  // Runs in place without revealing the main window; mirrored styles and toasts update this pop-out.
+  commands["appearance.cycle"] = (event) => runMainWindowCommand("appearance.cycle", event);
+  // The main window's handlers act on the thread of its route. This window's panel hears the
   // action instead, and checks what the user may do.
-  commands["preview.toggle"] = (event) => {
+  const previewCommand = (action: PreviewAction) => (event: KeyboardEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    dispatchPreviewAction("toggle-panel", view);
+    dispatchPreviewAction(action, view);
   };
+  commands["preview.toggle"] = previewCommand("toggle-panel");
   const moveFocus = (direction: 1 | -1) => (event: KeyboardEvent) => {
     if (event.isComposing) return false;
     event.preventDefault();
@@ -117,6 +124,20 @@ function startPopoutWindow(view: Window): () => void {
     startWorkspaceFocusIn(view.document),
     startReloadKeys(view),
     registerCommands(commands, { view }),
+    registerCommands(
+      {
+        "preview.refresh": previewCommand("refresh"),
+        "preview.focusUrl": previewCommand("focus-url"),
+        "preview.zoomIn": previewCommand("zoom-in"),
+        "preview.zoomOut": previewCommand("zoom-out"),
+        "preview.resetZoom": previewCommand("reset-zoom"),
+      },
+      {
+        view,
+        when: () => isBrowserSurfaceFocused(view.document),
+        context: () => ({ previewOpen: true, rightPanelOpen: true }),
+      },
+    ),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
     registerCommands(
       { "workspace.focusNext": moveFocus(1), "workspace.focusPrevious": moveFocus(-1) },
@@ -161,6 +182,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   }, [gone, threadRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
   useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for keys in the pop-out window until it closes
+  useEffect(() => startLinkHints(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);
