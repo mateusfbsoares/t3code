@@ -12,7 +12,7 @@ import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
 } from "./chat/runtimeModeConfig";
-import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { requestWorkspaceContentFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -270,6 +270,8 @@ import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
+import { runMainWindowCommand } from "../shortcuts/dispatcher";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
@@ -378,6 +380,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
+import { DraftHeroUsage } from "./chat/DraftHeroUsage";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
 import {
@@ -388,6 +391,7 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
+import type { CitableSelectionHandle } from "./chat/AssistantSelectionToolbar";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type {
   MessagesTimelineHistoryControls,
@@ -488,6 +492,7 @@ import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
+import { hasCitationLanded } from "./chat/landedCitations";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import { useCodexCliNotice } from "./chat/useCodexCliNotice";
 import {
@@ -865,8 +870,23 @@ export default function ChatView(props: ChatViewProps) {
   const citationActivation = poppedOut
     ? (popoutCitation?.activation ?? "")
     : (routeCitationKey ?? routeCitationHref ?? "");
+  // Decided when the visit starts, so a quote landing now keeps its highlight.
+  const [citationVisit, setCitationVisit] = useState(() => ({
+    routeThreadKey,
+    citationActivation,
+    landed: hasCitationLanded(citationActivation),
+  }));
+  let citationLandedBefore = citationVisit.landed;
+  if (
+    citationVisit.routeThreadKey !== routeThreadKey ||
+    citationVisit.citationActivation !== citationActivation
+  ) {
+    citationLandedBefore = hasCitationLanded(citationActivation);
+    setCitationVisit({ routeThreadKey, citationActivation, landed: citationLandedBefore });
+  }
   const citationRequest = (
     locationCitation &&
+    !citationLandedBefore &&
     locationCitation.environmentId === environmentId &&
     locationCitation.threadId === threadId
       ? { citation: locationCitation, key: citationActivation }
@@ -900,6 +920,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const branchToolbarRef = useRef<BranchToolbarHandle>(null);
+  const citableSelectionRef = useRef<CitableSelectionHandle>(null);
   const citeAssistantText = (
     citation: AssistantCitation,
     sourceAnchor?: AssistantCitationSourceAnchor,
@@ -1298,24 +1319,7 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
   const timelineAnchorMessageId = timelineAnchor.messageId;
-  // LegendList never recomputes anchored end-space geometry, leaving phantom scroll range after content fits.
-  const anchorRunSettled = (() => {
-    if (timelineAnchorMessageId === null) return false;
-    const anchorRun = serverProjection?.runs.find(
-      (run) => run.userMessageId === timelineAnchorMessageId,
-    );
-    if (anchorRun === undefined) return false;
-    return (
-      anchorRun.status !== "preparing" &&
-      anchorRun.status !== "queued" &&
-      anchorRun.status !== "starting" &&
-      anchorRun.status !== "running" &&
-      anchorRun.status !== "waiting"
-    );
-  })();
-  if (anchorRunSettled) {
-    setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
-  }
+  // The anchor outlives its run: dropping its end space would pull a short reply down.
   const storedRightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
@@ -2243,8 +2247,11 @@ export default function ChatView(props: ChatViewProps) {
     sendInFlightRef,
   });
 
-  const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
-    useComposerFocus(composerRef);
+  const {
+    focusComposer: focusComposerStable,
+    restoreComposerFocus,
+    scheduleComposerFocus: scheduleComposerFocusStable,
+  } = useComposerFocus(composerRef);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -2600,12 +2607,14 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollKeyDownStable,
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
+    startStepScroll,
     scrollToEnd,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
     anchorNewTurn,
+    anchorShownTurnStable,
     attachTimelineViewport,
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
@@ -2631,7 +2640,7 @@ export default function ChatView(props: ChatViewProps) {
     workspaceLayoutElement,
     !embedded,
     terminalUiState.terminalOpen,
-    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    isCoarsePointer ? ignoreComposerFocus : restoreComposerFocus,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
@@ -3435,6 +3444,15 @@ export default function ChatView(props: ChatViewProps) {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
       },
+      "chat.focusMain": ({ event }) => {
+        if (event.repeat) return;
+        if (rightPanelMaximized) {
+          toggleRightPanelMaximizedStable();
+          requestWorkspaceContentFocus(view.document);
+          return;
+        }
+        focusComposerStable();
+      },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
@@ -3446,6 +3464,9 @@ export default function ChatView(props: ChatViewProps) {
         !event.isComposing &&
         event.keyCode !== 229 &&
         turnNavigationRef.current?.step("next") === true,
+      // A held key repeats keydown; the first press already glides until the key is let go.
+      "thread.scrollDown": ({ event }) => event.repeat || startStepScroll("down", view),
+      "thread.scrollUp": ({ event }) => event.repeat || startStepScroll("up", view),
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
@@ -3463,15 +3484,14 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
-        // Leave Ctrl+Enter to dictation submission on non-Mac platforms.
+        // Leave Ctrl+Enter to dictation submission on non-Mac platforms, and Mod+Shift+Enter on all.
         if (
           (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput()) &&
           event.key === "Enter" &&
-          event.ctrlKey &&
-          !event.metaKey &&
-          !event.shiftKey &&
           !event.altKey &&
-          !isMacPlatform(navigator.platform)
+          (event.shiftKey
+            ? event.ctrlKey || event.metaKey
+            : event.ctrlKey && !event.metaKey && !isMacPlatform(navigator.platform))
         ) {
           return false;
         }
@@ -3482,6 +3502,8 @@ export default function ChatView(props: ChatViewProps) {
         composerRef.current?.isCaretAtStart() === true &&
         queuedRunsControlRef.current?.editLatest(event.repeat) === true,
       "thread.stop": ({ event }) => {
+        // Escape leaves the thread instead (leaveOnEscape), even while it works.
+        if (event.key === "Escape") return false;
         if (!canInterruptRunningThread) return false;
         // Leave Escape to dictation while it runs.
         if (
@@ -3495,6 +3517,19 @@ export default function ChatView(props: ChatViewProps) {
         if (!event.repeat && composerRef.current?.requestStop() !== true) void onInterruptStable();
       },
     },
+    // Escape opens a new thread without a project, as Chat: New Without Project.
+    leaveOnEscape: (event) =>
+      !embedded &&
+      !poppedOut &&
+      routeKind === "server" &&
+      event.isTrusted &&
+      !event.repeat &&
+      !composerRef.current?.isVoiceInputActive() &&
+      !hasPresentedActiveVoiceInput() &&
+      !backgroundVoiceInput() &&
+      // Escape clears a sidebar thread selection first.
+      useThreadSelectionStore.getState().selectedThreadKeys.size === 0 &&
+      runMainWindowCommand("chat.newWithoutProject", event),
     fallback: (command) => {
       const scriptId = projectScriptIdFromCommand(command);
       if (!scriptId || !activeProject || !canOperateTerminal) return undefined;
@@ -4335,6 +4370,7 @@ export default function ChatView(props: ChatViewProps) {
               <ThreadWorkspaceMutationIdProvider workspace={threadWorkspace}>
                 <ThreadTimeline
                   turnNavigationRef={turnNavigationRef}
+                  onAnchorTurn={anchorShownTurnStable}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4349,6 +4385,7 @@ export default function ChatView(props: ChatViewProps) {
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
+                  citableSelectionRef={citableSelectionRef}
                   getShortcutContext={getShortcutContextStable}
                   {...(sideChat.available && sideChatDisabledReason === null
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
@@ -4501,6 +4538,26 @@ export default function ChatView(props: ChatViewProps) {
                           activeProjectRef={activeProjectRef}
                           activeProjectTitle={activeProject?.title ?? null}
                         />
+                        <DraftHeroUsage
+                          threadId={threadId}
+                          environmentId={environmentId}
+                          providerStatuses={providerStatuses as ServerProvider[]}
+                          settings={settings}
+                          activeProjectId={activeProject?.id ?? null}
+                          threadRef={composerDraftTarget}
+                          threadModelSelection={composerThreadModelSelection}
+                          projectModelSelection={activeProjectDefaultModelSelection}
+                          candidateInstanceIds={[
+                            composerThreadModelSelection?.instanceId,
+                            activeThread?.runtime?.providerInstanceId,
+                            activeProjectDefaultModelSelection?.instanceId,
+                          ]}
+                          lockedProvider={modelPickerLockedProvider}
+                          lockedInstanceId={
+                            composerThreadModelSelection?.instanceId ??
+                            activeThread?.runtime?.providerInstanceId
+                          }
+                        />
                       </div>
                     </div>
                   ) : null}
@@ -4564,6 +4621,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
                                 composerRef={composerRef}
+                                citableSelectionRef={citableSelectionRef}
                                 composerDraftTarget={composerDraftTarget}
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}

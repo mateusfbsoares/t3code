@@ -1,5 +1,8 @@
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +12,7 @@ import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
+import { ComposerEffortColumn } from "./ComposerModelEffort";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -89,6 +93,149 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await page.getByRole("button", { name: "Fallback model: Target model" }).click();
   await expect.element(search).toBeVisible();
   await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+});
+
+it("moves through the models with Ctrl+Shift+J and Ctrl+Shift+K", async () => {
+  await using screen = await render(<Picker />);
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
+  const target = page.getByRole("option", { name: /Target model/ });
+  await expect.element(target).toBeVisible();
+
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  await expect.element(target).toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Control>}{Shift>}K{/Shift}{/Control}");
+  await expect.element(target).not.toHaveAttribute("data-highlighted");
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}{Enter}");
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("target");
+});
+
+const dockedModels: ReadonlyArray<ServerProviderModel> = [
+  {
+    slug: "original",
+    name: "Original model",
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoning_effort",
+          label: "Effort",
+          type: "select",
+          role: "reasoning",
+          currentValue: "medium",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    }),
+  },
+  {
+    slug: "target",
+    name: "Target model",
+    isCustom: false,
+    capabilities: createModelCapabilities({
+      optionDescriptors: [
+        {
+          id: "reasoning_effort",
+          label: "Effort",
+          type: "select",
+          role: "reasoning",
+          currentValue: "medium",
+          options: [
+            { id: "low", label: "Low" },
+            { id: "medium", label: "Medium" },
+            { id: "high", label: "High" },
+          ],
+        },
+      ],
+    }),
+  },
+];
+
+function DockedPicker() {
+  const [model, setModel] = useState("original");
+  const [options, setOptions] = useState<ReadonlyArray<ProviderOptionSelection>>([]);
+  const effort = options.find((option) => option.id === "reasoning_effort")?.value ?? "medium";
+  return (
+    <>
+      <output aria-label="Selected model">{model}</output>
+      <output aria-label="Selected effort">{String(effort)}</output>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model={model}
+        lockedProvider={null}
+        instanceEntries={deriveProviderInstanceEntries([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: null,
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: dockedModels,
+            slashCommands: [],
+            skills: [],
+          },
+        ])}
+        keybindings={[]}
+        modelOptionsByInstance={new Map([[instanceId, dockedModels]])}
+        triggerLabel="Choose model"
+        onInstanceModelChange={(_, selected) => setModel(selected)}
+        effortColumn={
+          <ComposerEffortColumn
+            traits={{
+              provider: ProviderDriverKind.make("codex"),
+              instanceId,
+              models: dockedModels,
+              model,
+              modelOptions: options,
+              onModelOptionsChange: (next) => setOptions(next ?? []),
+            }}
+          />
+        }
+      />
+    </>
+  );
+}
+
+it("moves between models and effort with Ctrl+Shift+H/J/K/L and closes on Enter in effort", async () => {
+  await using screen = await render(<DockedPicker />);
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toBeVisible();
+
+  // Enter on a model selects it without closing the docked picker.
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}{Enter}");
+  await expect
+    .element(screen.getByRole("status", { name: "Selected model" }))
+    .toHaveTextContent("target");
+  await expect.element(search).toBeVisible();
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+
+  // Ctrl+Shift+H returns focus to the model list; Ctrl+Shift+L moves back to effort.
+  await userEvent.keyboard("{Control>}{Shift>}H{/Shift}{/Control}");
+  await expect.element(search).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Shift>}L{/Shift}{/Control}");
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+
+  // Ctrl+Shift+J/K move through effort levels, and Enter picks the level and closes the picker.
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}");
+  await expect.element(page.getByRole("radio", { name: "High" })).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Shift>}K{/Shift}{/Control}");
+  await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Shift>}J{/Shift}{/Control}{Enter}");
+
+  await expect
+    .element(screen.getByRole("status", { name: "Selected effort" }))
+    .toHaveTextContent("high");
   await expect.element(search).not.toBeInTheDocument();
 });
 

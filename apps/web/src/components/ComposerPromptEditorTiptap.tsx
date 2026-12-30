@@ -71,6 +71,7 @@ import {
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 
+import { citationDictationKey, type CitedComment } from "../speech/dictationTakes";
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
@@ -191,7 +192,11 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
+import {
+  didComposerSelectionChangeVisibly,
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
   type ComposerAttachmentInsertion,
@@ -203,6 +208,8 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /** Focuses where this draft's caret or selection was last, or its end. */
+  focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
@@ -210,6 +217,8 @@ export interface ComposerPromptEditorHandle {
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
+  /** Opens the comment of a citation already in the draft, or returns false when it is gone. */
+  openCitationComment: (cited: CitedComment) => boolean;
   readSnapshot: () => {
     value: string;
     cursor: number;
@@ -262,6 +271,8 @@ export interface ComposerPromptEditorProps {
   ) => void;
   onVisibleSelectionChange?: () => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
+  /** Runs before the editor's own Enter handling, code blocks included, so a caller can claim it. */
+  onEnterBeforeEdit?: (event: KeyboardEvent) => boolean;
   onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
   onPageScrollRelease?: () => void;
@@ -631,12 +642,10 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const speechTarget: AssistantCitationSpeechTarget | undefined =
     voiceIdentity && citationVoiceDraft
       ? {
-          ownerKey: JSON.stringify([
-            "citation",
+          ownerKey: citationDictationKey(
             citationVoiceDraft.ownerScope ?? commentContext.draftKey,
-            voiceIdentity.baseHref,
-            voiceIdentity.index,
-          ]),
+            voiceIdentity,
+          ),
           label: citationVoiceDraft.label,
           persistentDraft: {
             readStoredText: () => {
@@ -1429,6 +1438,7 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onEnterBeforeEdit,
     onPageScrollKeyDown,
     onPageScrollKeyUp,
     onPageScrollRelease,
@@ -1451,6 +1461,7 @@ function ComposerPromptEditorTiptapInner(
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
+    onEnterBeforeEdit,
     onPageScrollKeyDown,
     onPageScrollRelease,
     isPathQueryActive,
@@ -1551,6 +1562,7 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
     );
     if (isApplyingControlledUpdateRef.current || transaction.getMeta(SILENT_SELECTION_META)) return;
+    saveDraftSelection(appliedDraftKeyRef.current, nextValue, nextSelectionRange);
     if (!snapshotChanged) {
       if (didComposerSelectionChangeVisibly(previousSelectionRange, nextSelectionRange)) {
         readCallbacks().onVisibleSelectionChange?.();
@@ -1601,6 +1613,8 @@ function ComposerPromptEditorTiptapInner(
     ),
     "data-testid": "composer-editor",
     "data-composer-rich-text": richText ? "true" : "false",
+    // No spelling underlines while writing prompts.
+    spellcheck: "false",
     role: "textbox",
     "aria-multiline": "true",
     ...(ariaLabel ? { "aria-label": ariaLabel } : {}),
@@ -2025,6 +2039,21 @@ function ComposerPromptEditorTiptapInner(
               view.dispatch(tr),
             );
           }
+          if (event.key === "Enter") {
+            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
+            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
+            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
+            // A thread pop-out's keys are `KeyboardEvent`s of its own window.
+            const editorWindow = view.dom.ownerDocument.defaultView ?? window;
+            if (!(event instanceof editorWindow.KeyboardEvent)) {
+              Object.assign(event, lastKeydownRef.current);
+            }
+            if (readCallbacks().onEnterBeforeEdit?.(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              return true;
+            }
+          }
           if (
             event.key === "Enter" &&
             richText &&
@@ -2051,14 +2080,6 @@ function ComposerPromptEditorTiptapInner(
           }
           const handler = readCallbacks().onCommandKeyDown;
           if (event.key === "Enter") {
-            // On Android and iOS (iPadOS Safari included) ProseMirror replays Enter as a made-up
-            // event whose `code` is always "Enter" and that has no modifiers. Restore the real
-            // keydown's code (empty for a software keyboard) and Shift, so Shift+Enter stays a newline.
-            // A thread pop-out's keys are `KeyboardEvent`s of its own window.
-            const editorWindow = view.dom.ownerDocument.defaultView ?? window;
-            if (!(event instanceof editorWindow.KeyboardEvent)) {
-              Object.assign(event, lastKeydownRef.current);
-            }
             const instance = (view.dom as TiptapEditorHTMLElement).editor;
             const isTaskItem = richText && (instance?.isActive("taskItem") ?? false);
             const isListItem = richText && (instance?.isActive("listItem") ?? false);
@@ -2376,7 +2397,12 @@ function ComposerPromptEditorTiptapInner(
     }
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
-    const range = !draftChanged && requested?.value === value ? requested : null;
+    // A side chat's tab focuses the DOM node, so the editor itself has to open at the saved place.
+    const saved =
+      initialSelection && isPersistentDraftKey(draftKey)
+        ? readDraftSelection(draftKey, value)
+        : null;
+    const range = !draftChanged && requested?.value === value ? requested : saved;
     const start =
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
@@ -2388,6 +2414,8 @@ function ComposerPromptEditorTiptapInner(
       contextIds: collectInlineContextIds(value),
     };
     selectionRangeRef.current = { start, end };
+    // Sending or recalling a prompt moves the caret without a user edit.
+    if (!initialSelection) saveDraftSelection(draftKey, value, { start, end });
     setIsEmpty(value.length === 0);
     if (!initialSelection && previousSnapshot.value.length === 0 && value.length > 0) {
       rememberReplacedOffer();
@@ -2610,7 +2638,7 @@ function ComposerPromptEditorTiptapInner(
     };
   }, [editor, restoreFocusRef]);
 
-  const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
+  const focusAt = (nextCursor: number, exactExpandedCursor?: number, exactEnd?: number) => {
     if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
@@ -2622,7 +2650,7 @@ function ComposerPromptEditorTiptapInner(
     );
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
-    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
+    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor, exactEnd);
     scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
@@ -2633,7 +2661,7 @@ function ComposerPromptEditorTiptapInner(
     };
     selectionRangeRef.current = {
       start: snapshotRef.current.expandedCursor,
-      end: snapshotRef.current.expandedCursor,
+      end: exactEnd ?? snapshotRef.current.expandedCursor,
     };
     readCallbacks().onChange(
       snapshotRef.current.value,
@@ -2663,6 +2691,14 @@ function ComposerPromptEditorTiptapInner(
                 snapshotRef.current.value.length,
               ),
         );
+      },
+      focusWhereLeft: () => {
+        const { value } = snapshotRef.current;
+        const { start, end } = readDraftSelection(draftKey, value) ?? {
+          start: value.length,
+          end: value.length,
+        };
+        focusAt(collapseExpandedComposerCursor(value, start, literalText), start, end);
       },
       pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;
@@ -2731,6 +2767,27 @@ function ComposerPromptEditorTiptapInner(
             voiceIdentity: resolveCitationVoiceIdentityAtRun(map, target, citation),
           });
         }
+      },
+      openCitationComment: (cited) => {
+        if (!editor) return false;
+        const map = serializeEditorDoc(editor.state.doc);
+        for (const run of map.runs) {
+          if (run.kind !== "token" || run.nodeName !== "composer-citation") continue;
+          const attrs = editor.state.doc.nodeAt(run.pmPos)?.attrs as
+            | { citeKey?: string; citation?: AssistantCitation }
+            | undefined;
+          const voiceIdentity = resolveCitationVoiceIdentityAtRun(map, run, attrs?.citation);
+          if (
+            !attrs?.citeKey ||
+            voiceIdentity?.baseHref !== cited.baseHref ||
+            voiceIdentity.index !== cited.index
+          )
+            continue;
+          const key = attrs.citeKey;
+          setOpenCitation((current) => (current?.key === key ? current : { key, voiceIdentity }));
+          return true;
+        }
+        return false;
       },
       readSnapshot,
       isCaretOnVisualEdge: (edge) => {

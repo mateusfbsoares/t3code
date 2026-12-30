@@ -1,7 +1,8 @@
 import "~/index.css";
 
-import { createRef, type ComponentProps } from "react";
+import { createRef, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -229,5 +230,131 @@ it("previews the action the held modifier selects after paste resets shortcut st
   expect(send()).toHaveAccessibleName("Queue message");
 
   await act(() => window.dispatchEvent(new KeyboardEvent("keyup", { key })));
+  expect(send()).toHaveAccessibleName("Steer message");
+});
+
+it.each(["footer", "collapsed"] as const)(
+  "a double click on Steer keeps the turn running and a separate click on Stop ends it (%s)",
+  async (layout) => {
+    const props = setup();
+    function FollowUp() {
+      const [draft, setDraft] = useState(true);
+      return (
+        <div className="flex justify-end">
+          {layout === "footer" ? (
+            <ComposerPrimaryActions
+              {...props}
+              hasSendableContent={draft}
+              onSubmitMessage={() => setDraft(false)}
+            />
+          ) : (
+            <CollapsedComposerStopAction
+              canOperateThread
+              canInterrupt
+              runId="run"
+              hasSendableContent={draft}
+              isEditingQueuedMessage={false}
+              onInterrupt={props.onInterrupt}
+            >
+              <button type="button" className="size-8" onClick={() => setDraft(false)}>
+                Steer message
+              </button>
+            </CollapsedComposerStopAction>
+          )}
+        </div>
+      );
+    }
+    await using screen = await render(<FollowUp />);
+    await userEvent.dblClick(screen.getByRole("button", { name: "Steer message" }));
+    const stop = screen.getByRole("button", { name: "Stop generation" });
+    await expect.element(stop).toBeVisible();
+    expect(props.onInterrupt).not.toHaveBeenCalled();
+    // Still inside the guard's time limit, but aimed at Stop from elsewhere on the button.
+    await userEvent.click(stop, { position: { x: 3, y: 16 } });
+    expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("a pen or touch tap aimed at Stop right after a send stops the turn", async () => {
+  const props = setup();
+  function FollowUp() {
+    const [draft, setDraft] = useState(true);
+    return (
+      <ComposerPrimaryActions
+        {...props}
+        hasSendableContent={draft}
+        onSubmitMessage={() => setDraft(false)}
+      />
+    );
+  }
+  await using screen = await render(<FollowUp />);
+  // A thread pop-out's clicks come from its own window, whose PointerEvent is another constructor.
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const { PointerEvent } = frame.contentWindow as Window & typeof globalThis;
+  const tap = (name: string, pointerType: string, edge: "left" | "right") => {
+    const button = screen.getByRole("button", { name }).element();
+    const { left, right, top, height } = button.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      pointerType,
+      clientX: edge === "left" ? left + 4 : right - 4,
+      clientY: top + height / 2,
+    };
+    return act(() => button.dispatchEvent(new PointerEvent("click", init)));
+  };
+  await tap("Steer message", "pen", "left");
+  await tap("Stop generation", "pen", "left");
+  expect(props.onInterrupt).not.toHaveBeenCalled();
+  await tap("Stop generation", "touch", "left");
+  expect(props.onInterrupt).toHaveBeenCalledTimes(1);
+  await screen.rerender(<FollowUp key="again" />);
+  await tap("Steer message", "pen", "left");
+  await tap("Stop generation", "pen", "right");
+  expect(props.onInterrupt).toHaveBeenCalledTimes(2);
+  frame.remove();
+});
+
+it("matches the configured alternate shortcut modifiers before previewing Queue", async () => {
+  const props = setup();
+  const isMac = navigator.platform.toLowerCase().includes("mac");
+  const modProp = isMac ? "metaKey" : "ctrlKey";
+  const modKey = isMac ? "Meta" : "Control";
+  const alternateShortcut = {
+    key: "enter",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: false,
+    modKey: true,
+  };
+  await using screen = await render(
+    <ComposerPrimaryActions {...props} alternateShortcut={alternateShortcut} hasSendableContent />,
+  );
+  const send = () => screen.getByRole("button", { name: /(Steer|Queue) message/ }).element();
+
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: modKey, [modProp]: true }));
+  });
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Shift", [modProp]: true, shiftKey: true }),
+    );
+  });
+  expect(send()).toHaveAccessibleName("Queue message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: modKey, shiftKey: true }));
+  });
+  expect(send()).toHaveAccessibleName("Steer message");
+
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "Shift" }));
+  });
   expect(send()).toHaveAccessibleName("Steer message");
 });

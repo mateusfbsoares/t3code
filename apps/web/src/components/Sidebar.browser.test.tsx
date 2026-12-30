@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -91,7 +92,7 @@ vi.mock("../commandPaletteBus", () => ({
   isCommandPaletteOpen: () => false,
 }));
 vi.mock("./sidebar/SidebarChrome", () => ({
-  SidebarChromeHeader: () => null,
+  SidebarChromeHeader: ({ actions }: { actions?: ReactNode }) => actions ?? null,
   SidebarChromeFooter: () => null,
 }));
 
@@ -761,6 +762,7 @@ describe("sidebar render isolation", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
+    await screen.getByRole("button", { name: "Search threads" }).click();
     using _timers = fakeTimers();
     const search = screen.getByRole("combobox", { name: "Search threads" });
     await userEvent.fill(search, "Threa");
@@ -1765,6 +1767,20 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+
+    // A bulk delete must spare selected rows the heading hides.
+    const selection = useThreadSelectionStore.getState();
+    stack.defer(() => selection.clearSelection());
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    for (const id of ["active-1", "snoozed-1"]) {
+      await userEvent.click(screen.getByText(id, { exact: true }), { modifiers: [modifier] });
+    }
+    expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
+    await userEvent.click(heading("snoozed"));
+    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(screen.getByText("active-1", { exact: true }), { button: "right" });
+    await expect.element(page.getByText("Delete (1)", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
   });
 });
 
