@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
@@ -14,11 +15,8 @@ import {
   type SearchRange,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import {
-  filterSearchableThreads,
-  insertLead,
-  threadSearchSubject,
-} from "@t3tools/client-runtime/state/thread-search";
+import { insertLead, threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import type { ShortcutMatchContext } from "../keybindings";
@@ -215,10 +213,12 @@ export function resolveAddProjectEntry(
 }
 
 export interface CommandPaletteThreadContentMatch {
-  readonly source: "user" | "assistant";
+  readonly source: "user" | "assistant" | "title" | "description";
   readonly snippet: string;
   readonly query: string;
   readonly quality?: number | undefined;
+  readonly id?: string | undefined;
+  readonly prompt?: string | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -235,6 +235,7 @@ export interface CommandPaletteItem {
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
+  readonly activityAt?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadRef?: ScopedThreadRef;
@@ -493,6 +494,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
+    renderIcon?: (thread: TThread) => ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
     renderTrailingContent?: (thread: TThread) => ReactNode;
     renderDescription?: (thread: TThread, meta: { projectTitle: string | undefined }) => ReactNode;
@@ -503,7 +505,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads);
+  // Include side chats as independent search results alongside listed threads.
+  const visibleThreads = input.threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.handoff?.state !== "departed" &&
+      thread.delegatedFrom == null &&
+      (isListedThreadLineage(thread.lineage) || thread.lineage.sideChat === true) &&
+      isVisibleThread(thread),
+  );
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -549,7 +559,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
           resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
           resolve,
         ),
-        icon: input.icon,
+        activityAt: resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
+        icon: input.renderIcon ? input.renderIcon(thread) : input.icon,
       },
       leadingContent ? { titleLeadingContent: leadingContent } : {},
       trailingContent ? { titleTrailingContent: trailingContent } : {},
@@ -764,23 +775,29 @@ export function filterCommandPaletteGroups(
   const unlistedMessages = messageItems.filter(
     (item) => !listed.has(item.value) && !phraseValues.has(item.value),
   );
-  const lead =
-    contextOnly.size === 0
-      ? undefined
-      : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
-  const otherMessages = unlistedMessages.filter((item) => item !== lead);
-  const label = resolve(msg("In messages"));
+  const mergedThreads = [
+    ...namePhrases.flatMap((group) => (group.value.startsWith("threads-") ? group.items : [])),
+    ...groups.flatMap((group) => (group.value.startsWith("threads-") ? group.items : [])),
+    ...phrases,
+    ...unlistedMessages,
+  ].toSorted((left, right) => {
+    const secondaryDelta = Number(left.secondary ?? false) - Number(right.secondary ?? false);
+    if (secondaryDelta !== 0) return secondaryDelta;
+    return (right.activityAt ?? "").localeCompare(left.activityAt ?? "");
+  });
+  const otherGroups = [
+    ...namePhrases.filter((group) => !group.value.startsWith("threads-")),
+    ...groups.filter((group) => !group.value.startsWith("threads-")),
+  ];
+  const threadsLabel =
+    groups.find((group) => group.value === "threads-search")?.label ??
+    namePhrases.find((group) => group.value === "threads-search-exact")?.label ??
+    resolve(msg("Threads"));
   return [
-    ...namePhrases,
-    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups.map((group) =>
-      lead === undefined || group.value !== "threads-search"
-        ? group
-        : { ...group, items: insertLead(group.items, lead, (item) => contextOnly.has(item.value)) },
-    ),
-    ...(otherMessages.length > 0
-      ? [{ value: "threads-messages", label, items: otherMessages }]
+    ...(mergedThreads.length > 0
+      ? [{ value: "threads-search", label: threadsLabel, items: mergedThreads }]
       : []),
+    ...otherGroups,
   ];
 }
 
