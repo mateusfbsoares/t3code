@@ -17,12 +17,16 @@ export interface SubgroupAssignment {
 export type SubgroupAssignments = Readonly<Record<string, SubgroupAssignment>>;
 export type EmptySubgroupsByGroup = Readonly<Record<string, readonly string[]>>;
 
+export type SubgroupOrderByGroup = Readonly<Record<string, readonly string[]>>;
+
 interface SubgroupState {
   readonly byThread: SubgroupAssignments;
   /** `collapseKey`s of closed subgroups. */
   readonly collapsed: readonly string[];
   /** Subgroups kept visible in a group even when empty. */
   readonly emptyByGroup: EmptySubgroupsByGroup;
+  /** Subgroup names by group, in the order they were dragged into. Unlisted ones follow. */
+  readonly orderByGroup: SubgroupOrderByGroup;
 }
 
 type Thread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "group">;
@@ -33,7 +37,18 @@ export const subgroupCollapseKey = (groupId: string, name: string) => `${groupId
 export const subgroupItemKey = (section: string, groupId: string, name: string) =>
   `subgroup:${section}:${groupId}:${name}`;
 
-const EMPTY: SubgroupState = { byThread: {}, collapsed: [], emptyByGroup: {} };
+const EMPTY: SubgroupState = { byThread: {}, collapsed: [], emptyByGroup: {}, orderByGroup: {} };
+
+function parseNameLists(value: unknown): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  if (!value || typeof value !== "object") return result;
+  for (const [groupId, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) continue;
+    const unique = [...new Set(list.filter((n): n is string => typeof n === "string" && n.length > 0))];
+    if (unique.length > 0) result[groupId] = unique;
+  }
+  return result;
+}
 
 export function parseSubgroups(raw: string | null): SubgroupState {
   if (raw === null) return EMPTY;
@@ -42,6 +57,7 @@ export function parseSubgroups(raw: string | null): SubgroupState {
       byThread?: unknown;
       collapsed?: unknown;
       emptyByGroup?: unknown;
+      orderByGroup?: unknown;
     };
     const byThread: Record<string, SubgroupAssignment> = {};
     for (const [key, entry] of Object.entries(value.byThread ?? {})) {
@@ -52,15 +68,12 @@ export function parseSubgroups(raw: string | null): SubgroupState {
     const collapsed = Array.isArray(value.collapsed)
       ? value.collapsed.filter((id): id is string => typeof id === "string")
       : [];
-    const emptyByGroup: Record<string, string[]> = {};
-    if (value.emptyByGroup && typeof value.emptyByGroup === "object") {
-      for (const [groupId, list] of Object.entries(value.emptyByGroup)) {
-        if (!Array.isArray(list)) continue;
-        const unique = [...new Set(list.filter((n): n is string => typeof n === "string" && n.length > 0))];
-        if (unique.length > 0) emptyByGroup[groupId] = unique;
-      }
-    }
-    return { byThread, collapsed, emptyByGroup };
+    return {
+      byThread,
+      collapsed,
+      emptyByGroup: parseNameLists(value.emptyByGroup),
+      orderByGroup: parseNameLists(value.orderByGroup),
+    };
   } catch {
     return EMPTY;
   }
@@ -87,11 +100,11 @@ if (typeof window !== "undefined") {
 
 function save(state: Partial<SubgroupState>) {
   useSubgroupStore.setState(state);
-  const { byThread, collapsed, emptyByGroup } = useSubgroupStore.getState();
+  const { byThread, collapsed, emptyByGroup, orderByGroup } = useSubgroupStore.getState();
   try {
     window.localStorage.setItem(
       SUBGROUPS_STORAGE_KEY,
-      JSON.stringify({ byThread, collapsed, emptyByGroup }),
+      JSON.stringify({ byThread, collapsed, emptyByGroup, orderByGroup }),
     );
   } catch {
     // A full or blocked store keeps the change until the app closes.
@@ -172,7 +185,10 @@ export function removeSubgroup(groupId: string, name: string, threads: readonly 
   else delete emptyByGroup[groupId];
   const collapseKey = subgroupCollapseKey(groupId, name);
   const collapsed = state.collapsed.filter((id) => id !== collapseKey);
-  save({ byThread, emptyByGroup, collapsed });
+  const orderByGroup = editOrder(state.orderByGroup, groupId, (names) =>
+    names.filter((n) => n !== name),
+  );
+  save({ byThread, emptyByGroup, collapsed, orderByGroup });
 }
 
 /** Renames a subgroup inside `groupId`, updating thread assignments, empty record, and collapse state. */
@@ -195,7 +211,10 @@ export function renameSubgroup(groupId: string, oldName: string, newName: string
   const collapsed = state.collapsed.includes(oldKey)
     ? [...new Set(state.collapsed.map((id) => (id === oldKey ? newKey : id)))]
     : state.collapsed;
-  save({ byThread, emptyByGroup, collapsed });
+  const orderByGroup = editOrder(state.orderByGroup, groupId, (names) => [
+    ...new Set(names.map((n) => (n === oldName ? newName : n))),
+  ]);
+  save({ byThread, emptyByGroup, collapsed, orderByGroup });
 }
 
 /** Moves a subgroup (its threads, empty persistence, and collapse state) to `toGroupId`. */
@@ -228,7 +247,39 @@ export function moveSubgroupToGroup(
   const collapsed = state.collapsed.includes(oldKey)
     ? [...new Set(state.collapsed.map((id) => (id === oldKey ? newKey : id)))]
     : state.collapsed;
-  save({ byThread, emptyByGroup, collapsed });
+  const orderByGroup = editOrder(state.orderByGroup, fromGroupId, (names) =>
+    names.filter((n) => n !== name),
+  );
+  save({ byThread, emptyByGroup, collapsed, orderByGroup });
+}
+
+function editOrder(
+  orderByGroup: SubgroupOrderByGroup,
+  groupId: string,
+  edit: (names: readonly string[]) => readonly string[],
+): SubgroupOrderByGroup {
+  const names = orderByGroup[groupId];
+  if (!names) return orderByGroup;
+  return { ...orderByGroup, [groupId]: edit(names) };
+}
+
+/** Saves the order of a group's subgroups. Ones the list does not show now keep their turn last. */
+export function orderSubgroups(groupId: string, names: readonly string[]) {
+  const { orderByGroup } = useSubgroupStore.getState();
+  const hidden = (orderByGroup[groupId] ?? []).filter((name) => !names.includes(name));
+  save({ orderByGroup: { ...orderByGroup, [groupId]: [...names, ...hidden] } });
+}
+
+/** Sorts names by the saved order. Unsaved ones follow, as given. */
+export function sortSubgroupNames(
+  names: readonly string[],
+  saved: readonly string[] = [],
+): string[] {
+  const rank = (name: string) => {
+    const index = saved.indexOf(name);
+    return index < 0 ? saved.length : index;
+  };
+  return names.toSorted((a, b) => rank(a) - rank(b));
 }
 
 export function toggleSubgroup(groupId: string, name: string) {
@@ -243,12 +294,13 @@ export function toggleSubgroup(groupId: string, name: string) {
 
 /**
  * Lists the members of each subgroup together, inside their group's block. A subgroup takes the
- * place of its first member, and threads in no subgroup keep theirs. The same array comes back
- * when nothing moves.
+ * place of its first member, and threads in no subgroup keep theirs. A saved order then deals a
+ * group's subgroups into those places. The same array comes back when nothing moves.
  */
 export function adjacentSubgroupMembers<T extends Thread>(
   threads: T[],
   byThread: SubgroupAssignments,
+  orderByGroup: SubgroupOrderByGroup = {},
 ): T[] {
   const blocks = new Map<string, T[]>();
   const order: (string | T)[] = [];
@@ -267,6 +319,16 @@ export function adjacentSubgroupMembers<T extends Thread>(
     }
   }
   if (blocks.size === 0) return threads;
+  for (const [groupId, saved] of Object.entries(orderByGroup)) {
+    const prefix = subgroupCollapseKey(groupId, "");
+    const places = order.flatMap((entry, index) =>
+      typeof entry === "string" && entry.startsWith(prefix) ? [index] : [],
+    );
+    const names = places.map((index) => (order[index] as string).slice(prefix.length));
+    for (const [turn, name] of sortSubgroupNames(names, saved).entries()) {
+      order[places[turn]!] = prefix + name;
+    }
+  }
   const result = order.flatMap((entry) => (typeof entry === "string" ? blocks.get(entry)! : entry));
   return result.every((thread, index) => thread === threads[index]) ? threads : result;
 }
