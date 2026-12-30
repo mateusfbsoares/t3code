@@ -52,6 +52,8 @@ async function openSearchApp(
   await vi.waitFor(() => {
     expect(screen.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
   });
+  // The search field stays hidden until the header's search button opens it.
+  await screen.getByRole("button", { name: "Search threads" }).click();
   return {
     app: stack.move(),
     router: screen.router,
@@ -114,8 +116,6 @@ it("reopens and clears recent searches", async () => {
     "search-",
   ]);
   await using _app = app;
-  await expect.element(recent).not.toBeInTheDocument();
-  await search.click();
   const saved = recent.getByRole("option", { name: "search-", exact: true });
   await expect.element(saved).toBeVisible();
   await userEvent.fill(search, "no matching thread");
@@ -132,7 +132,7 @@ it("reopens and clears recent searches", async () => {
   await expect.element(search).toHaveValue("search-");
   await userEvent.keyboard("{Escape}{Escape}");
   await expect.element(recent).not.toBeInTheDocument();
-  await search.click();
+  await page.getByRole("button", { name: "Search threads" }).click();
   await clearHistory.click();
   await expect.element(search).toHaveFocus();
   await expect.element(search).toHaveValue("");
