@@ -5,6 +5,7 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread, isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
+import { resolveCompletionVisitedAt } from "./SidebarDoneHoverPreview";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { useComposerDraftModelState } from "../../composerDraftStore";
@@ -49,6 +50,7 @@ import {
   ArchiveIcon,
   ArrowRightLeftIcon,
   BotIcon,
+  CheckCheckIcon,
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
@@ -1585,6 +1587,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isSelected,
   });
   const isWokeStatus = topStatus?.icon === "woke";
+  const isDoneUnread = topStatus?.icon === "done";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1633,6 +1636,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const wokeAt = isWoke ? props.wokeAt : null;
   const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
+  const handleAcknowledgeDone = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onAcknowledgeWoke(threadRef, resolveCompletionVisitedAt(thread));
+  };
   const handleContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault();
     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
@@ -1775,7 +1783,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     variantAction === "unsnooze" && props.snoozedUntil !== null && props.snoozeSupported;
   if (snoozeHoverOpenRaw && !snoozeHoverSupported) setSnoozeHoverOpen(false);
   const snoozeHoverOpen = snoozeHoverOpenRaw && snoozeHoverSupported;
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  const hasStatusSlotControls =
+    props.settlementSupported || showSnoozeButton || hasUnsentDraft || isDoneUnread;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -2322,8 +2331,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "time":
         return (
           // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
-          <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
+          <span className="inline-flex min-w-0 shrink-[0.01] items-center gap-1 truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
             {statusNode ?? activityTime}
+            {isDoneUnread ? (
+              <SharedTooltipTrigger
+                side="right"
+                render={
+                  <button
+                    type="button"
+                    data-testid="sidebar-acknowledge-done-inline"
+                    aria-label={gt`Acknowledge finished thread`}
+                    onClick={handleAcknowledgeDone}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    className="inline-flex cursor-pointer items-center rounded-sm bg-transparent px-0.5 text-success-foreground opacity-70 transition-opacity hover:bg-success/15 hover:opacity-100"
+                  />
+                }
+                label={<T>Acknowledge (mark as read)</T>}
+              >
+                <CheckCheckIcon className="size-3.5" />
+              </SharedTooltipTrigger>
+            ) : null}
           </span>
         );
       case "title":
@@ -2516,7 +2543,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const hoverControlRenders =
       variantAction === "unsnooze"
         ? props.snoozeSupported
-        : props.settlementSupported || (variantAction !== "unsettle" && showSnoozeButton);
+        : props.settlementSupported ||
+          (variantAction !== "unsettle" && (showSnoozeButton || isDoneUnread));
     return (
       <li
         data-thread-item={threadKey}
@@ -2806,6 +2834,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
+                    {isDoneUnread ? (
+                      <SharedTooltipTrigger
+                        side="right"
+                        render={
+                          <button
+                            type="button"
+                            data-testid="sidebar-acknowledge-done"
+                            aria-label={gt`Acknowledge finished thread`}
+                            onClick={handleAcknowledgeDone}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-xs text-success-foreground hover:bg-success/15"
+                          />
+                        }
+                        label={<T>Acknowledge (mark as read)</T>}
+                      >
+                        <CheckCheckIcon className="size-3.5" />
+                      </SharedTooltipTrigger>
+                    ) : null}
                     {showSnoozeButton ? (
                       <SnoozeMenuButton
                         prepare={snoozePrepared}
@@ -3012,6 +3058,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         }
                       >
                         <XIcon className="size-3.5" />
+                      </SharedTooltipTrigger>
+                    ) : null}
+                    {isDoneUnread ? (
+                      <SharedTooltipTrigger
+                        side="right"
+                        render={
+                          <button
+                            type="button"
+                            data-testid="sidebar-acknowledge-done"
+                            aria-label={gt`Acknowledge finished thread`}
+                            onClick={handleAcknowledgeDone}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            className="inline-flex cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-success-foreground hover:bg-success/15"
+                          />
+                        }
+                        label={<T>Acknowledge (mark as read)</T>}
+                      >
+                        <CheckCheckIcon className="size-3.5" />
                       </SharedTooltipTrigger>
                     ) : null}
                     {showSnoozeButton ? (
