@@ -111,6 +111,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { useUiStateStore } from "../uiStateStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
+import { threadSettledByUser } from "../threadSettledByUser";
 
 let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
@@ -834,3 +835,73 @@ it.each(["macOS notification", "toast"])(
     else expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
   },
 );
+
+const finished = (overrides: Record<string, unknown> = {}) => ({
+  status: "live",
+  snapshot: Option.some({
+    threads: [
+      {
+        ...toV2ThreadShell({
+          ...thread,
+          latestTurn: {
+            turnId: "turn",
+            state: "completed",
+            completedAt: "2026-09-13T07:05:00.000Z",
+          },
+        }),
+        ...overrides,
+      },
+    ],
+  }),
+});
+
+/** Lets the gate's async presentation run before asserting that nothing was sent. */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+it("says nothing about a completion already read", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set(
+    "one",
+    finished({ lastVisitedAt: DateTime.makeUnsafe("2026-09-13T07:05:00.000Z") }),
+  );
+  await flush();
+  expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("says nothing when a thread you settled finishes", async () => {
+  await using app = setup();
+  app.start();
+  threadSettledByUser.announce({
+    environmentId: EnvironmentId.make("one"),
+    threadId: ThreadId.make("thread"),
+  });
+  state.shells.set("one", finished());
+  await flush();
+  expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("says nothing when a thread settled while you had it open finishes", async () => {
+  await using app = setup();
+  app.start();
+  focused = true;
+  app.openThread("one", "thread");
+  state.shells.set("one", {
+    status: "live",
+    snapshot: Option.some({
+      threads: [{ ...toV2ThreadShell(thread), settledOverride: "settled" }],
+    }),
+  });
+  app.openThread("one", "other");
+  focused = false;
+  state.shells.set("one", finished({ settledOverride: "settled" }));
+  await flush();
+  expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("still announces a thread that settled itself in the background", async () => {
+  await using app = setup();
+  app.start();
+  state.shells.set("one", finished({ settledOverride: "settled" }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+});

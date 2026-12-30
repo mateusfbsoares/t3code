@@ -33,6 +33,7 @@ import type {
   ResponseContextRecord,
   ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
+
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -79,6 +80,12 @@ import { newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
+import { optionalRecording } from "../../lib/uiContextBoundary";
+import {
+  isUiContextFile,
+  publishUiContext,
+  uiContextTracker,
+} from "../../lib/uiContextTracker";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
@@ -754,6 +761,9 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const targetAtSend = composerRef.current?.getAttachmentTargetKey();
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
+      const uiContextForSideChat = hasSendableContent
+        ? (optionalRecording("formatting", () => uiContextTracker.peekFormattedContext()) ?? null)
+        : null;
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
       const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
@@ -790,6 +800,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }),
           }),
           titleSeed: deriveComposerSendTitle(snapshot, m),
+          uiContext: uiContextForSideChat,
         });
       }).finally(() => {
         sendInFlightRef.current = false;
@@ -1083,6 +1094,13 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const threadIdForSend = activeThread.id;
+    optionalRecording("formatting", () =>
+      publishUiContext({
+        threadId: threadIdForSend,
+        prompt: promptForSend,
+        context: uiContextTracker.peekFormattedContext(),
+      }),
+    );
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
       images: composerImages,
@@ -1231,10 +1249,11 @@ export function useComposerSend(input: ComposerSendInput) {
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
         replyTo,
-        attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
-          attachment,
-          attachmentId: attachmentIds[index] ?? attachment.id,
-        })),
+        attachments: composerAttachmentsSnapshot.flatMap((attachment, index) =>
+          attachment.type === "file" && isUiContextFile(attachment)
+            ? []
+            : [{ attachment, attachmentId: attachmentIds[index] ?? attachment.id }],
+        ),
       });
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
@@ -1374,7 +1393,12 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const uploadBlockReason =
         readLiveAttachmentCapabilities().fileBlockReason ??
-        (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null
+        (getUploadedAttachments({
+          environmentId,
+          images: composerAttachmentsSnapshot.filter(
+            (attachment) => attachment.type !== "file" || !isUiContextFile(attachment),
+          ),
+        }) === null
           ? m(msg("Retry or remove failed uploads before sending."))
           : null);
       if (uploadBlockReason !== null) {
@@ -1620,6 +1644,7 @@ export function useComposerSend(input: ComposerSendInput) {
       markMessageSent = resolve;
     });
     clearComposerDraftContent(composerDraftTarget, { keepSavedUntil: messageSent });
+    optionalRecording("reset", () => uiContextTracker.reset());
     writeToEditor("");
 
     const title = deriveComposerSendTitle(sendSnapshot, m);
@@ -1899,6 +1924,7 @@ export function useComposerSend(input: ComposerSendInput) {
         const failedFiles = new Map<string, File>();
         const standaloneReferences: string[] = [];
         for (const attachment of composerAttachmentsSnapshot) {
+          if (attachment.type === "file" && isUiContextFile(attachment)) continue;
           const record = copyableAttachmentContextRecord(
             attachment,
             readAttachmentUpload(attachment.id),
@@ -1993,7 +2019,7 @@ export function useComposerSend(input: ComposerSendInput) {
         );
         if (writeToEditor(sendSnapshot.draftText, { cursor, detectTrigger: true })) {
           composerImagesRef.current = retryComposerImages;
-          composerFilesRef.current = composerFilesSnapshot;
+          composerFilesRef.current = composerFilesSnapshot.filter((file) => !isUiContextFile(file));
           composerTerminalContextsRef.current = composerTerminalContextsSnapshot;
         }
       }

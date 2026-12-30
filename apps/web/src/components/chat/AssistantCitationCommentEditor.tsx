@@ -17,6 +17,7 @@ import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import { useRequestedDictationRecovery } from "./ComposerDictationRecovery";
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -50,6 +51,7 @@ export function AssistantCitationCommentEditor({
   citation,
   inputRef,
   speechTarget,
+  dictation,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -60,6 +62,7 @@ export function AssistantCitationCommentEditor({
   citation: AssistantCitation;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  dictation?: Parameters<typeof useTextFieldSpeech>[0]["handedOver"];
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -88,6 +91,7 @@ export function AssistantCitationCommentEditor({
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
+    handedOver: dictation,
     environmentId: environmentId ?? citation.environmentId,
     projectId,
     ownerKey:
@@ -106,6 +110,7 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
+  useRequestedDictationRecovery(speech);
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
   useEffect(() => {

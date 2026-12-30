@@ -41,6 +41,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 - You can keep typing, paste text, or mention files in the chat composer while you dictate. Cancelling dictation keeps your edits.
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
+- On web and desktop, a dictation cut short by quitting, a crash or a lost connection isn't lost. T3 Code goes back to that draft, or to the citation comment you were dictating, adds the transcript and starts recording again, so you can keep talking. If more than 10 minutes have passed, a tab above the composer offers it instead: **Recover** opens its draft and adds the transcript, **Dismiss** deletes it. To always be asked, turn off **Settings → Voice → Continue unfinished dictations automatically**. The audio stays on your device for up to 7 days, until its text is in the draft or you dismiss it. To stop saving it, turn off **Settings → Voice → Keep unfinished dictations**.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
 
