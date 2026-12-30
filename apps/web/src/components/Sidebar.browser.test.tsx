@@ -1770,6 +1770,131 @@ describe("sidebar thread group collapse", () => {
     await expect.element(page.getByText("Delete (1)", { exact: true })).toBeVisible();
     await userEvent.keyboard("{Escape}");
   });
+  it("hides the open thread with its collapsed group and marks the heading", async () => {
+    using stack = new DisposableStack();
+    const key = "t3code:sidebar:collapsed-groups";
+    const previous = window.localStorage.getItem(key);
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, previous),
+    );
+    window.localStorage.removeItem(key);
+
+    const proj = project("t3code");
+    const group = { id: "open-group", name: "Open Group" };
+    const [open, other] = ["open-thread", "other-thread"].map((id) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        group,
+      }),
+    );
+    const threadRef = scopeThreadRef(proj.environmentId, open!.id);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([open!, other!]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const heading = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        'button[data-sidebar-row="group:active:open-group"]',
+      )!;
+    const rows = () => screen.container.querySelectorAll("[data-thread-item]").length;
+    await expect.poll(rows).toBe(2);
+    expect(heading().getAttribute("aria-current")).toBeNull();
+    await userEvent.click(heading());
+    await expect.poll(rows).toBe(0);
+    await expect.element(heading()).toHaveAttribute("aria-current", "true");
+    await userEvent.click(heading());
+    await expect.poll(rows).toBe(2);
+  });
+  it("collapses a group when a thread outside it opens", async () => {
+    using stack = new DisposableStack();
+    const key = "t3code:sidebar:collapsed-groups";
+    const previous = window.localStorage.getItem(key);
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem(key)
+        : window.localStorage.setItem(key, previous),
+    );
+    window.localStorage.removeItem(key);
+
+    const proj = project("t3code");
+    const group = { id: "open-group", name: "Open Group" };
+    const [open, other] = ["open-thread", "other-thread"].map((id) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(id),
+        projectId: proj.id,
+        title: id,
+        ...(id === "open-thread" ? { group } : {}),
+      }),
+    );
+    const threadRef = scopeThreadRef(proj.environmentId, open!.id);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([open!, other!]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    const show = (id: ThreadId) => {
+      const ref = scopeThreadRef(proj.environmentId, id);
+      vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: ref });
+      return (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      );
+    };
+    await using screen = await render(show(open!.id));
+    const heading = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        'button[data-sidebar-row="group:active:open-group"]',
+      )!;
+    await expect.poll(() => heading()?.getAttribute("aria-expanded")).toBe("true");
+    const showDraft = () => {
+      vi.mocked(useThreadRouteTarget).mockReturnValue({
+        kind: "draft",
+        draftId: DraftId.make("new-chat"),
+      });
+      return (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      );
+    };
+    // A new chat is not listed yet, so the group stays open until a listed thread opens.
+    await screen.rerender(showDraft());
+    await expect.element(heading()).toHaveAttribute("aria-expanded", "true");
+    await screen.rerender(show(other!.id));
+    await expect.poll(() => heading().getAttribute("aria-expanded")).toBe("false");
+  });
 });
 
 describe("sidebar thread group rows", () => {

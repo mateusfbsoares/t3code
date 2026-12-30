@@ -21,7 +21,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, useEffect, useRef } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
@@ -189,6 +189,18 @@ const CollapsedGroupIds = Schema.Array(Schema.String);
 const MAX_COLLAPSED_GROUPS = 200;
 const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
 
+/** The collapse keys after closing the group in every section, or null when nothing changes. */
+function collapseEverywhere(ids: readonly string[], groupId: string) {
+  const next = new Set(ids);
+  for (const section of ["pinned", "active", "working", "snoozed", "settled"] as const) {
+    // A saved key opens a section that starts closed, so dropping it closes the group there.
+    if (startsCollapsed(section)) next.delete(collapseKey(section, groupId));
+    else next.add(collapseKey(section, groupId));
+  }
+  const changed = next.size !== ids.length || ids.some((id) => !next.has(id));
+  return changed ? [...next].slice(-MAX_COLLAPSED_GROUPS) : null;
+}
+
 /**
  * The sidebar's group outlines and the collapse state they depend on. This is a hook so that
  * its maps are frozen for the sidebar: a map built in the sidebar's render and read on both
@@ -203,6 +215,8 @@ export function useSidebarOutlines(input: {
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
   readonly loadedThreads: readonly Thread[];
+  /** The open thread and its group. Null on a draft or a page that lists no thread. */
+  readonly open: { readonly key: string; readonly groupId: string | null } | null;
 }) {
   const { routeKey, threadKeys } = input;
   const [stored, setStored] = useLocalStorage(
@@ -219,6 +233,19 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const openKey = input.open?.key;
+  const openGroupId = input.open?.groupId;
+  const lastOpen = useRef<{ key: string; groupId: string | null } | null>(null);
+  useEffect(() => {
+    if (openKey === undefined || openGroupId === undefined) return;
+    const last = lastOpen.current;
+    lastOpen.current = { key: openKey, groupId: openGroupId };
+    // Only opening something else leaves a group, not regrouping the open thread.
+    if (!last?.groupId || last.key === openKey) return;
+    if (last.groupId === openGroupId) return;
+    const left = last.groupId;
+    setStored((ids) => collapseEverywhere(ids, left) ?? ids);
+  }, [openKey, openGroupId, setStored]);
   const outlines = sidebarOutlines(
     input.sections,
     new Set(stored),
@@ -236,7 +263,7 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
-    // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
+    // The open thread keeps its place in a collapsed group, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
       (key) => key === routeKey || !outlines.get(key)?.collapsed,
     ),
@@ -409,6 +436,8 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         aria-expanded={!collapsed}
+        // Collapsed, the open thread has no row, so its group's heading says where it is.
+        aria-current={collapsed && active ? "true" : undefined}
         onClick={props.onToggle}
         className={cn(
           // The count ends where the rows' status icons end. A touch screen shows the menu button beside it.
@@ -416,6 +445,7 @@ export function SidebarThreadGroup(props: {
           active
             ? "text-sidebar-foreground"
             : "text-sidebar-foreground/75 hover:text-sidebar-foreground",
+          collapsed && active && "bg-primary/10 hover:bg-primary/15",
         )}
       >
         <ChevronDownIcon

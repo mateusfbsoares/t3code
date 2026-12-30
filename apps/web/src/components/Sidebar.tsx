@@ -684,7 +684,11 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads.filter(isVisibleThread), keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(
+          folderGroups,
+          activeThreads.filter(isVisibleThread),
+          keepEmpty,
+        ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -1616,6 +1620,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const inboxTab = tab === "inbox";
   const setThreadGroups = useSetThreadGroups();
+  // A side chat counts as its listed thread. An unsent draft is not listed yet, so opening one
+  // leaves the groups as they are until its first message makes it a thread.
+  const openThread = threads.find(
+    (thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === routeRowThreadKey,
+  );
+  const openInGroups = openThread
+    ? { key: routeRowThreadKey!, groupId: openThread.group?.id ?? null }
+    : null;
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
@@ -1629,6 +1642,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadKeys: allOrderedThreadKeys,
       settledThreads,
       loadedThreads: threads,
+      open: openInGroups,
     });
   const workingGroups = inboxTab ? threadGroups(workingThreads) : null;
   const workingOnlyGroups = workingGroups
@@ -1793,9 +1807,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const routeDraftRowKey = `draft:${routeDraftIdForRows}`;
   const routeRowKey = draftIdByRowKey.has(routeDraftRowKey) ? routeDraftRowKey : routeRowThreadKey;
 
+  // Traversal starts from the open thread even when its group hides the row. Jumps count only
+  // the rows on screen.
+  const jumpRowKeys = orderedRowKeys.filter((key) => !outlines.get(key)?.collapsed);
   const jumpLabelByKey = (() => {
     const mapping = new Map<string, string>();
-    for (const [index, rowKey] of orderedRowKeys.entries()) {
+    for (const [index, rowKey] of jumpRowKeys.entries()) {
       const jumpCommand = threadJumpCommandForIndex(index);
       if (!jumpCommand) break;
       const label = shortcutLabelForCommand(keybindings, jumpCommand);
@@ -2760,10 +2777,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             key,
             section,
             group,
-            // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(!isVisibleThread(thread) || (outline.collapsed && key !== routeRowThreadKey)
-              ? { hidden: true }
-              : {}),
+            ...(!isVisibleThread(thread) || outline.collapsed ? { hidden: true } : {}),
           },
         ];
       });
@@ -3916,7 +3930,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (jumpIndex === null) return;
-      navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
+      navigateToRowKey(jumpRowKeys[jumpIndex] ?? null);
     };
     const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
     const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
@@ -3928,6 +3942,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   }, [
     draftIdByRowKey,
+    jumpRowKeys,
     keybindings,
     navigateToDraft,
     navigateToThread,
