@@ -164,7 +164,7 @@ describe("threadRoutes", () => {
     ).toBe("ready");
   });
 
-  it.each(["missing", "deleted", "archived"] as const)(
+  it.each(["missing", "deleted"] as const)(
     "redirects an unlisted thread only after detail confirms it is %s",
     (outcome) => {
       const route = {
@@ -199,7 +199,6 @@ describe("threadRoutes", () => {
                     thread: {
                       ...projection.thread,
                       deletedAt: outcome === "deleted" ? removedAt : null,
-                      archivedAt: outcome === "archived" ? removedAt : null,
                     },
                   }),
                 },
@@ -207,6 +206,24 @@ describe("threadRoutes", () => {
       ).toBe("missing");
     },
   );
+
+  it("opens an archived thread once the list is live", () => {
+    const projection = makeThreadProjectionFixture();
+    const archivedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+    expect(
+      resolveThreadRouteRenderState({
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative("live"),
+        serverThreadExists: false,
+        serverThreadDeleted: false,
+        draftThreadExists: false,
+        unlistedThreadDetail: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          status: "live",
+          data: Option.some({ ...projection, thread: { ...projection.thread, archivedAt } }),
+        },
+      }),
+    ).toBe("ready");
+  });
 
   it("opens a thread the saved list left out from its saved conversation while the list is not live", () => {
     const projection = makeThreadProjectionFixture();
