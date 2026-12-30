@@ -10,6 +10,7 @@ function openWindows(count: number) {
   const popouts = Array.from({ length: count }, (_, index) => ({
     key: `popout-${index}`,
     name: `popout-${index}`,
+    window,
     threadRef: {
       environmentId: EnvironmentId.make("environment"),
       threadId: ThreadId.make(`thread-${index}`),

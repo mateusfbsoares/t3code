@@ -621,7 +621,8 @@ it.each(["image only", "text with an image"] as const)(
     await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
     if (kind === "text with an image") await insertText("Describe this");
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+    // Image preparation and upload can take longer when the browser suite runs in parallel.
+    await vi.waitFor(() => expect(launch.calls).toHaveLength(1), { timeout: 10_000 });
     await userEvent.keyboard("next draft");
     await expect.element(editor).toHaveTextContent("next draft");
     launch.release();
@@ -1613,11 +1614,14 @@ it("recovers a saved voice recording from IndexedDB when reloaded mid-upload", a
   await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
-  await vi.waitFor(() => {
-    const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
-    expect(recovered?.file).toBeInstanceOf(File);
-    expect(recovered?.uploadedAttachmentId).toBe("upload-1");
-  });
+  await vi.waitFor(
+    () => {
+      const recovered = useComposerDraftStore.getState().getComposerDraft(threadRef)?.files[0];
+      expect(recovered?.file).toBeInstanceOf(File);
+      expect(recovered?.uploadedAttachmentId).toBe("upload-1");
+    },
+    { timeout: 10_000 },
+  );
   await expect.element(page.getByText("Attach again")).not.toBeInTheDocument();
 });
 

@@ -1,3 +1,4 @@
+import { isWindowInView, subscribeWindowInView } from "./lib/documentActivity";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -446,4 +447,42 @@ export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   });
   popout.stopMirroringStyles();
   popout.window.close();
+}
+
+/** Global work that serves the main window or any visible thread pop-out. */
+export function isAnyThreadWindowInView(): boolean {
+  return (
+    isWindowInView(window) ||
+    useThreadPopoutStore
+      .getState()
+      .popouts.some(({ window: view }) => !view.closed && isWindowInView(view))
+  );
+}
+
+export function subscribeThreadWindowVisibility(listener: () => void): () => void {
+  const unsubscribeMain = subscribeWindowInView(listener, window);
+  const releases = new Map<Window, () => void>();
+  const sync = () => {
+    const live = new Set(useThreadPopoutStore.getState().popouts.map(({ window: view }) => view));
+    for (const [view, release] of releases) {
+      if (live.has(view)) continue;
+      release();
+      releases.delete(view);
+    }
+    for (const view of live) {
+      if (view !== window && !view.closed && !releases.has(view))
+        releases.set(view, subscribeWindowInView(listener, view));
+    }
+  };
+  sync();
+  const unsubscribePopouts = useThreadPopoutStore.subscribe((next, previous) => {
+    if (next.popouts === previous.popouts) return;
+    sync();
+    listener();
+  });
+  return () => {
+    unsubscribeMain();
+    unsubscribePopouts();
+    for (const release of releases.values()) release();
+  };
 }

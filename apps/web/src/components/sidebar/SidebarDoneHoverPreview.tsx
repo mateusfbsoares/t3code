@@ -117,6 +117,11 @@ export function SidebarDoneHoverPreview({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
 
   const isOpen = threads.length > 0 && (open || modelPickerOpen);
+  const close = () => {
+    setModelPickerOpen(false);
+    setOpen(false);
+    onOpenChange?.(false);
+  };
 
   return (
     <PreviewCard
@@ -165,9 +170,7 @@ export function SidebarDoneHoverPreview({
               data-testid="sidebar-done-preview-ack-all"
               onClick={(event) => {
                 event.stopPropagation();
-                setModelPickerOpen(false);
-                setOpen(false);
-                onOpenChange?.(false);
+                close();
                 onAcknowledgeAll();
               }}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium text-success-foreground outline-hidden ring-ring transition-colors hover:bg-success/15 focus-visible:ring-2"
@@ -186,8 +189,7 @@ export function SidebarDoneHoverPreview({
                   providerEntryByInstanceId={providerEntriesOf?.(thread) ?? EMPTY_PROVIDER_ENTRIES}
                   onModelPickerOpenChange={setModelPickerOpen}
                   onOpen={() => {
-                    setModelPickerOpen(false);
-                    setOpen(false);
+                    close();
                     onOpenThread?.(thread);
                   }}
                 />
@@ -199,8 +201,7 @@ export function SidebarDoneHoverPreview({
                   onClick={(event) => {
                     event.stopPropagation();
                     if (threads.length <= 1) {
-                      setModelPickerOpen(false);
-                      setOpen(false);
+                      close();
                     }
                     onAcknowledgeThread(thread);
                   }}

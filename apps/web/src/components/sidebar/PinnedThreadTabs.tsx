@@ -1,3 +1,4 @@
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -143,8 +144,22 @@ const CLOCK_STEP_MS = 15_000;
 const readClock = () => Math.floor(Date.now() / CLOCK_STEP_MS) * CLOCK_STEP_MS;
 
 function subscribeClock(onTick: () => void) {
-  const timer = setInterval(onTick, CLOCK_STEP_MS);
-  return () => clearInterval(timer);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const sync = () => {
+    if (!isWindowInView(window)) {
+      clearInterval(timer);
+      timer = undefined;
+    } else if (timer === undefined) {
+      onTick();
+      timer = setInterval(onTick, CLOCK_STEP_MS);
+    }
+  };
+  const unsubscribe = subscribeWindowInView(sync, window);
+  sync();
+  return () => {
+    clearInterval(timer);
+    unsubscribe();
+  };
 }
 
 /** Right-click on a "Now" tab: take the thread out. */

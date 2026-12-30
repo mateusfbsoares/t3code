@@ -18,6 +18,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -36,7 +37,10 @@ import {
   removeThreadAnnotation,
   resolveHighlightRange,
   subscribeThreadAnnotations,
+  type HighlightRangeTracker,
+  type ResolvedHighlight,
   type ThreadHighlightAnnotation,
+  trackHighlightRanges,
   updateThreadAnnotationComment,
 } from "~/lib/threadHighlights";
 
@@ -56,6 +60,36 @@ interface HighlightGeometry {
   anchorBottom: number;
   inView: boolean;
 }
+
+type HighlightRanges = { normal: Range[]; active: Range[] };
+const documentLayers = new WeakMap<Document, Map<symbol, HighlightRanges>>();
+
+function updateDocumentHighlights(doc: Document, layer: symbol, ranges: HighlightRanges | null) {
+  const owner = doc.defaultView as (Window & typeof globalThis) | null;
+  const registry = owner?.CSS?.highlights;
+  if (!registry || !owner?.Highlight) return;
+  let layers = documentLayers.get(doc);
+  if (!layers) {
+    if (!ranges) return;
+    layers = new Map();
+    documentLayers.set(doc, layers);
+  }
+  if (ranges) layers.set(layer, ranges);
+  else if (!layers.delete(layer)) return;
+  const paint = (name: string, kind: keyof HighlightRanges) => {
+    const combined = new owner.Highlight();
+    for (const ranges of layers.values()) {
+      for (const range of ranges[kind]) combined.add(range);
+    }
+    if (combined.size > 0) registry.set(name, combined);
+    else registry.delete(name);
+  };
+  paint("t3-thread-highlight", "normal");
+  paint("t3-thread-highlight-active", "active");
+}
+
+const NO_RESOLVED_HIGHLIGHTS: readonly ResolvedHighlight[] = [];
+const NOTE_SURFACES = "[data-thread-details-card], [data-chat-composer-stack]";
 
 interface MarginCardLayout {
   geometry: HighlightGeometry;
@@ -236,7 +270,9 @@ export function ThreadHighlightsLayer({
   }, [embedded, hiddenThread, threadKey, view]);
 
   const geometriesRef = useRef<HighlightGeometry[]>([]);
-  geometriesRef.current = geometries;
+  useLayoutEffect(() => {
+    geometriesRef.current = geometries;
+  }, [geometries]);
 
   const editInputRef = useRef<HTMLTextAreaElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -277,10 +313,12 @@ export function ThreadHighlightsLayer({
   const noteTabRef = useRef<HTMLButtonElement | null>(null);
   const [noteTab, setNoteTab] = useState<NoteTabPlacement | null>(null);
 
-  // The details card and the composer live outside the chat, so this watches the whole page.
+  // The details card and composer may mount outside the timeline.
   useLayoutEffect(() => {
     if (!viewport) return;
     const doc = viewport.ownerDocument;
+    const owner = doc.defaultView;
+    if (!owner) return;
     let rafId = 0;
     const measure = () => {
       rafId = 0;
@@ -311,39 +349,88 @@ export function ThreadHighlightsLayer({
       );
     };
     const schedule = () => {
-      rafId ||= requestAnimationFrame(measure);
+      rafId ||= owner.requestAnimationFrame(measure);
     };
     measure();
     const resizeObserver = new ResizeObserver(schedule);
-    resizeObserver.observe(viewport);
-    const mutationObserver = new MutationObserver(schedule);
-    mutationObserver.observe(doc.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style"],
-    });
-    // The card slides in: measure again once it stops moving.
-    doc.addEventListener("transitionend", schedule, true);
-    doc.addEventListener("animationend", schedule, true);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+    const styles = new MutationObserver(schedule);
+    const observeSurfaces = () => {
       resizeObserver.disconnect();
-      mutationObserver.disconnect();
-      doc.removeEventListener("transitionend", schedule, true);
-      doc.removeEventListener("animationend", schedule, true);
+      styles.disconnect();
+      resizeObserver.observe(viewport);
+      for (const element of doc.querySelectorAll(NOTE_SURFACES)) {
+        resizeObserver.observe(element);
+        styles.observe(element, { attributes: true, attributeFilter: ["style", "class"] });
+      }
+    };
+    observeSurfaces();
+    const hasSurface = (node: Node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return false;
+      const element = node as Element;
+      return element.matches(NOTE_SURFACES) || element.querySelector(NOTE_SURFACES) !== null;
+    };
+    // Watches everything around the timeline but not the timeline, whose rows change on every
+    // streamed update and never hold a surface: each ancestor's children, and siblings in full.
+    const observeStructure = () => {
+      structure.disconnect();
+      let inside: Element = viewport;
+      while (inside !== doc.body && inside.parentElement) {
+        const parent = inside.parentElement;
+        structure.observe(parent, { childList: true });
+        for (const sibling of parent.children) {
+          if (sibling !== inside) structure.observe(sibling, { childList: true, subtree: true });
+        }
+        inside = parent;
+      }
+    };
+    const structure = new MutationObserver((records) => {
+      if (records.some((record) => record.target.contains(viewport))) observeStructure();
+      if (
+        records.some(
+          (record) =>
+            Array.from(record.addedNodes).some(hasSurface) ||
+            Array.from(record.removedNodes).some(hasSurface),
+        )
+      ) {
+        observeSurfaces();
+        schedule();
+      }
+    });
+    observeStructure();
+    const onMotionEnd = (event: Event) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(NOTE_SURFACES)) schedule();
+    };
+    doc.addEventListener("transitionend", onMotionEnd, true);
+    doc.addEventListener("animationend", onMotionEnd, true);
+    return () => {
+      if (rafId) owner.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      styles.disconnect();
+      structure.disconnect();
+      doc.removeEventListener("transitionend", onMotionEnd, true);
+      doc.removeEventListener("animationend", onMotionEnd, true);
     };
   }, [viewport, threadKey, annotations.length]);
 
+  const trackerRef = useRef<HighlightRangeTracker | null>(null);
+  const [resolved, setResolved] = useState(NO_RESOLVED_HIGHLIGHTS);
+  const [layer] = useState(() => Symbol());
   const recomputeLayout = useCallback(() => {
-    if (!viewport) {
-      setGeometries([]);
+    const tracker = trackerRef.current;
+    if (!viewport || !tracker || highlights.length === 0) {
+      setResolved(NO_RESOLVED_HIGHLIGHTS);
+      setGeometries((current) => (current.length === 0 ? current : []));
       setMarginLeft(null);
       return;
     }
 
     const vpRect = viewport.getBoundingClientRect();
-    setViewportSize({ width: vpRect.width, height: vpRect.height });
+    setViewportSize((current) =>
+      current.width === vpRect.width && current.height === vpRect.height
+        ? current
+        : { width: vpRect.width, height: vpRect.height },
+    );
 
     const lane = viewport.querySelector<HTMLElement>("[data-timeline-root]");
     if (lane) {
@@ -359,9 +446,9 @@ export function ThreadHighlightsLayer({
     }
 
     const nextGeometries: HighlightGeometry[] = [];
-    for (const hl of highlights) {
-      const range = resolveHighlightRange(viewport, hl);
-      if (!range) continue;
+    const ranges = tracker.resolve(highlights);
+    setResolved(ranges);
+    for (const { highlight, range } of ranges) {
       const rect = range.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) continue;
       const anchorTop = rect.top - vpRect.top;
@@ -370,7 +457,7 @@ export function ThreadHighlightsLayer({
       const anchorRight = rect.right - vpRect.left;
       const inView = anchorBottom >= 0 && anchorTop <= vpRect.height;
       nextGeometries.push({
-        highlight: hl,
+        highlight,
         range,
         anchorTop,
         anchorBottom,
@@ -379,88 +466,81 @@ export function ThreadHighlightsLayer({
         inView,
       });
     }
-    setGeometries(nextGeometries);
+    setGeometries((current) =>
+      current.length === nextGeometries.length &&
+      current.every((item, index) => {
+        const next = nextGeometries[index]!;
+        return (
+          item.highlight === next.highlight &&
+          item.range === next.range &&
+          item.anchorTop === next.anchorTop &&
+          item.anchorBottom === next.anchorBottom &&
+          item.anchorLeft === next.anchorLeft &&
+          item.anchorRight === next.anchorRight &&
+          item.inView === next.inView
+        );
+      })
+        ? current
+        : nextGeometries,
+    );
   }, [viewport, highlights]);
 
+  const recomputeLatestLayout = useStableCallback(recomputeLayout);
+  const hasHighlights = highlights.length > 0;
+  // Declared before the effect below, which needs the tracker on its first run.
   useLayoutEffect(() => {
-    recomputeLayout();
-  }, [recomputeLayout]);
-
-  // Keep CSS Custom Highlight API in sync with resolved ranges.
-  useEffect(() => {
-    if (!viewport) return;
-    const activeId = editingHighlightId ?? hoveredId;
-    if (geometries.length > 0) {
-      viewport.setAttribute("data-thread-highlights", "");
-    } else {
-      viewport.removeAttribute("data-thread-highlights");
-    }
-
-    const cssHighlights = typeof CSS !== "undefined" ? CSS.highlights : undefined;
-    if (!cssHighlights || typeof Highlight === "undefined") {
-      return () => {
-        viewport.removeAttribute("data-thread-highlights");
-      };
-    }
-
-    const normalRanges: Range[] = [];
-    const activeRanges: Range[] = [];
-    for (const item of geometries) {
-      if (item.highlight.id === activeId) {
-        activeRanges.push(item.range);
-      } else {
-        normalRanges.push(item.range);
-      }
-    }
-
-    if (normalRanges.length > 0) {
-      cssHighlights.set("t3-thread-highlight", new Highlight(...normalRanges));
-    } else {
-      cssHighlights.delete("t3-thread-highlight");
-    }
-
-    if (activeRanges.length > 0) {
-      cssHighlights.set("t3-thread-highlight-active", new Highlight(...activeRanges));
-    } else {
-      cssHighlights.delete("t3-thread-highlight-active");
-    }
-
-    return () => {
-      cssHighlights.delete("t3-thread-highlight");
-      cssHighlights.delete("t3-thread-highlight-active");
-      viewport.removeAttribute("data-thread-highlights");
-    };
-  }, [viewport, geometries, hoveredId, editingHighlightId]);
-
-  // Observe scroll, resize, and DOM mutations inside the timeline viewport.
-  useEffect(() => {
-    if (!viewport) return;
+    const owner = viewport?.ownerDocument.defaultView;
+    if (!viewport || !owner || !hasHighlights) return;
     let rafId = 0;
     const schedule = () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
+      rafId ||= owner.requestAnimationFrame(() => {
         rafId = 0;
-        recomputeLayout();
+        recomputeLatestLayout();
       });
     };
-
+    const tracker = trackHighlightRanges(viewport, schedule);
+    trackerRef.current = tracker;
     viewport.addEventListener("scroll", schedule, { passive: true, capture: true });
     const resizeObserver = new ResizeObserver(schedule);
     resizeObserver.observe(viewport);
-    const mutationObserver = new MutationObserver(schedule);
-    mutationObserver.observe(viewport, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
 
     return () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      if (rafId) owner.cancelAnimationFrame(rafId);
       viewport.removeEventListener("scroll", schedule, true);
       resizeObserver.disconnect();
-      mutationObserver.disconnect();
+      tracker.disconnect();
+      trackerRef.current = null;
     };
-  }, [viewport, recomputeLayout]);
+  }, [viewport, hasHighlights, recomputeLatestLayout]);
+
+  useLayoutEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- measures the DOM this commit produced
+    recomputeLayout();
+  }, [recomputeLayout]);
+
+  useEffect(() => {
+    if (!viewport) return;
+    return () => {
+      viewport.removeAttribute("data-thread-highlights");
+      updateDocumentHighlights(viewport.ownerDocument, layer, null);
+    };
+  }, [viewport, layer]);
+
+  useEffect(() => {
+    if (!viewport) return;
+    viewport.toggleAttribute("data-thread-highlights", resolved.length > 0);
+    if (resolved.length === 0) {
+      updateDocumentHighlights(viewport.ownerDocument, layer, null);
+      return;
+    }
+    const activeId = editingHighlightId ?? hoveredId;
+    const normal: Range[] = [];
+    const active: Range[] = [];
+    for (const { highlight, range } of resolved) {
+      (highlight.id === activeId ? active : normal).push(range);
+    }
+    updateDocumentHighlights(viewport.ownerDocument, layer, { normal, active });
+  }, [viewport, layer, resolved, hoveredId, editingHighlightId]);
 
   const highlightCurrentSelection = useCallback(
     (openComment: boolean) => {

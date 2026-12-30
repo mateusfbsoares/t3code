@@ -48,6 +48,7 @@ interface SharedTooltipContent {
   readonly selectable?: boolean;
   /** False closes it the moment the pointer leaves the trigger, even toward the popup. */
   readonly hoverable?: boolean;
+  readonly suppressOpen?: (() => boolean) | undefined;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
@@ -169,6 +170,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [api] = useState<SharedTooltipApi>(() => {
     const show: SharedTooltipApi["show"] = (anchor, content) => {
       stopSafePolygon();
+      if (content.suppressOpen?.()) return;
       const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
@@ -544,6 +546,7 @@ export function SharedTooltipTrigger({
   className,
   selectable = false,
   hoverable,
+  suppressOpen,
   disabled,
 }: {
   render: ReactElement;
@@ -559,6 +562,7 @@ export function SharedTooltipTrigger({
   className?: SharedTooltipContent["className"];
   selectable?: boolean;
   hoverable?: boolean;
+  suppressOpen?: (() => boolean) | undefined;
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled ?? renderedDisabled(render);
@@ -570,6 +574,7 @@ export function SharedTooltipTrigger({
       collisionAvoidance,
       holdPositionOnExit,
       selectable,
+      suppressOpen,
       ...(hoverable === undefined ? {} : { hoverable }),
       ...(align ? { align } : {}),
       ...(delay === undefined ? {} : { delay }),

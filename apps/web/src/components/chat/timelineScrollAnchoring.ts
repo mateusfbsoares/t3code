@@ -129,7 +129,8 @@ export interface RememberedTimelinePosition {
 }
 
 const STORAGE_KEY = "t3code:timeline-positions:v1";
-const STORAGE_WRITE_DELAY_MS = 250;
+const STORAGE_WRITE_DELAY_MS = 500;
+const STORAGE_MAX_WAIT_MS = 2_000;
 /** A smaller scroll away from an opened quote still counts as reading it. */
 const QUOTE_POSITION_TOLERANCE_PX = 40;
 const MAX_REMEMBERED_POSITIONS = 100;
@@ -213,11 +214,14 @@ function loadStoredPositions() {
 const rememberedTimelinePositions = loadStoredPositions();
 const unsavedThreadKeys = new Set<string>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Writes only the threads this window moved, so another tab's positions survive. */
 export function saveTimelinePositions() {
   if (saveTimer !== null) clearTimeout(saveTimer);
+  if (maxWaitTimer !== null) clearTimeout(maxWaitTimer);
   saveTimer = null;
+  maxWaitTimer = null;
   if (unsavedThreadKeys.size === 0) return;
   const stored = new Map(readStoredPositions());
   for (const threadKey of unsavedThreadKeys) {
@@ -281,5 +285,7 @@ export function rememberTimelinePosition(
     if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);
   }
   unsavedThreadKeys.add(threadKey);
-  saveTimer ??= setTimeout(saveTimelinePositions, STORAGE_WRITE_DELAY_MS);
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveTimelinePositions, STORAGE_WRITE_DELAY_MS);
+  maxWaitTimer ??= setTimeout(saveTimelinePositions, STORAGE_MAX_WAIT_MS);
 }
