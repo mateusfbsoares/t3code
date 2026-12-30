@@ -15,7 +15,7 @@ import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { openPanelInPlace, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import { isThreadPoppedOut } from "../threadPopoutStore";
+import { isThreadPoppedOut, revealThreadPopout } from "../threadPopoutStore";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -36,9 +36,8 @@ export interface SideChatParentPanel {
 
 /**
  * Where opening `threadRef` should route. A side chat opens as a tab of its parent and returns the
- * parent; any other thread returns `threadRef`. So does the side chat of a parent in a thread
- * pop-out, which shows no such tab, and for a click in a pop-out (`fromPopout`) a side chat in
- * its own window, which the pop-out's router raises. The main window keeps the parent.
+ * parent; any other thread returns `threadRef`. So does, for a click in a pop-out (`fromPopout`),
+ * a side chat in its own window, which the pop-out's router raises.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
@@ -50,18 +49,18 @@ export function resolveThreadOpenRoute(
   const parentThreadId = thread?.lineage.sideChat === true ? thread.lineage.parentThreadId : null;
   if (parentThreadId === null) return threadRef;
   const parentRef = scopeThreadRef(threadRef.environmentId, parentThreadId);
-  if (isThreadPoppedOut(parentRef) || (fromPopout && isThreadPoppedOut(threadRef))) {
+  if (fromPopout && isThreadPoppedOut(threadRef)) {
     return threadRef;
   }
   // The caller goes to the parent itself.
   openPanelInPlace(() => useRightPanelStore.getState().openThread(parentRef, threadRef.threadId));
+  revealThreadPopout(parentRef);
   return parentRef;
 }
 
 /**
  * Whether `panelRef`'s right panel can show `threadRef` as a tab: a thread of the same environment
- * that is not the one the panel belongs to. A thread pop-out shows one conversation, so its panel
- * takes none.
+ * that is not the one the panel belongs to.
  */
 function canOpenThreadInPanel(
   threadRef: ScopedThreadRef,
@@ -69,11 +68,7 @@ function canOpenThreadInPanel(
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
-  return (
-    host.environmentId === threadRef.environmentId &&
-    host.threadId !== threadRef.threadId &&
-    !isThreadPoppedOut(host)
-  );
+  return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
 }
 
 /**
@@ -114,7 +109,7 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
+    panelAvailable: panelRef !== null,
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);

@@ -10,6 +10,7 @@ import { useQuietThreadShell, type useProject } from "~/state/entities";
 import { EMPTY_SERVER_PROVIDERS, providersIgnoringCheckedAtAtom } from "~/state/server";
 import { textDirection } from "~/textDirection";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
+import { getModelEffortLabel, withEffort } from "./chat/modelEffortLabel";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
@@ -96,7 +97,12 @@ export function ThreadChipHoverCard(props: {
             acpRegistryIconUrl={provider.iconUrl}
             iconClassName="size-3 shrink-0 opacity-60"
           />
-          <div className="min-w-0 truncate text-foreground/75">{modelLabel}</div>
+          <div className="min-w-0 truncate text-foreground/75">
+            {withEffort(
+              modelLabel,
+              getModelEffortLabel(shell?.modelSelection, provider.models, provider.driver),
+            )}
+          </div>
         </div>
       ) : null}
       {props.unreadable ? (
