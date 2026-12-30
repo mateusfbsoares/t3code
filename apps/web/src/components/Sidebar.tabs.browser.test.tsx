@@ -205,7 +205,10 @@ it("replaces titles with generated titles and descriptions in every tab and hove
       .toBeVisible();
     const surface = row.element().closest("[data-sidebar-row]")!;
     expect(surface.scrollHeight).toBeLessThanOrEqual(surface.clientHeight);
-    expect(row.element().getBoundingClientRect().height).toBeGreaterThan(40);
+    // Working keeps the whole description; Snoozed and Settled cut it at one line, as Archived does.
+    const height = row.element().getBoundingClientRect().height;
+    if (id === "Running") expect(height).toBeGreaterThan(40);
+    else expect(height).toBeLessThan(20);
   }
   fetchSpy.mockRestore();
   vi.useRealTimers();

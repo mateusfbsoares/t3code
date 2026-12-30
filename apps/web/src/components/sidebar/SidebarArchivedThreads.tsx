@@ -19,8 +19,21 @@ import {
 import { ThreadGroupIcon } from "../ProjectFavicon";
 import { RelativeTime } from "../RelativeTime";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarGroupHoverPreview, type SidebarGroupPreviewSource } from "./SidebarGroupHoverPreview";
+import {
+  SidebarGroupHoverPreview,
+  type SidebarGroupPreviewSource,
+} from "./SidebarGroupHoverPreview";
 import { SubgroupTreeLines, subgroupTreeIndent } from "./SubgroupTreeLines";
+import {
+  closeSidebarThreadHoverPreview,
+  leaveSidebarThreadHoverPreview,
+  openSidebarThreadHoverPreview,
+} from "./SidebarThreadHoverPreview";
+import {
+  COMPACT_ROW_CLASS_NAME,
+  COMPACT_ROW_DETAIL_CLASS_NAME,
+  COMPACT_ROW_TIME_CLASS_NAME,
+} from "./compactThreadRow";
 import { useArchivedGroups } from "./SidebarThreadGroup";
 import { useThreadLines } from "./threadSummaryStore";
 
@@ -121,7 +134,11 @@ export function SidebarArchivedThreads({
       style={input.tree ? { paddingInlineStart: subgroupTreeIndent(input.tree) } : undefined}
     >
       {input.tree ? (
-        <SubgroupTreeLines tree={input.tree} elbow="h-[calc(--spacing(4.5)+1px)]" className="opacity-20" />
+        <SubgroupTreeLines
+          tree={input.tree}
+          elbow="h-[calc(--spacing(4.5)+1px)]"
+          className="opacity-20"
+        />
       ) : null}
       <SidebarGroupHoverPreview
         name={input.name}
@@ -235,21 +252,39 @@ function ArchivedThreadRow({
   const title = lines.title ?? thread.title;
   const unarchiveLabel = gt`Unarchive without opening`;
   const settleLabel = gt`Unarchive and settle`;
+  // Every way out of the row drops its preview, which would otherwise outlive it.
+  const leaveFor = (action: () => void) => {
+    closeSidebarThreadHoverPreview();
+    action();
+  };
   return (
     <div
       role="button"
       data-sidebar-row={scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))}
       tabIndex={0}
-      title={gt`Open (stays archived)`}
-      onClick={onOpen}
+      onClick={() => leaveFor(onOpen)}
+      onPointerEnter={(event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        openSidebarThreadHoverPreview({
+          threadRef: scopeThreadRef(thread.environmentId, thread.id),
+          row: event.currentTarget,
+          anchorRight: rect.right,
+          anchorTop: rect.top,
+          onOpenThread: onOpen,
+        });
+      }}
+      onPointerLeave={leaveSidebarThreadHoverPreview}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          onOpen();
+          leaveFor(onOpen);
         }
       }}
-      className="group/archived flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-xs outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+      className={cn(
+        COMPACT_ROW_CLASS_NAME,
+        "group/archived w-full cursor-pointer rounded-md text-left outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset",
+      )}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
         <span
@@ -258,7 +293,9 @@ function ArchivedThreadRow({
         >
           {title}
         </span>
-        <span className="shrink-0 text-2xs text-sidebar-muted-foreground/70 tabular-nums group-any-hover/archived:hidden">
+        <span
+          className={cn("shrink-0 group-any-hover/archived:hidden", COMPACT_ROW_TIME_CLASS_NAME)}
+        >
           {thread.archivedAt ? <RelativeTime timestamp={thread.archivedAt} /> : null}
         </span>
         <SharedTooltipTrigger
@@ -269,7 +306,7 @@ function ArchivedThreadRow({
               aria-label={unarchiveLabel}
               onClick={(event) => {
                 event.stopPropagation();
-                onUnarchive();
+                leaveFor(onUnarchive);
               }}
               className="hidden size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground hover:text-sidebar-foreground group-any-hover/archived:inline-flex focus-visible:inline-flex"
             />
@@ -285,7 +322,7 @@ function ArchivedThreadRow({
               aria-label={settleLabel}
               onClick={(event) => {
                 event.stopPropagation();
-                onSettle();
+                leaveFor(onSettle);
               }}
               className="hidden size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground hover:text-sidebar-foreground group-any-hover/archived:inline-flex focus-visible:inline-flex"
             />
@@ -296,7 +333,7 @@ function ArchivedThreadRow({
       </span>
       {lines.description || projectName ? (
         <span
-          className="w-full truncate text-sidebar-muted-foreground/75"
+          className={COMPACT_ROW_DETAIL_CLASS_NAME}
           dir={textDirection(lines.description ?? projectName ?? "") ?? "auto"}
         >
           {lines.description ?? projectName}

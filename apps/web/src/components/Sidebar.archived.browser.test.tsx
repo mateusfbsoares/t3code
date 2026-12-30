@@ -19,6 +19,7 @@ import {
 } from "../state/entities";
 import { makeThreadFixture } from "../test-fixtures";
 import Sidebar from "./Sidebar";
+import { openSidebarThreadHoverPreview } from "./sidebar/SidebarThreadHoverPreview";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock("../state/entities", { spy: true });
@@ -27,6 +28,7 @@ vi.mock("../hooks/useThreadActions", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("../lib/archivedThreadsState", { spy: true });
 vi.mock("@t3tools/client-runtime/state/models", { spy: true });
+vi.mock("./sidebar/SidebarThreadHoverPreview", { spy: true });
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
@@ -125,6 +127,10 @@ it("lists archived threads newest first and opens one without unarchiving it", a
     .toEqual([expect.stringContaining("Newer"), expect.stringContaining("Older")]);
   expect(screen.container.querySelector("[data-thread-item]")).toBeNull();
 
+  await list.getByText("Older").hover();
+  expect(vi.mocked(openSidebarThreadHoverPreview)).toHaveBeenLastCalledWith(
+    expect.objectContaining({ threadRef: scopeThreadRef(environmentId, ThreadId.make("Older")) }),
+  );
   await list.getByText("Older").click();
   expect(unarchiveThread).not.toHaveBeenCalled();
   // The button shows only on hover, which headless runs do not always apply; click it directly.
