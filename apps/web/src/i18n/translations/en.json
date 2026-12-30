@@ -12736,5 +12736,7 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "0b76560e9ba64a3e": "Show earlier messages",
+  "5a8e0fa2d83ebd0d": "Show later messages"
 }

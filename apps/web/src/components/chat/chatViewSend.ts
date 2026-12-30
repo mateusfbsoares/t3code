@@ -60,6 +60,9 @@ import {
   terminalContextDraftFromRecord,
   terminalContextReference,
 } from "../../lib/composerContextRecords";
+import { isUiContextFile } from "../../lib/uiContextTracker";
+
+const UI_CONTEXT_UPLOAD_WAIT_MS = 3_000;
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
@@ -434,8 +437,12 @@ function withRestored<T>(
  */
 export function restoreComposerDraft(
   draftTarget: ScopedThreadRef | DraftId,
-  snapshot: ComposerSendSnapshot,
+  stagedSnapshot: ComposerSendSnapshot,
 ): ComposerImageAttachment[] {
+  const snapshot = {
+    ...stagedSnapshot,
+    files: stagedSnapshot.files.filter((file) => !isUiContextFile(file)),
+  };
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
@@ -538,33 +545,42 @@ export function prepareTurnAttachments(input: {
   readonly draftTarget: ComposerThreadTarget;
 }) {
   const { environmentId, usesAttachmentUploads, draftTarget } = input;
+  const prepare = async (attachment: ComposerImageAttachment | ComposerFileAttachment) => {
+    const m = await getMessages();
+    if (usesAttachmentUploads) {
+      await refreshExpiredAttachmentUploads({
+        environmentId,
+        images: [attachment],
+        draftTarget,
+      });
+      const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
+      if (!uploaded) {
+        throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
+      }
+      return uploaded;
+    }
+    if (attachment.type !== "image") {
+      throw new Error(m(msg("This server does not support file attachments.")));
+    }
+    return {
+      type: "image" as const,
+      id: attachment.id,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      sizeBytes: attachment.sizeBytes,
+      dataUrl: await readFileAsDataUrl(attachment.file),
+      ...(attachment.source ? { source: attachment.source } : {}),
+    };
+  };
+  // UI context is optional and always last, so leaving it out never shifts other attachments.
   return Promise.all(
-    input.attachments.map(async (attachment) => {
-      const m = await getMessages();
-      if (usesAttachmentUploads) {
-        await refreshExpiredAttachmentUploads({
-          environmentId,
-          images: [attachment],
-          draftTarget,
-        });
-        const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
-        if (!uploaded) {
-          throw new Error(m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`));
-        }
-        return uploaded;
-      }
-      if (attachment.type !== "image") {
-        throw new Error(m(msg("This server does not support file attachments.")));
-      }
-      return {
-        type: "image" as const,
-        id: attachment.id,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.sizeBytes,
-        dataUrl: await readFileAsDataUrl(attachment.file),
-        ...(attachment.source ? { source: attachment.source } : {}),
-      };
-    }),
-  );
+    input.attachments.map((attachment) =>
+      attachment.type === "file" && isUiContextFile(attachment)
+        ? Promise.race([
+            prepare(attachment).catch(() => null),
+            new Promise<null>((resolve) => setTimeout(resolve, UI_CONTEXT_UPLOAD_WAIT_MS, null)),
+          ])
+        : prepare(attachment),
+    ),
+  ).then((prepared) => prepared.filter((attachment) => attachment !== null));
 }
