@@ -1749,6 +1749,7 @@ describe("MessagesTimeline citations", () => {
           liveFollowEnabled={follow.timelineLiveFollowEnabled}
           onIsAtEndChange={follow.onIsAtEndChangeStable}
           onViewportAttach={follow.attachTimelineViewport}
+          onAnchorTurn={follow.anchorShownTurnStable}
         />
       </div>
     );
@@ -1826,6 +1827,66 @@ describe("MessagesTimeline citations", () => {
       2,
     );
     expect(currentFollow().timelineLiveFollowEnabled).toBe(true);
+  });
+
+  it("pins the latest prompt from anywhere, then steps back from a prompt already on top", async () => {
+    const { screen, viewport, show, reply, settle, promptTop, anchoredTop, currentFollow } =
+      await renderAnchoredTurn();
+    await using _screen = screen;
+    await show(reply(30));
+    await userEvent.wheel(viewport, { delta: { y: -100 } });
+    await settle();
+    // Last turn pins the prompt again, from above, from below and from the followed end.
+    const lastTurn = async () => {
+      await act(async () => screen.button("Last turn").click());
+      await settle();
+      return promptTop();
+    };
+    expect(await lastTurn()).toBe(anchoredTop);
+    await userEvent.wheel(viewport, { delta: { y: 400 } });
+    await settle();
+    expect(promptTop()).not.toBe(anchoredTop);
+    expect(await lastTurn()).toBe(anchoredTop);
+    await act(async () => currentFollow().scrollToEnd());
+    await settle();
+    expect(await lastTurn()).toBe(anchoredTop);
+    expect(await show(reply(1))).toBe(anchoredTop);
+    expect(await show(reply(40))).toBe(anchoredTop);
+
+    // The narrow test lane covers the button, so send it the events of a real click.
+    const press = () =>
+      act(async () => {
+        const button = screen.button("Last turn");
+        button.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+        );
+        button.click();
+      });
+    // With a prompt already on top, each click steps one further back, even mid-scroll.
+    const topOf = (id: string) => {
+      const row = screen.container.querySelector(`[data-timeline-row-id="entry-${id}"]`);
+      return row
+        ? Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : null;
+    };
+    await press();
+    await settle();
+    expect(topOf("anchor-user-9")).toBe(anchoredTop);
+    await press();
+    await press();
+    await settle();
+    expect(topOf("anchor-user-7")).toBe(anchoredTop);
+    // Scrolling away starts over from the latest prompt, also when its reply is short.
+    await userEvent.wheel(viewport, { delta: { y: 300 } });
+    await settle();
+    await show(reply(1));
+    await press();
+    await settle();
+    expect(promptTop()).toBe(anchoredTop);
+    await press();
+    await settle();
+    expect(topOf("anchor-user-9")).toBe(anchoredTop);
+    await show(reply(40));
   });
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
@@ -3222,6 +3283,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
+        onStepBack={vi.fn()}
       />
     </div>,
     { router: false },
@@ -3269,6 +3331,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
+              onStepBack={vi.fn()}
             />
           </div>
         </PortalContainerContext>
