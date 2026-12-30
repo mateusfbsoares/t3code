@@ -5,6 +5,12 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread, isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadGroupPath } from "../ThreadGroupPath";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import {
+  closeSidebarThreadHoverPreview,
+  openSidebarThreadHoverPreview,
+  scheduleCloseSidebarThreadHoverPreview,
+  useIsSidebarHoverPreviewActive,
+} from "./SidebarThreadHoverPreview";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { resolveCompletionVisitedAt } from "./SidebarDoneHoverPreview";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -2460,6 +2466,34 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
   const sideChatListHeight = (thread.workingSideChats?.length ?? 0) * 1.5;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const hoverPreviewActive = useIsSidebarHoverPreviewActive();
+  const hoverPreviewDisabled =
+    isRenaming ||
+    snoozeMenuOpen ||
+    snoozeHoverOpen ||
+    notesHoverOpen ||
+    modelPickerOpen ||
+    sortable?.isDragging ||
+    props.preview;
+  const handleRowClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    closeSidebarThreadHoverPreview();
+    handleClick(event);
+  };
+  const handleRowPointerEnter = (event: ReactPointerEvent<HTMLDivElement>) => {
+    intentPrefetch.onPointerEnter?.(event);
+    if (hoverPreviewDisabled) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    openSidebarThreadHoverPreview({
+      threadRef: scopeThreadRef(thread.environmentId, thread.id),
+      anchorRight: rect.right,
+      anchorTop: rect.top,
+      metadataCard: detailsTooltip,
+    });
+  };
+  const handleRowPointerLeave = () => {
+    intentPrefetch.onPointerLeave?.();
+    scheduleCloseSidebarThreadHoverPreview(160);
+  };
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -2548,15 +2582,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
-          disabled={
-            isRenaming ||
-            snoozeMenuOpen ||
-            snoozeHoverOpen ||
-            notesHoverOpen ||
-            modelPickerOpen ||
-            sortable?.isDragging ||
-            props.preview
-          }
+          disabled={hoverPreviewDisabled || hoverPreviewActive}
           render={
             <div
               ref={rowRef}
@@ -2584,9 +2610,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline ? "ps-3" : inFolder && "ps-9",
               )}
               style={outline ? skipOffscreenStyle : undefined}
-              onClick={handleClick}
-              onPointerEnter={intentPrefetch.onPointerEnter}
-              onPointerLeave={intentPrefetch.onPointerLeave}
+              onClick={handleRowClick}
+              onPointerEnter={handleRowPointerEnter}
+              onPointerLeave={handleRowPointerLeave}
               onPointerDown={intentPrefetch.onPointerDown}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}
@@ -2879,7 +2905,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           notesHoverOpen ||
           modelPickerOpen ||
           sortable?.isDragging ||
-          props.preview
+          props.preview ||
+          hoverPreviewActive
         }
         render={
           <div
@@ -2893,9 +2920,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             data-testid="sidebar-row-card"
             aria-busy={isRegeneratingTitle || undefined}
             className={rowSurfaceClassName}
-            onClick={handleClick}
-            onPointerEnter={intentPrefetch.onPointerEnter}
-            onPointerLeave={intentPrefetch.onPointerLeave}
+            onClick={handleRowClick}
+            onPointerEnter={handleRowPointerEnter}
+            onPointerLeave={handleRowPointerLeave}
             onPointerDown={intentPrefetch.onPointerDown}
             onDoubleClick={handleDoubleClick}
             onKeyDown={handleKeyDown}

@@ -21,6 +21,13 @@ import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
 import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
+import { ThreadHoverCard } from "../ThreadHoverCard";
+import {
+  closeSidebarThreadHoverPreview,
+  openSidebarThreadHoverPreview,
+  scheduleCloseSidebarThreadHoverPreview,
+} from "./SidebarThreadHoverPreview";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveSideChatsStatusPresentation,
   resolveThreadStatusPresentation,
@@ -92,6 +99,7 @@ export function SidebarThreadTabs({
   const [snoozePickerOpen, setSnoozePickerOpen] = useState(false);
   const [inboxMenuPoint, setInboxMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const [modelPickerTab, setModelPickerTab] = useState<SidebarTab | null>(null);
+  const [hoverPreviewTab, setHoverPreviewTab] = useState<SidebarTab | null>(null);
   // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
   const entries = [
     {
@@ -145,7 +153,9 @@ export function SidebarThreadTabs({
           // The open tab's threads are already listed right below.
           const canPreview = value !== tab && threads.length > 0;
           const keepOpenForPicker =
-            (value === "snoozed" && snoozePickerOpen) || modelPickerTab === value;
+            (value === "snoozed" && snoozePickerOpen) ||
+            modelPickerTab === value ||
+            hoverPreviewTab === value;
           return (
             <PreviewCard
               key={value}
@@ -161,7 +171,9 @@ export function SidebarThreadTabs({
                     value={value}
                     aria-label={`${label} ${count}`}
                     onClick={() => {
+                      closeSidebarThreadHoverPreview();
                       setModelPickerTab(null);
+                      setHoverPreviewTab(null);
                       setPreviewed(null);
                       onSelect(value);
                     }}
@@ -242,9 +254,16 @@ export function SidebarThreadTabs({
                               open ? value : current === value ? null : current,
                             )
                           }
+                          onHoverPreviewOpenChange={(open) =>
+                            setHoverPreviewTab((current) =>
+                              open ? value : current === value ? null : current,
+                            )
+                          }
                           onOpen={() => {
+                            closeSidebarThreadHoverPreview();
                             setSnoozePickerOpen(false);
                             setModelPickerTab(null);
+                            setHoverPreviewTab(null);
                             setPreviewed(null);
                             onOpenThread(thread);
                           }}
@@ -326,6 +345,7 @@ export function PreviewThread({
   onUnsnooze,
   onSnoozePickerOpenChange,
   onModelPickerOpenChange,
+  onHoverPreviewOpenChange,
   onOpen,
   onOpenSideChat,
 }: {
@@ -338,6 +358,7 @@ export function PreviewThread({
   onUnsnooze?: (() => void) | undefined;
   onSnoozePickerOpenChange?: ((open: boolean) => void) | undefined;
   onModelPickerOpenChange?: ((open: boolean) => void) | undefined;
+  onHoverPreviewOpenChange?: ((open: boolean) => void) | undefined;
   onOpen: () => void;
   onOpenSideChat?: ((sideChatId: ThreadId) => void) | undefined;
 }) {
@@ -364,6 +385,32 @@ export function PreviewThread({
       role="button"
       tabIndex={0}
       onClick={onOpen}
+      onPointerEnter={(event) => {
+        const popup = event.currentTarget.closest<HTMLElement>(
+          "[data-testid='sidebar-tab-preview']",
+        );
+        const anchorRect = (popup ?? event.currentTarget).getBoundingClientRect();
+        const rowRect = event.currentTarget.getBoundingClientRect();
+        const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+        openSidebarThreadHoverPreview({
+          threadRef,
+          anchorRight: anchorRect.right,
+          anchorTop: rowRect.top,
+          keepTabOpen: onHoverPreviewOpenChange,
+          metadataCard: (
+            <ThreadHoverCard title={displayTitle} threadRef={threadRef}>
+              {projectName ? <span>{projectName}</span> : null}
+              {environmentLabel ? <span>{environmentLabel}</span> : null}
+              {lines.description ? (
+                <span className="text-muted-foreground">{lines.description}</span>
+              ) : null}
+            </ThreadHoverCard>
+          ),
+        });
+      }}
+      onPointerLeave={() => {
+        scheduleCloseSidebarThreadHoverPreview(160);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
