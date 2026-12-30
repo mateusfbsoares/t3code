@@ -207,34 +207,42 @@ it("patch gate observes real draft updates and clearing", async () => {
   expect(uiContextTracker.isActive()).toBe(false);
 });
 
-it.each(["start", "peekFormattedContext"] as const)("patch gate survives %s failure", async method => {
-  const thread = threadWithHistory("patch-fault", 1);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  using fault = vi.spyOn(uiContextTracker, method).mockImplementation(() => {
-    throw new Error("private diagnostic sentinel");
-  });
-  const store = useComposerDraftStore.getState();
-  if (method === "start") {
-    const draft = DraftId.make("fault-draft");
-    store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
-      threadId: ThreadId.make("fault-thread"),
+it.each(["start", "peekFormattedContext"] as const)(
+  "patch gate survives %s failure",
+  async (method) => {
+    const thread = threadWithHistory("patch-fault", 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+    using fault = vi.spyOn(uiContextTracker, method).mockImplementation(() => {
+      throw new Error("private diagnostic sentinel");
     });
-    store.setPrompt(draft, "first");
+    const store = useComposerDraftStore.getState();
+    if (method === "start") {
+      const draft = DraftId.make("fault-draft");
+      store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft, {
+        threadId: ThreadId.make("fault-thread"),
+      });
+      store.setPrompt(draft, "first");
+      expect(fault).toHaveBeenCalledTimes(1);
+      store.clearComposerContent(draft);
+    }
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await userEvent.keyboard("ac{ArrowLeft}b{Enter}");
+    await vi.waitFor(() =>
+      expect(
+        dispatchedCommands().flatMap((command) =>
+          command.type === "message.dispatch" ? [command.text] : [],
+        ),
+      ).toEqual(["abc"]),
+    );
     expect(fault).toHaveBeenCalledTimes(1);
-    store.clearComposerContent(draft);
-  }
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await userEvent.keyboard("ac{ArrowLeft}b{Enter}");
-  await vi.waitFor(() => expect(dispatchedCommands().flatMap(command =>
-    command.type === "message.dispatch" ? [command.text] : [])).toEqual(["abc"]));
-  expect(fault).toHaveBeenCalledTimes(1);
-  const incident = localStorage.getItem("t3-patches:last-ui-context-incident");
-  expect(incident).toContain(method === "start" ? "draft update" : "formatting");
-  expect(incident).not.toContain("private diagnostic sentinel");
-});
+    const incident = localStorage.getItem("t3-patches:last-ui-context-incident");
+    expect(incident).toContain(method === "start" ? "draft update" : "formatting");
+    expect(incident).not.toContain("private diagnostic sentinel");
+  },
+);
 
 it("patch gate sends UI context to the local writer, not the message", async () => {
   const thread = threadWithHistory("patch-writer", 1);
@@ -267,7 +275,9 @@ it("patch gate records pointer gestures with the layout regions", async () => {
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("ab");
-  const area = document.querySelector('[data-workspace-area="conversation"]')!.getBoundingClientRect();
+  const area = document
+    .querySelector('[data-workspace-area="conversation"]')!
+    .getBoundingClientRect();
   const cx = area.left + area.width / 2;
   const cy = area.top + area.height / 3;
   for (let i = 0; i <= 48; i++) {
@@ -1977,7 +1987,12 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   const messages = () =>
     dispatchedCommands().flatMap((command) =>
       command.type === "message.dispatch"
-        ? [{ text: stripUiContextFromPrompt(command.text).text, instanceId: command.modelSelection?.instanceId }]
+        ? [
+            {
+              text: stripUiContextFromPrompt(command.text).text,
+              instanceId: command.modelSelection?.instanceId,
+            },
+          ]
         : [],
     );
   const sent = { text: "keep going", instanceId: CODEX_PROVIDER.instanceId };
@@ -2097,6 +2112,22 @@ it("folds large logs containing thread links in both focused and redirected past
   pasteLog(document.body, "unavailable");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("retrying build job");
+});
+
+it("an archived thread opens read-only and only its button unarchives it", async () => {
+  const archived = { ...threadWithHistory("thread-archived", 1), archived: true as const };
+  using _environment = installFakeEnvironment([archived], { acceptCommands: true });
+  await page.viewport(1400, 900);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${archived.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${archived.id}.`)).toBeVisible();
+  await expect.element(page.getByText("This thread is archived")).toBeVisible();
+  expect(app.router.state.location.pathname).toContain(archived.id);
+  const unarchives = () =>
+    dispatchedCommands().filter((command) => command.type === "thread.unarchive");
+  expect(unarchives()).toEqual([]);
+
+  await page.getByRole("button", { name: "Unarchive", exact: true }).click();
+  await vi.waitFor(() => expect(unarchives()).toHaveLength(1));
 });
 
 // ChatView calls this once per render, so its calls count the screen's renders.

@@ -184,8 +184,9 @@ export function useThreadActionMenu(input: {
         isTabPinned: isThreadTabPinned(threadRef),
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isSnoozed:
+          supports.snooze && thread.archivedAt == null && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: thread.archivedAt == null && canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
