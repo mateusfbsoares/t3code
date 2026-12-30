@@ -242,8 +242,35 @@ export function useSidebarOutlines(input: {
   };
 }
 
+function GroupWorkingStatus() {
+  const gt = useGT();
+  return (
+    <span className="flex shrink-0 items-center">
+      <TopStatusIcon icon="working" className="text-info-foreground" />
+      <span className="sr-only">{gt({ context: "thread status" })`Working`}</span>
+    </span>
+  );
+}
+
+export function SidebarWorkingGroupHeading({ group }: { group: ThreadGroup }) {
+  return (
+    <li className="flex h-9 shrink-0 list-none items-center gap-2 ps-1.5 pe-2.5 pt-1 text-sm font-medium text-sidebar-foreground/75">
+      <span className="size-3 shrink-0" aria-hidden />
+      {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+      <span className="min-w-0 flex-1 truncate" dir={textDirection(group.name)} title={group.name}>
+        {group.name}
+      </span>
+      <GroupWorkingStatus />
+      <span className="flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums">
+        0
+      </span>
+    </li>
+  );
+}
+
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  hasWorkingThreads?: boolean | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -377,9 +404,6 @@ export function SidebarThreadGroup(props: {
       <button
         type="button"
         data-sidebar-row={id}
-        data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
-        }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
         className={cn(
@@ -413,6 +437,7 @@ export function SidebarThreadGroup(props: {
         >
           {group.name}
         </SharedTooltipTrigger>
+        {props.hasWorkingThreads ? <GroupWorkingStatus /> : null}
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -426,26 +451,23 @@ export function SidebarThreadGroup(props: {
             <span className="sr-only">{gt`Pull requests: ${{ count: pullRequestLabel }}`}</span>
           </span>
         ) : null}
+        {status ? (
+          <span className="flex shrink-0 items-center">
+            <TopStatusIcon
+              icon={status.icon}
+              className={status.icon === "waiting" ? "text-info-foreground" : status.className}
+            />
+            <span className="sr-only">{status.label}</span>
+          </span>
+        ) : null}
         <span
           className={cn(
             "flex min-w-3 justify-center text-xs font-normal text-secondary-label tabular-nums not-any-pointer-coarse:group-has-[[data-sidebar-action-for]:focus-visible]/thread-group:opacity-0 not-any-pointer-coarse:group-any-hover/thread-group:opacity-0",
             menuOpen && "not-any-pointer-coarse:opacity-0",
           )}
         >
-          {status ? (
-            <>
-              <TopStatusIcon
-                icon={status.icon}
-                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
-              />
-              <span className="sr-only">{status.label}</span>
-            </>
-          ) : (
-            <>
-              {members.length}
-              {props.outline.partial ? "+" : null}
-            </>
-          )}
+          {members.length}
+          {props.outline.partial ? "+" : null}
         </span>
       </button>
       <Menu
