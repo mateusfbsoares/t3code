@@ -10,7 +10,7 @@ import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
   leaveSidebarThreadHoverPreview,
-  isSidebarHoverPreviewActive,
+  hidesSidebarDetailsCard,
 } from "./SidebarThreadHoverPreview";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { resolveCompletionVisitedAt } from "./SidebarDoneHoverPreview";
@@ -2510,6 +2510,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const rect = event.currentTarget.getBoundingClientRect();
     openSidebarThreadHoverPreview({
       threadRef: scopeThreadRef(thread.environmentId, thread.id),
+      row: event.currentTarget,
       anchorRight: rect.right,
       anchorTop: rect.top,
       onOpenThread: () => onThreadActivate(threadRef),
@@ -2608,7 +2609,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <ThreadHoverCardTrigger
           card={detailsTooltip}
           disabled={hoverPreviewDisabled}
-          suppressOpen={isSidebarHoverPreviewActive}
+          suppressOpen={hidesSidebarDetailsCard}
           render={
             <div
               ref={rowRef}
@@ -2925,7 +2926,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
-        suppressOpen={isSidebarHoverPreviewActive}
+        suppressOpen={hidesSidebarDetailsCard}
         disabled={
           isRenaming ||
           snoozeMenuOpen ||

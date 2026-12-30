@@ -48,7 +48,12 @@ import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useCh
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
-import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
+import {
+  closeThreadFindIn,
+  openThreadFind,
+  PreviewThreadFindContext,
+  useThreadFindOpen,
+} from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
@@ -3415,7 +3420,10 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = !hoverPreview && isServerThread && serverConfig?.threadFind === true;
+  const threadFindAvailable = isServerThread && serverConfig?.threadFind === true;
+  const threadFindEnabled = !hoverPreview && threadFindAvailable;
+  // A Ctrl+K preview shows the search match without the find bar.
+  const previewsMatch = use(PreviewThreadFindContext) !== null;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -4342,7 +4350,7 @@ export default function ChatView(props: ChatViewProps) {
               serverSkills: serverConfig?.threadFindServerSkills === true,
               providerInstanceId: activeProviderInstanceId,
               thread: activeThreadRef,
-              enabled: threadFindEnabled,
+              enabled: threadFindEnabled || (previewsMatch && threadFindAvailable),
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -4356,7 +4364,9 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            {hoverPreview ? null : (
+              <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
+            )}
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}

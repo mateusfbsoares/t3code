@@ -1,19 +1,17 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { T } from "gt-react";
-import { lazy, type PointerEvent, Suspense, useEffect, useState } from "react";
+import { type PointerEvent, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { create } from "zustand";
 
-import { ComposerHandleContext } from "~/composerHandleContext";
+import { readPatchSettings } from "~/hooks/usePatchSettings";
+import { isPreviewKeyHeld, subscribePreviewKey, useHoverModal } from "~/lib/hoverModals";
 import { trackSafePolygon } from "~/lib/safePolygon";
-import { useQuietThreadShell } from "~/state/entities";
-import { BackgroundThreadContext } from "../chat/backgroundThread";
-
-const ChatView = lazy(() => import("../ChatView"));
+import { ThreadPreviewChat } from "./ThreadPreviewChat";
 
 export interface SidebarThreadHoverPreviewEntry {
   readonly threadRef: ScopedThreadRef;
+  readonly row: HTMLElement;
   readonly anchorRight: number;
   readonly anchorTop: number;
   readonly onOpenThread: () => void;
@@ -32,13 +30,22 @@ const useSidebarThreadHoverPreviewStore = create<SidebarThreadHoverPreviewState>
 
 let pathGuard: { stop: () => void } | null = null;
 let lastRow: HTMLElement | null = null;
+/** The hovered row, whose preview opens once Ctrl is held. */
+let hoveredEntry: SidebarThreadHoverPreviewEntry | null = null;
 
 function stopPathGuard() {
   pathGuard?.stop();
   pathGuard = null;
 }
 
+/** Opens the row's preview, or waits for Ctrl when the Patches setting asks for it. */
 export function openSidebarThreadHoverPreview(entry: SidebarThreadHoverPreviewEntry) {
+  if (readPatchSettings().hoverPreviewsNeedCtrl && !isPreviewKeyHeld()) {
+    closeSidebarThreadHoverPreview();
+    hoveredEntry = entry;
+    return;
+  }
+  hoveredEntry = entry;
   stopPathGuard();
   const prev = useSidebarThreadHoverPreviewStore.getState().active;
   if (prev?.keepTabOpen && prev.keepTabOpen !== entry.keepTabOpen) {
@@ -51,6 +58,19 @@ export function openSidebarThreadHoverPreview(entry: SidebarThreadHoverPreviewEn
   useSidebarThreadHoverPreviewStore.setState({ active: entry });
   entry.keepTabOpen?.(true);
 }
+
+subscribePreviewKey(() => {
+  if (!readPatchSettings().hoverPreviewsNeedCtrl) return;
+  const { active, pointerInside } = useSidebarThreadHoverPreviewStore.getState();
+  const entry = hoveredEntry;
+  if (isPreviewKeyHeld()) {
+    if (!active && entry?.row.matches(":hover")) openSidebarThreadHoverPreview(entry);
+  } else if (active && !pointerInside) {
+    closeSidebarThreadHoverPreview();
+    // Still on the row: the next Ctrl opens it again.
+    hoveredEntry = entry;
+  }
+});
 
 /** Closes at once, unless the pointer is on its way from a row to the preview or back. */
 export function leaveSidebarThreadHoverPreview(
@@ -89,69 +109,24 @@ export function leaveSidebarThreadHoverPreview(
 
 export function closeSidebarThreadHoverPreview() {
   stopPathGuard();
+  hoveredEntry = null;
   const state = useSidebarThreadHoverPreviewStore.getState();
   state.active?.keepTabOpen?.(false);
   useSidebarThreadHoverPreviewStore.setState({ active: null, pointerInside: false });
 }
 
-export function isSidebarHoverPreviewActive() {
-  return useSidebarThreadHoverPreviewStore.getState().active !== null;
-}
-
-const loadingThread = (
-  <p className="p-4 text-sm text-muted-foreground" role="status">
-    <T>Loading thread…</T>
-  </p>
-);
-
-const CHAT_PREVIEW_DWELL_MS = 125;
-
-function DelayedThreadPreview({ entry }: { entry: SidebarThreadHoverPreviewEntry }) {
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setReady(true), CHAT_PREVIEW_DWELL_MS);
-    return () => window.clearTimeout(timeout);
-  }, []);
+/** The details card stands in for the preview, and like it waits for Ctrl. */
+export function hidesSidebarDetailsCard() {
   return (
-    <div
-      data-side-chat-pane
-      className="flex min-h-0 min-w-0 flex-1 flex-col [--text-sm:0.8rem] [--text-base:0.9rem] [&_.composer-tiptap]:text-[calc(var(--font-size-prompt,0.875rem)*0.9)]"
-    >
-      {ready ? <InteractiveThreadPreviewContent entry={entry} /> : loadingThread}
-    </div>
-  );
-}
-
-function InteractiveThreadPreviewContent({ entry }: { entry: SidebarThreadHoverPreviewEntry }) {
-  const { threadRef } = entry;
-  const shell = useQuietThreadShell(threadRef);
-  if (shell === null) return loadingThread;
-
-  const openFull = () => {
-    closeSidebarThreadHoverPreview();
-    entry.onOpenThread();
-  };
-  return (
-    <Suspense fallback={loadingThread}>
-      <BackgroundThreadContext value>
-        <ComposerHandleContext value={null}>
-          <ChatView
-            environmentId={threadRef.environmentId}
-            threadId={threadRef.threadId}
-            routeKind="server"
-            embedded={{ hostRef: threadRef, openToolDiff: openFull, runShellCommand: openFull }}
-            hoverPreview
-            onCloseTab={closeSidebarThreadHoverPreview}
-          />
-        </ComposerHandleContext>
-      </BackgroundThreadContext>
-    </Suspense>
+    useSidebarThreadHoverPreviewStore.getState().active !== null ||
+    (readPatchSettings().hoverPreviewsNeedCtrl && !isPreviewKeyHeld())
   );
 }
 
 export function SidebarThreadHoverPreviewPortal() {
   const active = useSidebarThreadHoverPreviewStore((state) => state.active);
   useEffect(() => () => closeSidebarThreadHoverPreview(), []);
+  useHoverModal(active !== null, closeSidebarThreadHoverPreview);
   if (!active || typeof document === "undefined") return null;
 
   const viewportWidth = window.innerWidth;
@@ -180,16 +155,17 @@ export function SidebarThreadHoverPreviewPortal() {
         useSidebarThreadHoverPreviewStore.setState({ pointerInside: false });
         leaveSidebarThreadHoverPreview(event, "preview");
       }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
-          return;
-        event.preventDefault();
-        event.stopPropagation();
-        closeSidebarThreadHoverPreview();
-      }}
       className="z-50 flex flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-2xl"
     >
-      <DelayedThreadPreview key={scopedThreadKey(active.threadRef)} entry={active} />
+      <ThreadPreviewChat
+        key={scopedThreadKey(active.threadRef)}
+        threadRef={active.threadRef}
+        onOpenThread={() => {
+          closeSidebarThreadHoverPreview();
+          active.onOpenThread();
+        }}
+        onClose={closeSidebarThreadHoverPreview}
+      />
     </div>,
     document.body,
   );

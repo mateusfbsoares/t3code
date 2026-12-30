@@ -35,7 +35,6 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
-import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { lockManualThreadTitle, useThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 import { Badge } from "../ui/badge";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -516,40 +515,27 @@ export const ChatHeader = memo(function ChatHeader({
               onKeyDown={handleRenameKeyDown}
             />
           ) : isServerThread ? (
-            <ThreadHoverCardTrigger
-              side="bottom"
-              delay={0}
-              hoverable={false}
-              card={<ThreadHoverCard title={displayThreadTitle} threadRef={activeThreadRef} />}
-              render={
-                <button
-                  ref={titleButtonRef}
-                  type="button"
-                  aria-label={gt`Thread actions for ${{ title: displayThreadTitle }}`}
-                  aria-haspopup="menu"
-                  onClick={openMenuFromTitle}
-                  onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                />
-              }
+            <button
+              ref={titleButtonRef}
+              type="button"
+              aria-label={gt`Thread actions for ${{ title: displayThreadTitle }}`}
+              aria-haspopup="menu"
+              onClick={openMenuFromTitle}
+              onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+              className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <h2 className="min-w-0" dir={textDirection(displayThreadTitle)}>
                 <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
               </h2>
-            </ThreadHoverCardTrigger>
+            </button>
           ) : (
-            <SharedTooltipTrigger
-              render={
-                <h2
-                  aria-label={displayThreadTitle}
-                  className="min-w-0 flex-1"
-                  dir={textDirection(displayThreadTitle)}
-                />
-              }
-              label={<div dir={textDirection(displayThreadTitle)}>{displayThreadTitle}</div>}
+            <h2
+              aria-label={displayThreadTitle}
+              className="min-w-0 flex-1"
+              dir={textDirection(displayThreadTitle)}
             >
               <WorkspaceBreadcrumbText>{displayThreadTitle}</WorkspaceBreadcrumbText>
-            </SharedTooltipTrigger>
+            </h2>
           )}
           {renamingTitle === null &&
           (showLocate || showSnooze || showArchive || showSettle || showClose) ? (
