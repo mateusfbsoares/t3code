@@ -57,10 +57,12 @@ const EMPTY_KEYS: ReadonlySet<string> = new Set();
 const NO_MESSAGE_MATCHES: ThreadListMessageMatches = new Map();
 const EMPTY_THREADS: ReadonlyArray<never> = [];
 
+// Indefinite snoozes share one wake time, so ties list the latest snooze first.
+// Threads with no known snooze time keep input order after the dated ones.
 function sortSnoozedThreads<
   T extends {
-    readonly snoozedAt?: string | null | undefined;
     readonly snoozedUntil?: string | null | undefined;
+    readonly snoozedAt?: string | null | undefined;
   },
 >(threads: readonly T[]): T[] {
   if (threads.length < 2) return [...threads];
@@ -68,9 +70,9 @@ function sortSnoozedThreads<
     .map((thread) => ({
       thread,
       wake: Date.parse(thread.snoozedUntil ?? "") || 0,
-      snoozedAt: Date.parse(thread.snoozedAt ?? "") || 0,
+      snoozed: Date.parse(thread.snoozedAt ?? "") || 0,
     }))
-    .sort((left, right) => left.wake - right.wake || right.snoozedAt - left.snoozedAt)
+    .sort((left, right) => left.wake - right.wake || right.snoozed - left.snoozed)
     .map(({ thread }) => thread);
 }
 
