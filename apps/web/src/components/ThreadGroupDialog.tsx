@@ -19,6 +19,12 @@ import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { environmentCatalog } from "../connection/catalog";
+import {
+  assignSubgroupIn,
+  subgroupNames,
+  subgroupOf,
+  useSubgroupStore,
+} from "../lib/threadSubgroups";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "../state/threads";
@@ -226,6 +232,27 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group ??
     retryGroups.find((g) => g.name === groupName);
   const matchesSearch = threadGroupSearch(groupName ?? "");
+  const byThread = useSubgroupStore((state) => state.byThread);
+  const emptyByGroup = useSubgroupStore((state) => state.emptyByGroup);
+  // Subgroups are destinations too, also those of the group the threads are already in.
+  const liveThreads =
+    request.kind === "add" ? readThreadShells().filter((thread) => thread.archivedAt === null) : [];
+  const subgroups = (request.kind === "add" ? groups : []).flatMap(({ group }) =>
+    subgroupNames(liveThreads, group.id, byThread, emptyByGroup)
+      .filter((sub) =>
+        pendingThreads.some(
+          (thread) => thread.group?.id !== group.id || subgroupOf(thread, byThread) !== sub,
+        ),
+      )
+      .map((sub) => ({ group, sub })),
+  );
+  const search = (groupName ?? "").toLowerCase();
+  const shownSubgroups = subgroups.filter(({ group, sub }) =>
+    `${group.name} / ${sub}`.toLowerCase().includes(search),
+  );
+  // A typed subgroup name joins that subgroup instead of creating a group with its name.
+  const sameName = subgroups.filter(({ sub }) => sub.toLowerCase() === search);
+  const namedSubgroup = !namedGroup && sameName.length === 1 ? sameName[0] : undefined;
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
@@ -278,12 +305,19 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     setBusy(false);
   };
 
+  const applySubgroup = ({ group, sub }: { group: ThreadGroup; sub: string }) => {
+    assignSubgroupIn(pendingThreads, group.id, sub);
+    if (pendingThreads.every((thread) => thread.group?.id === group.id)) close();
+    else void apply(group);
+  };
+
   const title =
     request.kind === "rename" ? gt`Edit group` : removing ? gt`Ungroup threads` : gt`Add to group`;
   const submit = () => {
     if (busy) return;
     if (removing) return void apply(null);
     if (groupName === null || icon === null) return;
+    if (namedSubgroup) return applySubgroup(namedSubgroup);
     void apply(
       request.kind === "rename"
         ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
@@ -368,6 +402,23 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                       </span>
                     </button>
                   ))}
+                {shownSubgroups.map(({ group: g, sub }) => (
+                  <button
+                    key={`${g.id}/${sub}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => applySubgroup({ group: g, sub })}
+                    className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                  >
+                    <ThreadGroupIcon
+                      icon={g.icon}
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="truncate" dir={textDirection(sub)}>
+                      {g.name} / {sub}
+                    </span>
+                  </button>
+                ))}
               </div>
             ) : null}
           </DialogPanel>
@@ -383,7 +434,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                 ? title
                 : request.kind === "rename"
                   ? gt`Save`
-                  : namedGroup
+                  : namedGroup || namedSubgroup
                     ? gt`Add to group`
                     : gt`Create group`}
             </Button>

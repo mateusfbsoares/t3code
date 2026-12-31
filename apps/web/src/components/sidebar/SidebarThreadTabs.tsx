@@ -4,13 +4,14 @@ import { resolveThreadListRowStatus } from "@t3tools/client-runtime/state/thread
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   CheckCheckIcon,
   CircleDashedIcon,
   ClockIcon,
+  FolderPlusIcon,
   InboxIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +19,7 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import type { SnoozePreset } from "../Sidebar.snooze";
+import { Menu, MenuItem, MenuPopup } from "../ui/menu";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import {
   resolveSideChatsStatusPresentation,
@@ -67,6 +69,7 @@ export function SidebarThreadTabs({
   onOpenSideChat,
   onSnoozeThread,
   onUnsnoozeThread,
+  onCreateGroup,
 }: {
   tab: SidebarTab;
   tabs: Readonly<Record<SidebarTab, SidebarTabContent>>;
@@ -83,10 +86,12 @@ export function SidebarThreadTabs({
     preset: Pick<SnoozePreset, "snoozedUntil">,
   ) => void;
   onUnsnoozeThread?: (thread: EnvironmentThreadShell) => void;
+  onCreateGroup?: () => void;
 }) {
   const gt = useGT();
   const [previewed, setPreviewed] = useState<SidebarTab | null>(null);
   const [snoozePickerOpen, setSnoozePickerOpen] = useState(false);
+  const [inboxMenuPoint, setInboxMenuPoint] = useState<{ x: number; y: number } | null>(null);
   const [modelPickerTab, setModelPickerTab] = useState<SidebarTab | null>(null);
   // As the sidebar narrows, labels give way to icons one by one. Counts and Working always show.
   const entries = [
@@ -161,6 +166,20 @@ export function SidebarThreadTabs({
                       setPreviewed(null);
                       onSelect(value);
                     }}
+                    onContextMenu={
+                      value === "inbox" && onCreateGroup
+                        ? (event) => {
+                            event.preventDefault();
+                            setPreviewed(null);
+                            const bounds = event.currentTarget.getBoundingClientRect();
+                            setInboxMenuPoint(
+                              event.clientX === 0 && event.clientY === 0
+                                ? { x: bounds.left, y: bounds.bottom }
+                                : { x: event.clientX, y: event.clientY },
+                            );
+                          }
+                        : undefined
+                    }
                     data-testid={`sidebar-tab-${value}`}
                     className={cn(
                       "flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset @max-[18rem]:gap-0.5 @max-[18rem]:px-1 @max-[13rem]:gap-px @max-[13rem]:px-0.5",
@@ -264,6 +283,36 @@ export function SidebarThreadTabs({
           );
         })}
       </Tabs.List>
+      {onCreateGroup ? (
+        <Menu
+          open={inboxMenuPoint !== null}
+          onOpenChange={(open) => {
+            if (!open) setInboxMenuPoint(null);
+          }}
+        >
+          <MenuPopup
+            align="start"
+            {...(inboxMenuPoint
+              ? {
+                  anchor: {
+                    getBoundingClientRect: () =>
+                      DOMRect.fromRect({ ...inboxMenuPoint, width: 0, height: 0 }),
+                  },
+                }
+              : {})}
+          >
+            <MenuItem
+              onClick={() => {
+                setInboxMenuPoint(null);
+                onCreateGroup();
+              }}
+            >
+              <FolderPlusIcon />
+              <T>New group…</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </Tabs.Root>
   );
 }

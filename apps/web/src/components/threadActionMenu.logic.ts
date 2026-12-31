@@ -43,7 +43,15 @@ export type ThreadActionMenuId =
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
-export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+export type GroupMenuId =
+  | "groups"
+  | "group"
+  | `group:${string}`
+  | "ungroup"
+  | "subgroups"
+  | "subgroup-new"
+  | "subgroup-remove"
+  | `subgroup:${string}`;
 
 export type DraftActionMenuId =
   | "copy"
@@ -119,6 +127,10 @@ export interface ThreadActionMenuState {
   readonly grouped?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
+  /** The subgroups of the thread's group. Absent for a thread in no group. */
+  readonly subgroups?:
+    | { readonly names: ReadonlyArray<string>; readonly assigned: boolean }
+    | undefined;
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isTabPinned?: boolean;
@@ -218,16 +230,46 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
+type SubgroupMenuState = {
+  readonly names: ReadonlyArray<string>;
+  readonly assigned: boolean;
+};
+
+function subgroupMenuItem(
+  subgroups: SubgroupMenuState,
+  resolve: MessageResolver,
+): ContextMenuItem<GroupMenuId> {
+  return {
+    id: "subgroups",
+    label: resolve(msg("Subgroup")),
+    icon: "list-tree",
+    children: [
+      ...subgroups.names.map((name) => ({ id: `subgroup:${name}` as const, label: name })),
+      {
+        id: "subgroup-new",
+        label: resolve(msg("New subgroup…")),
+        separatorBefore: subgroups.names.length > 0,
+      },
+      ...(subgroups.assigned
+        ? [{ id: "subgroup-remove" as const, label: resolve(msg("Remove from subgroup")) }]
+        : []),
+    ],
+  };
+}
+
 /** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
 export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
     readonly disabled?: boolean;
+    readonly subgroups?:
+      | { readonly names: ReadonlyArray<string>; readonly assigned: boolean }
+      | undefined;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups } = state;
+  const { grouped, groups, subgroups } = state;
   const lock = state.disabled ? { disabled: true } : {};
   return [
     groups.length === 0
@@ -261,6 +303,7 @@ export function buildGroupMenuItems(
           },
         ]
       : []),
+    ...(subgroups ? [subgroupMenuItem(subgroups, resolve)] : []),
   ];
 }
 
@@ -457,6 +500,7 @@ export function buildSidebarThreadMenuItems(
           ...(state.grouped
             ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
             : []),
+          ...(state.subgroups ? [subgroupMenuItem(state.subgroups, resolve)] : []),
         ]
       : []),
     ...(state.canMoveWorkspace
@@ -646,7 +690,10 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.grouped !== undefined
-      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
+      ? buildGroupMenuItems(
+          { grouped: state.grouped, groups: state.groups ?? [], subgroups: state.subgroups },
+          resolve,
+        )
       : []),
     {
       id: "rename",
