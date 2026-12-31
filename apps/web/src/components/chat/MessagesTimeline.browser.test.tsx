@@ -62,6 +62,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -2320,6 +2321,40 @@ describe("MessagesTimeline attachments", () => {
           expect.objectContaining({ name: "Photo.jpg" }),
           expect.objectContaining({ name: "Photo.jfif", mimeType: "image/jpeg" }),
         ],
+      }),
+    );
+  });
+
+  it("opens a clicked file quote at its page with the text to find", async () => {
+    const quote = {
+      version: 1 as const,
+      kind: "review-comment" as const,
+      contextId: ComposerContextId.make("review-comment_quote"),
+      label: "docs/paper.pdf:Page 3",
+      sectionId: "file:docs/paper.pdf",
+      sectionTitle: "File comment",
+      filePath: "docs/paper.pdf",
+      startIndex: 2,
+      endIndex: 2,
+      rangeLabel: "Page 3",
+      text: "",
+      diff: "A quoted finding",
+      fenceLanguage: "text",
+    };
+    await using screen = await renderTimeline([
+      message(`What about this?\n\n${formatComposerContextReference(quote)}`, {
+        context: { version: 1, records: [quote] },
+      }),
+    ]);
+    await click(screen.button(/^Preview .*paper\.pdf/));
+    const surfaces = Object.values(useRightPanelStore.getState().byThreadKey).flatMap(
+      (panel) => panel?.surfaces ?? [],
+    );
+    expect(surfaces).toContainEqual(
+      expect.objectContaining({
+        kind: "file",
+        relativePath: "docs/paper.pdf",
+        revealDetail: { text: "A quoted finding", page: 3 },
       }),
     );
   });

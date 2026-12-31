@@ -74,6 +74,13 @@ async function pdfLinkPage(pdf: PDFDocumentProxy, dest: unknown): Promise<number
   return pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
 }
 
+/** A page a file reference points at, shown once per request. */
+export interface PdfPageReveal {
+  readonly page: number;
+  readonly requestId: number;
+  readonly onShown: () => void;
+}
+
 export type PdfViewState = {
   page: number;
   offset: number;
@@ -281,6 +288,7 @@ export default function PdfViewer(props: {
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
+  reveal?: PdfPageReveal | undefined;
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
@@ -544,6 +552,16 @@ export default function PdfViewer(props: {
   useLayoutEffect(() => {
     if (pdf) restoreView();
   }, [pdf]);
+  const showRevealedPage = useEffectEvent(() => {
+    if (!pdf || !props.reveal) return;
+    jumpToPage(Math.min(pdf.numPages, Math.max(1, props.reveal.page)) - 1);
+    props.reveal.onShown();
+  });
+  const revealRequestId = props.reveal?.requestId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll to a linked page after the loaded document's layout and saved position have committed.
+  useLayoutEffect(() => {
+    if (pdf && revealRequestId !== undefined) showRevealedPage();
+  }, [pdf, revealRequestId]);
   const showPage = (index: number) => {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   };

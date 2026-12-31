@@ -72,6 +72,7 @@ export type RightPanelSurface =
       kind: "file";
       relativePath: string;
       revealLine: number | null;
+      revealDetail?: FileRevealDetail;
       revealRequestId: number;
       tabMode?: "preview";
       attachment?: ChatFileAttachment;
@@ -235,6 +236,7 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    detail?: FileRevealDetail,
     dialogRequestId?: number,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
@@ -373,6 +375,15 @@ const browserSurface = (tabId: string | null): RightPanelSurface =>
     ? { id: `browser:${tabId}`, kind: "preview", resourceId: tabId }
     : { id: "browser:new", kind: "preview", resourceId: null };
 
+/** What a file reference points at beyond its first line. */
+export interface FileRevealDetail {
+  readonly endLine?: number;
+  /** Quoted text to find in the rendered file. */
+  readonly text?: string;
+  /** The PDF page the text is on. */
+  readonly page?: number;
+}
+
 type FileSurface = Extract<RightPanelSurface, { kind: "file" }>;
 
 export function isPreviewFileSurface(
@@ -395,11 +406,13 @@ const fileSurface = (
   revealLine: number | null,
   revealRequestId: number,
   tabMode?: FileTabMode,
+  revealDetail?: FileRevealDetail,
 ): FileSurface => ({
   id: `file:${relativePath}`,
   kind: "file",
   relativePath,
   revealLine,
+  ...(revealDetail ? { revealDetail } : {}),
   revealRequestId,
   ...(tabMode === "preview" ? { tabMode: "preview" } : {}),
 });
@@ -1374,7 +1387,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", dialogRequestId) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", detail, dialogRequestId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1395,6 +1408,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               normalizeRevealLine(line),
               dialogRequestId ?? nextFileRevealRequestId(),
               preview ? "preview" : "kept",
+              detail,
             );
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
@@ -1442,15 +1456,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           );
           if (
             !existing ||
-            existing.revealLine === null ||
+            (existing.revealLine === null && existing.revealDetail === undefined) ||
             existing.revealRequestId !== revealRequestId
           ) {
             return state;
           }
+          const { revealDetail: _shown, ...settled } = existing;
           return automaticUpdate(state, threadKey, (current) => ({
             ...current,
             surfaces: current.surfaces.map((surface) =>
-              surface.id === existing.id ? { ...existing, revealLine: null } : surface,
+              surface.id === existing.id ? { ...settled, revealLine: null } : surface,
             ),
           }));
         }),
