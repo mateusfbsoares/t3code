@@ -1,12 +1,27 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { expect, it, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
-const openMenu = vi.hoisted(() => vi.fn());
+const { openMenu, readMenu, readLocalApi, threadShell } = vi.hoisted(() => ({
+  openMenu: vi.fn(),
+  readMenu: vi.fn(() => null as unknown),
+  readLocalApi: vi.fn(() => null as unknown),
+  threadShell: vi.fn(() => null as unknown),
+}));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadShell: () => threadShell() as never,
+  useServerConfigEnvironmentIds: () => new Set([EnvironmentId.make("environment")]),
+}));
+vi.mock(import("~/localApi"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readLocalApi: () => readLocalApi() as never,
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => true,
+  useEnvironmentScopeDenied: () => false,
   readEnvironmentScope: () => true,
 }));
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
@@ -21,7 +36,7 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: ({ threadRef }) => ({
     openMenu: () => openMenu(threadRef?.threadId),
     closeMenu: () => {},
-    readMenu: () => null,
+    readMenu: () => readMenu() as never,
   }),
 }));
 
@@ -118,4 +133,43 @@ it("does not open the current thread's menu when the parent is right-clicked", a
     .getByRole("button", { name: "Thread actions for Child thread" })
     .click({ button: "right" });
   expect(openMenu).toHaveBeenLastCalledWith("thread");
+});
+
+afterEach(() => {
+  readMenu.mockReset();
+  readLocalApi.mockReset();
+  threadShell.mockReset();
+});
+
+it("uses the open thread's actions and offers the existing snooze choices", async () => {
+  threadShell.mockReturnValue({ archivedAt: null, settledOverride: null });
+  const snoozeChoices = [{ id: "snooze:custom", label: "Custom…" }];
+  const show = vi.fn().mockResolvedValue("snooze:custom");
+  const run = vi.fn();
+  readLocalApi.mockReturnValue({ contextMenu: { show } });
+  readMenu.mockReturnValue({
+    items: [{ id: "snooze", children: snoozeChoices }, { id: "archive" }, { id: "settle" }],
+    run,
+  });
+  await using screen = await render(header("Triage this thread"));
+  await screen.getByRole("button", { name: "Snooze thread" }).click();
+  expect(show).toHaveBeenCalledWith(snoozeChoices, expect.any(Object), "mouse");
+  await screen.getByRole("button", { name: "Archive thread" }).click();
+  await screen.getByRole("button", { name: "Settle thread" }).click();
+  expect(run.mock.calls).toEqual([["snooze:custom"], ["archive"], ["settle"]]);
+
+  threadShell.mockReturnValue({ archivedAt: null, settledOverride: "settled" });
+  await screen.rerender(header("Settled thread"));
+  await expect
+    .element(screen.getByRole("button", { name: "Settle thread" }))
+    .not.toBeInTheDocument();
+
+  threadShell.mockReturnValue({ archivedAt: "2026-12-25T12:00:00Z" });
+  await screen.rerender(header("Archived thread"));
+  await expect
+    .element(screen.getByRole("button", { name: "Archive thread" }))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Snooze thread" }))
+    .not.toBeInTheDocument();
 });

@@ -552,6 +552,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   );
 }
 
+/* A file link's lines in rendered Markdown, tinted like the line it marks in source view. */
+[data-file-reference-highlights]::highlight(t3-file-reference),
+[data-file-reference-highlights] ::highlight(t3-file-reference) {
+  background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+
+  @variant dark {
+    background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+  }
+}
+
 /* Formulas take the find tint whole; a text highlight through their SVG hides glyphs. Highlight
    selectors never match the dark variant, so these keep the colours text matches really show. */
 [data-thread-find-highlights] [data-markdown-math="inline"][data-thread-find-match="match"],
@@ -853,6 +863,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @layer base {
+  body[data-citation-hover-highlights] ::highlight(t3-assistant-citation-hover) {
+    background-color: color-mix(in oklab, var(--primary) 35%, transparent);
+  }
   /* The cited reply carries the marker and the animated opacity. */
   [data-citation-highlighted]::highlight(t3-assistant-citation),
   [data-citation-highlighted] ::highlight(t3-assistant-citation) {
@@ -870,6 +883,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       var(--assistant-citation-highlight-color) var(--assistant-citation-highlight-peak),
       transparent
     );
+  }
+  :root {
+    --thread-highlight-bg: rgb(254 240 138 / 58%);
+    --thread-highlight-bg-active: rgb(253 224 71 / 78%);
+    --thread-highlight-line: rgb(202 138 4);
+  }
+  .dark {
+    --thread-highlight-bg: rgb(250 204 21 / 24%);
+    --thread-highlight-bg-active: rgb(250 204 21 / 40%);
+    --thread-highlight-line: rgb(250 204 21);
+  }
+  [data-thread-highlights]::highlight(t3-thread-highlight),
+  [data-thread-highlights] ::highlight(t3-thread-highlight) {
+    background-color: var(--thread-highlight-bg);
+  }
+  [data-thread-highlights]::highlight(t3-thread-highlight-active),
+  [data-thread-highlights] ::highlight(t3-thread-highlight-active) {
+    background-color: var(--thread-highlight-bg-active);
   }
   :root {
     /* Keep the original T3 Code artwork palettes as the defaults. Built-in

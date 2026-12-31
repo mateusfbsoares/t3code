@@ -13,6 +13,8 @@ const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|[-\u2013](\d+))?$/;
 
 // GitHub's selection anchors may carry columns on both ends: `#L12C5-L14C2`.
 const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+))?(?:[-\u2013]L?(\d+)(?:C\d+)?)?$/i;
+// A PDF has pages where other files have lines.
+const PDF_PAGE_HASH_PATTERN = /^#page=(\d+)$/i;
 
 /**
  * Keeps paths percent-encoded to avoid double decoding. `localhost` and `localHostname` (the
@@ -72,7 +74,8 @@ export interface FilePathPosition {
 
 export function splitFilePathPosition(path: string, hash = ""): FilePathPosition {
   const suffixMatch = path.match(POSITION_SUFFIX_CAPTURE_PATTERN);
-  const match = suffixMatch ?? hash.match(POSITION_HASH_PATTERN);
+  const match =
+    suffixMatch ?? hash.match(POSITION_HASH_PATTERN) ?? hash.match(PDF_PAGE_HASH_PATTERN);
   if (!match?.[1]) return { path };
 
   const line = Number.parseInt(match[1], 10);
