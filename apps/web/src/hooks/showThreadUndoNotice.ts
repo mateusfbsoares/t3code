@@ -343,6 +343,15 @@ export function showThreadUndoNotice(options: UndoOptions) {
   const latest = liveUndos.at(-1);
   if (!noticeVisible || latest?.action !== options.action) batch++;
   liveUndos.push({ ...options, batch, at: Date.now() });
+  const oldestVisibleBatch = undoHistory().at(-1)?.id ?? batch;
+  const evicted = liveUndos.filter((entry) => entry.batch < oldestVisibleBatch);
+  if (evicted.length > 0) {
+    liveUndos = liveUndos.filter((entry) => entry.batch >= oldestVisibleBatch);
+    for (const entry of evicted) {
+      entry.claim.finish();
+      entry.commit?.();
+    }
+  }
   forgetThreadUndoFieldEdits();
   scheduleExpiry();
   refreshNotice();

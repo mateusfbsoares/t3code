@@ -1,3 +1,4 @@
+import { isHTMLElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useThreadSummaryTitle } from "./threadSummaryStore";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
@@ -9,7 +10,7 @@ import {
   closeSidebarThreadHoverPreview,
   openSidebarThreadHoverPreview,
   leaveSidebarThreadHoverPreview,
-  useIsSidebarHoverPreviewActive,
+  isSidebarHoverPreviewActive,
 } from "./SidebarThreadHoverPreview";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { resolveCompletionVisitedAt } from "./SidebarDoneHoverPreview";
@@ -1459,20 +1460,45 @@ const NO_INTENT_PREFETCH = {
   onPointerDown: undefined,
 } as const;
 
+const titleObservers = new WeakMap<Window, ResizeObserver>();
+
 /** Keeps `--title-lines` at the number of lines the title takes while its row is at rest. */
 function observeTitleLines(container: HTMLSpanElement | null) {
-  if (container === null || typeof ResizeObserver === "undefined") return;
-  const observer = new ResizeObserver(() => {
-    const title =
-      container.querySelector("[data-thread-title-text]") ?? container.firstElementChild;
-    const row = container.closest("[data-sidebar-row]");
-    if (!(title instanceof HTMLElement) || row?.matches(":hover, :has(:focus-visible)")) return;
-    const lines = Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight));
-    // Zero or NaN means the row is not painted yet.
-    if (lines > 0) container.style.setProperty("--title-lines", String(lines));
-  });
+  const view = container?.ownerDocument.defaultView;
+  if (!container || !view || typeof ResizeObserver === "undefined") return;
+  let observer = titleObservers.get(view);
+  if (observer === undefined) {
+    const pending = new Set<Element>();
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const updates: Array<[HTMLElement, string]> = [];
+      for (const target of pending) {
+        if (!target.isConnected) continue;
+        const title = target.querySelector("[data-thread-title-text]") ?? target.firstElementChild;
+        const row = target.closest("[data-sidebar-row]");
+        if (!isHTMLElementOfAnyWindow(title) || row?.matches(":hover, :has(:focus-visible)"))
+          continue;
+        const lines = Math.round(
+          title.offsetHeight / parseFloat(view.getComputedStyle(title).lineHeight),
+        );
+        if (lines > 0) updates.push([target as HTMLElement, String(lines)]);
+      }
+      pending.clear();
+      for (const [target, lines] of updates) {
+        if (target.style.getPropertyValue("--title-lines") !== lines) {
+          target.style.setProperty("--title-lines", lines);
+        }
+      }
+    };
+    observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) pending.add(target);
+      frame ||= view.requestAnimationFrame(measure);
+    });
+    titleObservers.set(view, observer);
+  }
   observer.observe(container);
-  return () => observer.disconnect();
+  return () => observer.unobserve(container);
 }
 
 export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
@@ -2529,7 +2555,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
   const sideChatListHeight = (thread.workingSideChats?.length ?? 0) * 1.5;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
-  const hoverPreviewActive = useIsSidebarHoverPreviewActive();
   const hoverPreviewDisabled =
     isRenaming ||
     snoozeMenuOpen ||
@@ -2645,7 +2670,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : null}
         <ThreadHoverCardTrigger
           card={detailsTooltip}
-          disabled={hoverPreviewDisabled || hoverPreviewActive}
+          disabled={hoverPreviewDisabled}
+          suppressOpen={isSidebarHoverPreviewActive}
           render={
             <div
               ref={rowRef}
@@ -2965,14 +2991,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
+        suppressOpen={isSidebarHoverPreviewActive}
         disabled={
           isRenaming ||
           snoozeMenuOpen ||
           notesHoverOpen ||
           modelPickerOpen ||
           sortable?.isDragging ||
-          props.preview ||
-          hoverPreviewActive
+          props.preview
         }
         render={
           <div

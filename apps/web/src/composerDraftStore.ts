@@ -122,6 +122,7 @@ import {
 } from "./lib/composerContextRecords";
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
+import { shallow } from "zustand/shallow";
 import { useShallow } from "zustand/react/shallow";
 import { getMessages, msg } from "gt-react";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
@@ -1744,6 +1745,30 @@ function normalizeComposerTarget(
   return target;
 }
 
+// Session maps are immutable snapshots. Keep the first matching session, including
+// promoting drafts, just like the ordered fallback scan.
+const draftSessionIndexes = new WeakMap<
+  ComposerThreadLookupState["draftThreadsByThreadKey"],
+  Map<EnvironmentId, Map<ThreadId, string>>
+>();
+
+function sessionKeyByRef(
+  sessions: ComposerThreadLookupState["draftThreadsByThreadKey"],
+  ref: ScopedThreadRef,
+) {
+  let index = draftSessionIndexes.get(sessions);
+  if (!index) {
+    index = new Map();
+    for (const [key, session] of Object.entries(sessions)) {
+      let threads = index.get(session.environmentId);
+      if (!threads) index.set(session.environmentId, (threads = new Map()));
+      if (!threads.has(session.threadId)) threads.set(session.threadId, key);
+    }
+    draftSessionIndexes.set(sessions, index);
+  }
+  return index.get(ref.environmentId)?.get(ref.threadId);
+}
+
 export function resolveComposerDraftKey(
   state: ComposerThreadLookupState,
   target: ComposerThreadTarget,
@@ -1757,15 +1782,7 @@ export function resolveComposerDraftKey(
     if (state.draftsByThreadKey[scopedKey]) {
       return scopedKey;
     }
-    for (const [draftId, draftSession] of Object.entries(state.draftThreadsByThreadKey)) {
-      if (
-        draftSession.environmentId === normalizedTarget.environmentId &&
-        draftSession.threadId === normalizedTarget.threadId
-      ) {
-        return draftId;
-      }
-    }
-    return scopedKey;
+    return sessionKeyByRef(state.draftThreadsByThreadKey, normalizedTarget) ?? scopedKey;
   }
   const threadKey = composerTargetKey(normalizedTarget);
   return threadKey.length > 0 ? threadKey : null;
@@ -3143,26 +3160,13 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         },
         getDraftSession: (draftId) => get().draftThreadsByThreadKey[draftId] ?? null,
         getDraftSessionByRef: (threadRef) => {
-          for (const draftSession of Object.values(get().draftThreadsByThreadKey)) {
-            if (
-              draftSession.environmentId === threadRef.environmentId &&
-              draftSession.threadId === threadRef.threadId
-            ) {
-              return draftSession;
-            }
-          }
-          return null;
+          const sessions = get().draftThreadsByThreadKey;
+          const key = sessionKeyByRef(sessions, threadRef);
+          return key === undefined ? null : (sessions[key] ?? null);
         },
         getDraftIdByRef: (threadRef) => {
-          for (const [draftId, draftSession] of Object.entries(get().draftThreadsByThreadKey)) {
-            if (
-              draftSession.environmentId === threadRef.environmentId &&
-              draftSession.threadId === threadRef.threadId
-            ) {
-              return DraftId.make(draftId);
-            }
-          }
-          return null;
+          const key = sessionKeyByRef(get().draftThreadsByThreadKey, threadRef);
+          return key === undefined ? null : DraftId.make(key);
         },
         getPromotedDraftRedirect: (draftId) => get().promotedDraftRedirects[draftId] ?? null,
         getDraftThread: (threadRef) => {
@@ -5290,12 +5294,47 @@ export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): bool
   return useUnsentDraftKeysStore((state) => (key === null ? false : state.keys.has(key)));
 }
 
+// Share one model snapshot across provider grids. A prompt-only scoped draft
+// still masks a session selection, so resolve aliases against the full store.
+const queuedModelsByDrafts = new WeakMap<
+  ComposerThreadLookupState["draftsByThreadKey"],
+  {
+    sessions: ComposerThreadLookupState["draftThreadsByThreadKey"];
+    models: ReadonlyMap<string, ModelSelection>;
+  }
+>();
+let previousQueuedModels: ReadonlyMap<string, ModelSelection> = new Map();
+
+export function selectQueuedDraftModels(
+  state: ComposerThreadLookupState,
+): ReadonlyMap<string, ModelSelection> {
+  const { draftsByThreadKey: drafts, draftThreadsByThreadKey: sessions } = state;
+  const cached = queuedModelsByDrafts.get(drafts);
+  if (cached?.sessions === sessions) return cached.models;
+  const next = new Map<string, ModelSelection>();
+  for (const key in drafts) {
+    const draft = drafts[key]!;
+    if (!draft.modelSelectionExplicit || !draft.activeProvider) continue;
+    const selection = draft.modelSelectionByProvider[draft.activeProvider];
+    if (!selection) continue;
+    next.set(key, selection);
+    const session = sessions[key];
+    if (session) {
+      const ref = scopeThreadRef(session.environmentId, session.threadId);
+      if (resolveComposerDraftKey(state, ref) === key) next.set(scopedThreadKey(ref), selection);
+    }
+  }
+  if (!shallow(previousQueuedModels, next)) previousQueuedModels = next;
+  queuedModelsByDrafts.set(drafts, { sessions, models: previousQueuedModels });
+  return previousQueuedModels;
+}
+
 export function useComposerDraftModelState(
-  threadRef: ComposerThreadTarget,
+  threadRef: ComposerThreadTarget | null,
 ): ComposerDraftModelState {
   return useComposerDraftStore(
     useShallow((state) => {
-      const draft = getComposerDraftState(state, threadRef);
+      const draft = threadRef === null ? null : getComposerDraftState(state, threadRef);
       return draft
         ? {
             activeProvider: draft.activeProvider,

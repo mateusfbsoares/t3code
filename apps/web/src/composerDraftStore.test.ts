@@ -86,6 +86,8 @@ import {
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
   queuedRunEditDraftId,
+  selectQueuedDraftModels,
+  resolveComposerDraftKey,
   useComposerDraftStore,
   DraftId,
 } from "./composerDraftStore";
@@ -1100,6 +1102,34 @@ describe("composerDraftStore project draft thread mapping", () => {
 
   beforeEach(() => {
     resetComposerDraftStore();
+  });
+
+  it("keeps queued models through typing and respects scoped overrides and first session order", () => {
+    const store = useComposerDraftStore.getState();
+    const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+    const key = scopedThreadKey(ref);
+    store.setProjectDraftThreadId(projectRef, localDraftId, { threadId });
+    store.setModelSelection(localDraftId, modelSelection(CODEX_DRIVER, "gpt-5.4"), {
+      explicit: true,
+    });
+    const models = selectQueuedDraftModels(useComposerDraftStore.getState());
+    expect(models.get(key)?.model).toBe("gpt-5.4");
+    store.setPrompt(localDraftId, "typing");
+    const state = useComposerDraftStore.getState();
+    expect(selectQueuedDraftModels(state)).toBe(models);
+    const session = state.draftThreadsByThreadKey[localDraftId]!;
+    const duplicate = {
+      ...state,
+      draftThreadsByThreadKey: { first: session, [localDraftId]: session },
+    };
+    expect(resolveComposerDraftKey(duplicate, ref)).toBe("first");
+    expect(selectQueuedDraftModels(duplicate).has(key)).toBe(false);
+    expect(resolveComposerDraftKey(state, ref)).toBe(localDraftId);
+    const override = { ...state.draftsByThreadKey[localDraftId]!, modelSelectionExplicit: false };
+    const scoped = { ...state, draftsByThreadKey: { ...state.draftsByThreadKey, [key]: override } };
+    expect(resolveComposerDraftKey(scoped, ref)).toBe(key);
+    expect(selectQueuedDraftModels(scoped).has(key)).toBe(false);
+    expect(selectQueuedDraftModels(state).get(key)?.model).toBe("gpt-5.4");
   });
 
   it("clears composer data for one environment without touching another", () => {

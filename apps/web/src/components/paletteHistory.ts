@@ -24,11 +24,16 @@ type Snapshot = {
   threads: Record<string, HistoryRow | null>;
 };
 type PaletteHistory = { environmentId: string; rows: Map<string, HistoryRow> };
+let cachedBase: Snapshot | undefined;
 
-async function readSnapshot(name: string, signal: AbortSignal): Promise<Snapshot> {
+async function readSnapshotText(name: string, signal: AbortSignal): Promise<string> {
   const response = await fetch("/thread-search" + name + ".json", { cache: "no-store", signal });
   if (!response.ok) throw new Error("Search snapshot unavailable");
-  const data: Snapshot = await response.json();
+  return response.text();
+}
+
+function parseSnapshot(text: string): Snapshot {
+  const data: Snapshot = JSON.parse(text);
   if (!data.version || !data.threads) throw new Error("Invalid snapshot");
   return data;
 }
@@ -41,21 +46,33 @@ export function usePaletteHistory(paused: boolean) {
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    let base: Snapshot | undefined;
     let last = "";
+    let previousDelta: Snapshot | undefined;
     async function refresh() {
       try {
-        const delta = await readSnapshot("", signal);
-        const key = JSON.stringify(delta);
-        if (key !== last) {
-          if (base?.version !== delta.version) base = await readSnapshot("-base", signal);
-          if (base.version === delta.version && !signal.aborted) {
+        const text = await readSnapshotText("", signal);
+        if (text !== last) {
+          const delta = parseSnapshot(text);
+          if (cachedBase?.version !== delta.version) {
+            const candidate = parseSnapshot(await readSnapshotText("-base", signal));
+            if (!signal.aborted && candidate.version === delta.version) cachedBase = candidate;
+          }
+          if (cachedBase?.version === delta.version && !signal.aborted) {
             const rows = new Map<string, HistoryRow>();
-            for (const [id, row] of Object.entries({ ...base.threads, ...delta.threads })) {
-              if (row) rows.set(id, row);
+            for (const [id, row] of Object.entries({ ...cachedBase.threads, ...delta.threads })) {
+              if (!row) continue;
+              const old =
+                previousDelta?.version === delta.version ? previousDelta.threads[id] : null;
+              if (old && delta.threads[id] === row && JSON.stringify(old) === JSON.stringify(row)) {
+                delta.threads[id] = old;
+                rows.set(id, old);
+              } else {
+                rows.set(id, row);
+              }
             }
             setHistory({ environmentId: delta.environmentId, rows });
-            last = key;
+            previousDelta = delta;
+            last = text;
           }
         }
       } catch {
@@ -88,18 +105,17 @@ function prepare(row: HistoryRow) {
   const fields: Field[] = [];
   for (const text of titles) if (text) fields.push({ source: "title", text });
   for (const text of row.descriptions) if (text) fields.push({ source: "description", text });
-  for (let index = 0; index < row.messages.length; index += 1) {
+  const messages: Field[] = [];
+  let precedingPrompt: string | undefined;
+  for (let index = row.messages.length - 1; index >= 0; index -= 1) {
     const message = row.messages[index]!;
-    let prompt = message.prompt;
-    if (message.source === "assistant" && !prompt) {
-      // Messages are newest-first, so the first user message after an assistant reply is its prompt.
-      const precedingUser = row.messages.slice(index + 1).find((item) => item.source === "user");
-      if (precedingUser) prompt = precedingUser.text;
-    }
-    fields.push(
+    const prompt = message.prompt ?? (message.source === "assistant" ? precedingPrompt : undefined);
+    messages.push(
       prompt ? { ...message, prompt: prompt.replace(/\s+/g, " ").trim().slice(0, 180) } : message,
     );
+    if (message.source === "user") precedingPrompt = message.text;
   }
+  fields.push(...messages.reverse());
   const folded = fields.map((field) => normalize(field.text)).join("\n");
   const value = { fields, folded };
   prepared.set(row, value);

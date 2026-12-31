@@ -20,12 +20,23 @@ const webSourceFiles = NodeFS.readdirSync(NodePath.join(repoRoot, "apps/web/src"
 
 const compile = async (file: string) => {
   const absolute = NodePath.join(repoRoot, file);
+  const mustCompile = file.endsWith("/components/CommandPalette.tsx");
   const result = await transform(absolute, NodeFS.readFileSync(absolute, "utf8"), {
     jsx: { runtime: "automatic", development: false, refresh: false },
-    reactCompiler: { reportDiagnostics: true },
+    reactCompiler: { reportDiagnostics: true, reportCompilationOutcomes: mustCompile },
   });
   const bailouts = result.errors.map((error) => error.codeframe ?? error.message);
   expect(bailouts).toEqual([]);
+  if (mustCompile) {
+    expect(
+      result.compilationOutcomes?.some(
+        (outcome) => outcome.kind === "compiled" && (outcome.memoSlots ?? 0) > 0,
+      ),
+    ).toBe(true);
+    expect(result.compilationOutcomes?.filter((outcome) => outcome.kind !== "compiled")).toEqual(
+      [],
+    );
+  }
 };
 
 // Lint reports most compiler bailouts, but not every one (try/finally, throw

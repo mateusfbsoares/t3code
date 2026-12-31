@@ -22,7 +22,7 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
-import { applyShellStreamEvent } from "./shellReducer.ts";
+import { applyShellStreamEvent, getShellArrayReplacementIndex } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
@@ -1278,6 +1278,7 @@ describe("v2 thread shell lists", () => {
       setThreads({ ...running, updatedAt: at(2), title: "Renamed" }, 3);
       const renamed = harness.registry.get(listAtom);
       expect(renamed).not.toBe(first);
+      expect(getShellArrayReplacementIndex(first, renamed)).toBe(1);
       expect(renamed[0]).toBe(first[0]);
       expect(renamed[1]?.title).toBe("Renamed");
 
