@@ -8,7 +8,8 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -147,6 +148,7 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { newThreadOnBranch } from "../hooks/useThreadActionMenu";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -210,6 +212,7 @@ import {
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -281,7 +284,7 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
-import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarThreadActions, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1163,6 +1166,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  // The search row stays hidden until the search button opens it.
+  const [searchRevealed, setSearchRevealed] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
@@ -2019,6 +2024,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
+  /** Any active thread, the topmost listed first; without one, a new thread without a project. */
+  const openActiveThread = (from: ScopedThreadRef) => {
+    if (readRouteThreadKey(router) !== scopedThreadKey(from)) return;
+    const now = new Date().toISOString();
+    // A collapsed shelf or group, or a project filter, can leave active threads out of the rows.
+    const next = [
+      ...orderedThreadKeysRef.current.flatMap((key) => threadByKeyRef.current.get(key) ?? []),
+      ...listedThreads.filter((thread) => isListedThreadLineage(thread.lineage)),
+    ].find((thread) => {
+      const shell = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
+      return (
+        shell !== null &&
+        shell.archivedAt === null &&
+        shell.settledOverride !== "settled" &&
+        !effectiveSnoozed(shell, { now })
+      );
+    });
+    if (next) {
+      void navigateToThread(scopeThreadRef(next.environmentId, next.id));
+      return;
+    }
+    const scratch = createScratchProjectActions({
+      environments: () =>
+        [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
+          ([environmentId, presentation]) => ({ ...presentation, environmentId }),
+        ),
+      primaryEnvironmentId: () => primaryEnvironmentId,
+      registry: appAtomRegistry,
+      handleNewThread,
+    });
+    const environmentId = scratch.scratchEnvironmentId(from.environmentId);
+    if (environmentId !== null) void scratch.startScratchThread(environmentId);
+    else void router.navigate({ to: "/" });
+  };
+
   const attemptSettle = (
     threadRef: ScopedThreadRef,
     opts: { coSettlingKeys?: ReadonlySet<string> } = {},
@@ -2061,8 +2101,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const attemptSettleStable = useStableCallback(attemptSettle);
+  const settleOrOpenActive = useStableCallback((threadRef: ScopedThreadRef) => {
+    if (readThreadShell(threadRef)?.settledOverride === "settled") openActiveThread(threadRef);
+    else attemptSettle(threadRef);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this sidebar's settle handler in the module-level settleAndAdvance registry
-  useEffect(() => registerSettleAndAdvance(attemptSettleStable), [attemptSettleStable]);
+  useEffect(() => registerSettleAndAdvance(settleOrOpenActive), [settleOrOpenActive]);
   // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
   const planNextThreadStable = useStableCallback(
     (threadRef: ScopedThreadRef) =>
@@ -3527,6 +3571,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : {}),
                 branch: thread.branch ?? null,
                 isPinned,
+                isTabPinned: isThreadTabPinned(threadRef),
                 isSettled,
                 isSnoozed,
                 canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
@@ -3613,6 +3658,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "unpin":
             attemptUnpin(threadRef);
+            return;
+          case "pin-tab":
+            pinThreadTab(threadRef);
+            return;
+          case "unpin-tab":
+            unpinThreadTab(threadRef);
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);
@@ -3878,7 +3929,42 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader
+        isElectron={isElectron}
+        actions={
+          <SidebarThreadActions
+            hasProjects={projects.length > 0 || excludedIds.length > 0}
+            projectScope={
+              <SidebarProjectScopeMenu
+                triggerRef={projectScopeTriggerRef}
+                environments={environments}
+                excludedEnvironmentIds={excludedEnvironmentIds}
+                onChangeEnvironmentFilter={changeEnvironmentFilter}
+                scopeGroups={scopeGroups}
+                scopedProjectGroups={scopedProjectGroups}
+                projectScopeKeys={projectScopeKeys}
+                showProjectEnvironments={showProjectEnvironments}
+                primaryEnvironmentId={primaryEnvironmentId}
+                environmentMachineById={environmentMachineById}
+                keybindings={keybindings}
+                onSetProjectScopeKeys={setProjectScopeKeys}
+                onToggleProjectScopeKey={toggleProjectScopeKey}
+                onOpenProjectSettings={openProjectSettings}
+                onOpenAddProject={openAddProjectCommandPalette}
+              />
+            }
+            onNewThread={handleNewThreadClick}
+            newThreadDisabled={projects.length === 0}
+            newThreadShortcutLabel={newThreadShortcutLabel}
+            newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
+            showNewThreadInProjectHint={!canReuseCurrentProject}
+            onOpenSearch={() => {
+              setSearchRevealed(true);
+              threadSearchInputRef.current?.focus();
+            }}
+          />
+        }
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className={cn(
@@ -3903,35 +3989,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 return;
               }
               setSearchFocused(false);
+              if (!isSearchingThreads) setSearchRevealed(false);
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
             <SidebarThreadHeader
-              hasProjects={projects.length > 0 || excludedIds.length > 0}
-              projectScope={
-                <SidebarProjectScopeMenu
-                  triggerRef={projectScopeTriggerRef}
-                  environments={environments}
-                  excludedEnvironmentIds={excludedEnvironmentIds}
-                  onChangeEnvironmentFilter={changeEnvironmentFilter}
-                  scopeGroups={scopeGroups}
-                  scopedProjectGroups={scopedProjectGroups}
-                  projectScopeKeys={projectScopeKeys}
-                  showProjectEnvironments={showProjectEnvironments}
-                  primaryEnvironmentId={primaryEnvironmentId}
-                  environmentMachineById={environmentMachineById}
-                  keybindings={keybindings}
-                  onSetProjectScopeKeys={setProjectScopeKeys}
-                  onToggleProjectScopeKey={toggleProjectScopeKey}
-                  onOpenProjectSettings={openProjectSettings}
-                  onOpenAddProject={openAddProjectCommandPalette}
-                />
-              }
-              onNewThread={handleNewThreadClick}
-              newThreadDisabled={projects.length === 0}
-              newThreadShortcutLabel={newThreadShortcutLabel}
-              newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
-              showNewThreadInProjectHint={!canReuseCurrentProject}
+              searchOpen={searchRevealed || searchFocused || isSearchingThreads}
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
