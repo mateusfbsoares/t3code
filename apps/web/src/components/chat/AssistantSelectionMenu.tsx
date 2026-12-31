@@ -11,6 +11,7 @@ export function AssistantSelectionMenu({
   onBlur,
   onKeyUp,
   citeButtonRef,
+  sideChatButtonRef,
   tooLong,
   onCite,
   onAskInSideChat,
@@ -20,6 +21,8 @@ export function AssistantSelectionMenu({
   /** Set when the actions sit beside a thread's title instead of floating by the selection. */
   headerSlot?: HTMLElement | null;
   citeButtonRef?: Ref<HTMLButtonElement>;
+  /** Passed where the side chat shortcut presses this button, so the chat leaves the key to it. */
+  sideChatButtonRef?: Ref<HTMLButtonElement>;
   tooLong: boolean;
   onCite: MouseEventHandler<HTMLButtonElement> | undefined;
   onAskInSideChat: (() => void) | undefined;
@@ -73,10 +76,14 @@ export function AssistantSelectionMenu({
       ) : null}
       {onAskInSideChat ? (
         <Button
+          ref={sideChatButtonRef}
           type="button"
           size="sm"
           variant="ghost"
           disabled={tooLong}
+          data-assistant-side-chat-action={
+            hiddenThread || !sideChatButtonRef ? undefined : tooLong ? "disabled" : "enabled"
+          }
           onClick={onAskInSideChat}
         >
           <MessagesSquareIcon aria-hidden="true" />
