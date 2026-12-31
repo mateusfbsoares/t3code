@@ -4,6 +4,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
+import { runSubgroupAction, subgroupMenuState } from "../lib/threadSubgroupActions";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -193,7 +194,9 @@ export function useThreadActionMenu(input: {
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
-        ...(groups ? { grouped: !!thread.group, groups } : {}),
+        ...(groups
+          ? { grouped: !!thread.group, groups, subgroups: subgroupMenuState([thread]) }
+          : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isTabPinned: isThreadTabPinned(threadRef),
@@ -252,6 +255,7 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
+      if (runSubgroupAction(action, [thread])) return;
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));

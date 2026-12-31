@@ -37,6 +37,8 @@ import {
   ChevronDownIcon,
   CircleCheckIcon,
   EllipsisIcon,
+  FolderInputIcon,
+  FolderPlusIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -47,6 +49,10 @@ import {
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadGroupIcon } from "../ProjectFavicon";
+import { assignSubgroupIn } from "../../lib/threadSubgroups";
+import { openSubgroupDialog } from "../../lib/threadSubgroupActions";
+import { readThreadShells } from "../../state/entities";
+import { joinableGroups, useSetThreadGroups } from "../ThreadGroupDialog";
 import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
@@ -104,7 +110,7 @@ const HEADING_STATUS_RANK: Partial<Record<ThreadListStatus, number>> = {
 const UNREAD_DONE_RANK = 6;
 
 /** The status of the member whose row status is most urgent, or null when none has one. */
-function resolveHeadingStatus(
+export function resolveHeadingStatus(
   members: readonly Thread[],
   localLastVisitedAtById: Readonly<Record<string, string>>,
 ) {
@@ -329,6 +335,15 @@ export function SidebarThreadGroup(props: {
   const m = useMessages();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
+  const [parents, setParents] = useState<readonly ThreadGroup[]>([]);
+  const setGroups = useSetThreadGroups();
+  const everyMember = () =>
+    readThreadShells().filter((t) => t.group?.id === group.id && t.archivedAt === null);
+  const moveInto = (parent: ThreadGroup) => {
+    const threads = everyMember();
+    assignSubgroupIn(threads, parent.id, group.name);
+    void setGroups(threads.map((thread) => ({ thread, group: parent })));
+  };
   const { environmentId } = members[0]!;
   const [menuOpen, setMenuOpen] = useState(false);
   // Right click opens the menu at the pointer; the ⋯ button opens it under the button.
@@ -366,6 +381,7 @@ export function SidebarThreadGroup(props: {
     const now = new Date();
     setSnoozeGateNowMs(now.getTime());
     setDestinations(props.newThreadDestinations());
+    setParents(joinableGroups(everyMember()) ?? []);
     if (!snoozed) setPresets(resolveSnoozePresets(now, props.timestampFormat, environmentId, m));
   };
   const sharedWake = props.outline.sharedWakeAt;
@@ -400,13 +416,14 @@ export function SidebarThreadGroup(props: {
     );
     for (
       let row = node.current?.nextElementSibling;
-      row instanceof HTMLElement && keys.has(row.dataset.threadItem ?? "");
+      row instanceof HTMLElement &&
+      (keys.has(row.dataset.threadItem ?? "") || row.dataset.sidebarSubgroup === group.id);
       row = row.nextElementSibling
     ) {
       if (offset === null) row.style.removeProperty(SIDEBAR_GROUP_DRAG_OFFSET);
       else row.style.setProperty(SIDEBAR_GROUP_DRAG_OFFSET, `${offset}px`);
     }
-  }, [members, node, offset]);
+  }, [group.id, members, node, offset]);
   return (
     <li
       ref={setNodeRef}
@@ -644,6 +661,27 @@ export function SidebarThreadGroup(props: {
             <PencilIcon />
             <T>Edit group</T>
           </MenuItem>
+          {!settled ? (
+            <MenuItem onClick={() => openSubgroupDialog({ kind: "new-empty", groupId: group.id })}>
+              <FolderPlusIcon />
+              <T>New subgroup…</T>
+            </MenuItem>
+          ) : null}
+          {parents.length > 0 ? (
+            <MenuSub>
+              <MenuSubTrigger disabled={!props.canEdit}>
+                <FolderInputIcon />
+                <T>Move into group</T>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {parents.map((parent) => (
+                  <MenuItem key={parent.id} onClick={() => moveInto(parent)}>
+                    {parent.name}
+                  </MenuItem>
+                ))}
+              </MenuSubPopup>
+            </MenuSub>
+          ) : null}
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />
             <T>Ungroup threads</T>
