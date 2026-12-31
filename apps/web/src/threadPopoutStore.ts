@@ -1,3 +1,4 @@
+import { isWindowInView, subscribeWindowInView } from "./lib/documentActivity";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -297,6 +298,52 @@ function stylesLoaded(child: Document): Promise<unknown> {
   );
 }
 
+/** The outer size of a pop-out's window, and whether it was maximized. */
+export interface ThreadPopoutSize {
+  readonly width: number;
+  readonly height: number;
+  readonly maximized: boolean;
+}
+
+/** `outerWidth` and `outerHeight` change some time after `resizeTo`, and after the resize event. */
+async function resizeAndWait(child: Window, width: number, height: number): Promise<void> {
+  const before = [child.outerWidth, child.outerHeight];
+  child.resizeTo(width, height);
+  // A desktop that ignores the request must not hold the window back.
+  for (let waited = 0; waited < 500; waited += 20) {
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    if (child.outerWidth !== before[0] || child.outerHeight !== before[1]) return;
+  }
+}
+
+/**
+ * Sizes a window that was opened hidden, then shows it. The order matters on GNOME, which maximizes
+ * a window that first appears about as large as the screen. That is also the only way to get a
+ * maximized window back, since a page cannot maximize one. Elsewhere it only fills the screen.
+ */
+async function showAtSize(child: Window, name: string, size: ThreadPopoutSize): Promise<void> {
+  if (size.maximized) {
+    await resizeAndWait(child, child.screen.availWidth, child.screen.availHeight);
+  } else if (child.outerWidth !== size.width || child.outerHeight !== size.height) {
+    await resizeAndWait(child, size.width, size.height);
+    // On Wayland `resizeTo` leaves out the shadow that `outerWidth` counts. Without this
+    // correction the window would grow on every restart.
+    const extraWidth = child.outerWidth - size.width;
+    const extraHeight = child.outerHeight - size.height;
+    if (extraWidth !== 0 || extraHeight !== 0) {
+      await resizeAndWait(child, size.width - extraWidth, size.height - extraHeight);
+    }
+  }
+  // The desktop gives focus to each window that appears, some time after this asks for it. The app
+  // should open with the main window in front.
+  const focused = new Promise((resolve) => {
+    child.addEventListener("focus", resolve, { once: true });
+    window.setTimeout(resolve, 1_000);
+  });
+  void focused.then(() => window.desktopBridge?.revealWindow());
+  await window.desktopBridge?.revealThreadPopout(name);
+}
+
 const opening = new Set<string>();
 // One entry for each open that is still waiting. `closeAllThreadPopouts` calls them.
 const cancelPendingOpens = new Set<() => void>();
@@ -311,6 +358,8 @@ export async function openThreadPopout(
   // The caller imports the chat. The EPUB preview page bundles this store too, and an import()
   // here makes Rolldown move the main page's modules into extra eagerly loaded chunks.
   loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+  /** Opens the window like this instead of at the default size. */
+  size?: ThreadPopoutSize,
 ): Promise<boolean> {
   if (revealThreadPopout(threadRef)) return true;
   const key = scopedThreadKey(threadRef);
@@ -331,7 +380,7 @@ export async function openThreadPopout(
     const name = `t3-thread-popout:${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
-    const child = window.open("about:blank", name, "popup");
+    const child = window.open("about:blank", name, size ? "popup,show=no" : "popup");
     if (child === null) return false;
     makeNodesWithThisDocument(child.document);
     trackPenPresses(child.document);
@@ -350,6 +399,7 @@ export async function openThreadPopout(
     const closed = new Promise<"closed">((resolve) => {
       child.addEventListener("pagehide", () => resolve("closed"), { once: true });
     });
+    if (size) await showAtSize(child, name, size);
     // The chat loads here, with the first pop-out, so pages without one do not download it. It
     // must not load under Suspense instead: React holds a suspended tree back for a moment before
     // it shows it, and the composer's editor is destroyed when its first render is not shown at
@@ -411,4 +461,42 @@ export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   });
   popout.stopMirroringStyles();
   popout.window.close();
+}
+
+/** Global work that serves the main window or any visible thread pop-out. */
+export function isAnyThreadWindowInView(): boolean {
+  return (
+    isWindowInView(window) ||
+    useThreadPopoutStore
+      .getState()
+      .popouts.some(({ window: view }) => !view.closed && isWindowInView(view))
+  );
+}
+
+export function subscribeThreadWindowVisibility(listener: () => void): () => void {
+  const unsubscribeMain = subscribeWindowInView(listener, window);
+  const releases = new Map<Window, () => void>();
+  const sync = () => {
+    const live = new Set(useThreadPopoutStore.getState().popouts.map(({ window: view }) => view));
+    for (const [view, release] of releases) {
+      if (live.has(view)) continue;
+      release();
+      releases.delete(view);
+    }
+    for (const view of live) {
+      if (view !== window && !view.closed && !releases.has(view))
+        releases.set(view, subscribeWindowInView(listener, view));
+    }
+  };
+  sync();
+  const unsubscribePopouts = useThreadPopoutStore.subscribe((next, previous) => {
+    if (next.popouts === previous.popouts) return;
+    sync();
+    listener();
+  });
+  return () => {
+    unsubscribeMain();
+    unsubscribePopouts();
+    for (const release of releases.values()) release();
+  };
 }

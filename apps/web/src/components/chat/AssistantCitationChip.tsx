@@ -36,6 +36,7 @@ import {
   type AssistantCitationSpeechTarget,
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
+import { AssistantCitationHoverPreview } from "./AssistantCitationHoverPreview";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
@@ -229,6 +230,7 @@ export function AssistantCitationChip({
   commentEditor?: {
     open: boolean;
     sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+    initialDraft?: string | undefined;
     speechTarget?: AssistantCitationSpeechTarget | undefined;
     onOpenChange: (open: boolean) => void;
     onCancel?: () => void;
@@ -255,6 +257,7 @@ export function AssistantCitationChip({
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
+  const [hoveredLink, setHoveredLink] = useState<HTMLElement | null>(null);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
   const source = pencil ? pencil.source : sourceAnchor;
@@ -262,6 +265,8 @@ export function AssistantCitationChip({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
     if (!commentOpen) return;
+    // A comment reopened after a reload has unsaved text that closing it must still save.
+    draftCommentRef.current ??= commentEditor?.initialDraft ?? null;
     return () => {
       draftCommentRef.current = null;
       setScrolledSource(undefined);
@@ -384,6 +389,7 @@ export function AssistantCitationChip({
       {...sourceLinkProps}
       className="inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
       aria-label={gt`View cited assistant text: ${{ label }}`}
+      onPointerEnter={(event) => setHoveredLink(event.currentTarget)}
     >
       <QuoteIcon aria-hidden="true" />
       <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
@@ -399,6 +405,11 @@ export function AssistantCitationChip({
       data-markdown-copy={serializeAssistantCitation(citation)}
     >
       {composerSourceLink}
+      <AssistantCitationHoverPreview
+        trigger={hoveredLink}
+        citation={citation}
+        onLeave={() => setHoveredLink(null)}
+      />
       {commentEditor ? (
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
@@ -531,9 +542,11 @@ export function AssistantCitationChip({
               <AssistantCitationCommentEditor
                 key={serializeAssistantCitation(citation)}
                 citation={citation}
+                initialDraft={commentEditor.initialDraft}
                 inputRef={commentInputRef}
                 editorRef={editorRef}
                 speechTarget={commentEditor.speechTarget}
+                dictation={sourceAnchor?.dictation}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
                 onDraftChange={(comment) => {
                   draftCommentRef.current = comment;

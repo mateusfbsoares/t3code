@@ -85,6 +85,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { getModelEffortLabel, withEffort } from "./modelEffortLabel";
 import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { phaseElapsed } from "./ThreadLineageWorkflowRow";
@@ -498,7 +499,15 @@ function SubagentRowItem(props: {
     },
     m,
   );
-  const modelLabel = metadata.modelSlug !== null ? metadata.modelLabel : null;
+  const modelLabel =
+    metadata.modelSlug !== null
+      ? withEffort(
+          metadata.modelLabel,
+          metadataSelection?.model === metadata.modelSlug
+            ? getModelEffortLabel(metadataSelection, provider?.models, provider?.driver)
+            : null,
+        )
+      : null;
   const branchLabel =
     childShell?.branch && childShell.branch !== ctx.currentThread?.branch
       ? childShell.branch

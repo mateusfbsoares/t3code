@@ -13534,5 +13534,7 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "0b76560e9ba64a3e": "Frühere Nachrichten anzeigen",
+  "5a8e0fa2d83ebd0d": "Spätere Nachrichten anzeigen"
 }

@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -315,6 +316,8 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { mergeHistoryResults } from "./paletteHistory";
+import { CommandPaletteThreadPreview } from "./CommandPaletteThreadPreview";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -322,6 +325,22 @@ const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
+
+async function withProjectOpen<Resource extends Disposable, Value>(
+  resource: Resource,
+  run: (resource: Resource) => Promise<Value>,
+): Promise<Value> {
+  using open = resource;
+  return await run(open);
+}
+
+async function withSubmissionCleanup(run: () => Promise<void>, cleanup: () => void) {
+  try {
+    await run();
+  } finally {
+    cleanup();
+  }
+}
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -387,7 +406,13 @@ export function CommandPaletteDialog(props: {
             ? gt`Search project contents`
             : gt`Command palette`
       }
-      className={cn("overflow-hidden", props.mode === "content" && "h-105")}
+      className={cn(
+        "overflow-hidden",
+        props.mode === "content" && "h-105",
+        props.mode !== "files" &&
+          props.mode !== "content" &&
+          "h-[min(82vh,46rem)] max-h-[min(82vh,46rem)] max-w-[min(92vw,74rem)]",
+      )}
       data-command-palette="true"
       data-palette-mode={props.mode}
       data-testid="command-palette"
@@ -487,7 +512,9 @@ function OpenCommandPaletteDialog(props: {
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const [hasSelectedText, setHasSelectedText] = useState(false);
-  const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
+  const setHighlightedItemValue = (value: string | null) => {
+    if (highlight.getState().value !== value) highlight.setState({ value });
+  };
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
@@ -499,6 +526,7 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   function highlightItem(value: string | null): void {
+    if (highlight.getState().value === value) return;
     setHighlightedItemValue(value);
     if (value === "action:open-thread-pull-requests") preloadThreadPullRequestsPanel();
   }
@@ -1043,7 +1071,10 @@ function OpenCommandPaletteDialog(props: {
     const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
     const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) =>
+        isVisibleThread(thread) &&
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(
@@ -1127,6 +1158,7 @@ function OpenCommandPaletteDialog(props: {
 
   const {
     threadItems: allThreadItems,
+    historyItems,
     threadMessageItems,
     leadingMessageValue,
     now: searchNow,
@@ -1134,6 +1166,8 @@ function OpenCommandPaletteDialog(props: {
     isSearchPending: isThreadSearchPending,
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
+    hidingAnywhere,
+    primaryEnvironmentId,
     activeThread: activeThread ?? null,
     threadSearchQuery,
     hasInteractedWithResults:
@@ -2204,7 +2238,7 @@ function OpenCommandPaletteDialog(props: {
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
-  const searchedGroups = filterCommandPaletteGroups(
+  const nativeGroups = filterCommandPaletteGroups(
     {
       activeGroups,
       query: deferredQuery,
@@ -2249,6 +2283,9 @@ function OpenCommandPaletteDialog(props: {
     },
     messages,
   );
+  const searchedGroups = isLinkedThreadSearch
+    ? nativeGroups
+    : mergeHistoryResults(nativeGroups, historyItems, gt`Threads`, threadSearchQuery);
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
   const filteredGroups = searchedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;
@@ -2328,22 +2365,23 @@ function OpenCommandPaletteDialog(props: {
     pendingAddProjects.current.set(key, submission);
     addProjectSubmission.current = submission;
     const isLatest = () => addProjectSubmission.current === submission;
-    try {
-      await addProjectForEnvironment(
-        input,
-        () => {
-          if (isLatest()) closeProjectView();
-        },
-        (claimOpen) => {
-          submission.claimOpen = claimOpen;
-        },
-      );
-    } finally {
-      if (pendingAddProjects.current.get(key) === submission) {
-        pendingAddProjects.current.delete(key);
-      }
-      if (isLatest()) addProjectSubmission.current = null;
-    }
+    await withSubmissionCleanup(
+      () =>
+        addProjectForEnvironment(
+          input,
+          () => {
+            if (isLatest()) closeProjectView();
+          },
+          (claimOpen) => {
+            submission.claimOpen = claimOpen;
+          },
+        ),
+      () => {
+        if (pendingAddProjects.current.get(key) === submission)
+          pendingAddProjects.current.delete(key);
+        if (isLatest()) addProjectSubmission.current = null;
+      },
+    );
   };
   const addProjectForEnvironment = async (
     input: AddProjectInput,
@@ -2412,7 +2450,7 @@ function OpenCommandPaletteDialog(props: {
       }
       const latestThread = getLatestThreadForProject(
         filterSearchableThreads(readVisibleThreadShells()).filter(
-          (thread) => thread.environmentId === existing.environmentId,
+          (thread) => isVisibleThread(thread) && thread.environmentId === existing.environmentId,
         ),
         existing.id,
         clientSettings.sidebarThreadSortOrder,
@@ -2454,22 +2492,42 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    using projectOpen = captureProjectOpen();
-    onProjectOpen(projectOpen.claim);
-    const projectId = newProjectId();
-    const createResult = await createProject({
-      environmentId: input.environmentId,
-      input: {
-        projectId,
-        title: inferProjectTitleFromPath(cwd),
-        workspaceRoot: cwd,
-        createWorkspaceRootIfMissing: true,
-        defaultModelSelection: null,
-      },
-    });
-    if (createResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(createResult)) {
-        const error = squashAtomCommandFailure(createResult);
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      onProjectOpen(projectOpen.claim);
+      const projectId = newProjectId();
+      const createResult = await createProject({
+        environmentId: input.environmentId,
+        input: {
+          projectId,
+          title: inferProjectTitleFromPath(cwd),
+          workspaceRoot: cwd,
+          createWorkspaceRootIfMissing: true,
+          defaultModelSelection: null,
+        },
+      });
+      if (createResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(createResult)) {
+          const error = squashAtomCommandFailure(createResult);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to add project`,
+              description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+        return;
+      }
+
+      const navigationResult = await settlePromise(() =>
+        openAddedProject(
+          scopeProjectRef(input.environmentId, projectId),
+          createResult.value,
+          projectOpen,
+        ),
+      );
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -2477,29 +2535,10 @@ function OpenCommandPaletteDialog(props: {
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
+        return;
       }
-      return;
-    }
-
-    const navigationResult = await settlePromise(() =>
-      openAddedProject(
-        scopeProjectRef(input.environmentId, projectId),
-        createResult.value,
-        projectOpen,
-      ),
-    );
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to add project`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-      return;
-    }
-    closeProjectView();
+      closeProjectView();
+    });
   };
 
   const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
@@ -2597,23 +2636,24 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     const closeProjectView = captureProjectViewClose();
-    using projectOpen = captureProjectOpen();
-    newProjectSubmittingRef.current = true;
-    setIsCreatingNewProject(true);
-    const created = await settlePromise(() =>
-      createNewProject(
-        {
-          environmentId: newProjectFlow.environmentId,
-          name: newProjectName,
-          publishTo: newProjectPublishes ? newProjectPublishTarget : null,
-        },
-        (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
-      ),
-    );
-    newProjectSubmittingRef.current = false;
-    setIsCreatingNewProject(false);
-    if (created._tag === "Failure") throw squashAtomCommandFailure(created);
-    if (created.value) closeProjectView();
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      newProjectSubmittingRef.current = true;
+      setIsCreatingNewProject(true);
+      const created = await settlePromise(() =>
+        createNewProject(
+          {
+            environmentId: newProjectFlow.environmentId,
+            name: newProjectName,
+            publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+          },
+          (projectRef, project) => openSyncedProject(projectRef, project, projectOpen),
+        ),
+      );
+      newProjectSubmittingRef.current = false;
+      setIsCreatingNewProject(false);
+      if (created._tag === "Failure") throw squashAtomCommandFailure(created);
+      if (created.value) closeProjectView();
+    });
   }
 
   function getDefaultCloneDestination(
@@ -2807,69 +2847,70 @@ function OpenCommandPaletteDialog(props: {
 
     const paletteAtStart = useCommandPaletteStore.getState();
     const flowGeneration = cloneLookupGeneration.current;
-    using projectOpen = captureProjectOpen();
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
-    setIsRemoteProjectCloning(true);
-    const startResult = await startProjectClone({
-      environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId: newProjectId(),
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
-    });
-    setIsRemoteProjectCloning(false);
-    if (startResult._tag === "Failure") {
-      if (!isAtomCommandInterrupted(startResult)) {
+    await withProjectOpen(captureProjectOpen(), async (projectOpen) => {
+      setIsRemoteProjectCloning(true);
+      const startResult = await startProjectClone({
+        environmentId: addProjectCloneFlow.environmentId,
+        input: {
+          projectId: newProjectId(),
+          title: inferProjectTitleFromPath(destinationPath),
+          createdAt: new Date().toISOString(),
+          remoteUrl: addProjectCloneFlow.remoteUrl,
+          destinationPath,
+        },
+      });
+      setIsRemoteProjectCloning(false);
+      if (startResult._tag === "Failure") {
+        if (!isAtomCommandInterrupted(startResult)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Clone failed`,
+              description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            }),
+          );
+        }
+        return;
+      }
+      void suggestAppAccessForRemote(
+        addProjectCloneFlow.environmentId,
+        addProjectCloneFlow.remoteUrl,
+      );
+      const palette = useCommandPaletteStore.getState();
+      if (
+        palette.session !== paletteAtStart.session ||
+        (palette.open &&
+          (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
+      ) {
+        return;
+      }
+      if (palette.open) setOpen(false);
+      const projectRef = scopeProjectRef(
+        addProjectCloneFlow.environmentId,
+        startResult.value.projectId,
+      );
+      const project = await waitForProject(
+        projectRef,
+        addProjectDraftId === null ? 3_000 : 6_000,
+      ).catch(() => null);
+      const paletteAfterSync = useCommandPaletteStore.getState();
+      if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
+      const navigationResult = await settlePromise(() =>
+        openSyncedProject(projectRef, project, projectOpen),
+      );
+      if (navigationResult._tag === "Failure") {
+        const error = squashAtomCommandFailure(navigationResult);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Clone failed`,
-            description: errorMessage(squashAtomCommandFailure(startResult), messages),
+            title: gt`Failed to open project`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
       }
-      return;
-    }
-    void suggestAppAccessForRemote(
-      addProjectCloneFlow.environmentId,
-      addProjectCloneFlow.remoteUrl,
-    );
-    const palette = useCommandPaletteStore.getState();
-    if (
-      palette.session !== paletteAtStart.session ||
-      (palette.open &&
-        (palette !== paletteAtStart || cloneLookupGeneration.current !== flowGeneration))
-    ) {
-      return;
-    }
-    if (palette.open) setOpen(false);
-    const projectRef = scopeProjectRef(
-      addProjectCloneFlow.environmentId,
-      startResult.value.projectId,
-    );
-    const project = await waitForProject(
-      projectRef,
-      addProjectDraftId === null ? 3_000 : 6_000,
-    ).catch(() => null);
-    const paletteAfterSync = useCommandPaletteStore.getState();
-    if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
-    const navigationResult = await settlePromise(() =>
-      openSyncedProject(projectRef, project, projectOpen),
-    );
-    if (navigationResult._tag === "Failure") {
-      const error = squashAtomCommandFailure(navigationResult);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to open project`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    }
+    });
   }
 
   const browseTo = async (name: string): Promise<void> => {
@@ -3340,6 +3381,40 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    if (
+      event.ctrlKey &&
+      event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      (event.key === "J" || event.key === "j" || event.key === "K" || event.key === "k")
+    ) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventDefault();
+      event.stopPropagation();
+      const values = resultRows.itemValues;
+      if (values.length === 0) return;
+      const step = event.key === "J" || event.key === "j" ? 1 : -1;
+      const currentValue = highlightedItemValue ?? (autoHighlightsFirstRow ? values[0] : undefined);
+      const currentIndex = currentValue ? values.indexOf(currentValue) : -1;
+      const nextIndex =
+        currentIndex === -1
+          ? step > 0
+            ? 0
+            : values.length - 1
+          : (currentIndex + step + values.length) % values.length;
+      const nextValue = values[nextIndex];
+      if (nextValue !== undefined) {
+        highlightClearedRef.current = false;
+        highlightItem(nextValue);
+        markSearchInteracted();
+        const rowIndex = resultRows.rowIndexByItemIndex[nextIndex];
+        if (rowIndex !== undefined) {
+          scrollCommandPaletteRowIntoView(resultListRef.current, rowIndex, nextIndex === 0);
+        }
+      }
+      return;
+    }
+
     if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
 
     if (
@@ -3740,6 +3815,7 @@ function OpenCommandPaletteDialog(props: {
       }}
       onValueChange={(nextQuery, { event }) => handleQueryChange(nextQuery, event.target)}
       pendingSelectionRef={remountSelectionRef}
+      panelSize="fill"
       escapeLabel={isSubmenu ? gt`Back` : undefined}
       showBackHint={isSubmenu}
       value={query}
@@ -3776,43 +3852,57 @@ function OpenCommandPaletteDialog(props: {
         </div>
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
-        <CommandPaletteVirtualizedResults
-          rows={resultRows.rows}
-          listRef={resultListRef}
-          highlight={highlight}
-          highlightsFirstRow={autoHighlightsFirstRow}
-          pendingItemValue={pendingBrowseItemValue}
-          isActionsOnly={isActionsOnly}
-          keybindings={keybindings}
-          onExecuteItem={executeItem}
-          onInteract={holdSearchOrder}
-          onHoverItem={(value) => {
-            if (!highlightClearedRef.current) return;
-            highlightClearedRef.current = false;
-            highlightItem(value);
-            markSearchInteracted();
-          }}
-          {...(addProjectCloneFlow?.step === "repository"
-            ? {
-                emptyStateMessage:
-                  addProjectCloneFlow.source === "url"
-                    ? gt`Enter a Git clone URL and press Enter to continue.`
-                    : gt`Enter a repository path and press Enter to look it up.`,
-              }
-            : addProjectCloneFlow?.step === "confirm"
-              ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }
-              : relativePathNeedsActiveProject
-                ? { emptyStateMessage: gt`Relative paths require an active project.` }
-                : willCreateProjectPath
-                  ? {
-                      emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
-                    }
-                  : isThreadSearchPending
-                    ? { emptyStateMessage: gt`Searching thread messages…` }
-                    : isThreadSearchFailed
-                      ? { emptyStateMessage: gt`Couldn't search thread messages.` }
-                      : {})}
-        />
+        <div className="flex min-h-0 flex-1 divide-x divide-border">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <CommandPaletteVirtualizedResults
+              rows={resultRows.rows}
+              listRef={resultListRef}
+              highlight={highlight}
+              highlightsFirstRow={autoHighlightsFirstRow}
+              pendingItemValue={pendingBrowseItemValue}
+              isActionsOnly={isActionsOnly}
+              keybindings={keybindings}
+              onExecuteItem={executeItem}
+              onInteract={holdSearchOrder}
+              onHoverItem={(value) => {
+                highlightClearedRef.current = false;
+                highlightItem(value);
+                markSearchInteracted();
+              }}
+              {...(addProjectCloneFlow?.step === "repository"
+                ? {
+                    emptyStateMessage:
+                      addProjectCloneFlow.source === "url"
+                        ? gt`Enter a Git clone URL and press Enter to continue.`
+                        : gt`Enter a repository path and press Enter to look it up.`,
+                  }
+                : addProjectCloneFlow?.step === "confirm"
+                  ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }
+                  : relativePathNeedsActiveProject
+                    ? { emptyStateMessage: gt`Relative paths require an active project.` }
+                    : willCreateProjectPath
+                      ? {
+                          emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
+                        }
+                      : isThreadSearchPending
+                        ? { emptyStateMessage: gt`Searching thread messages…` }
+                        : isThreadSearchFailed
+                          ? { emptyStateMessage: gt`Couldn't search thread messages.` }
+                          : {})}
+            />
+          </div>
+          {!isActionsOnly && !isSubmenu && !isBrowsing ? (
+            <div className="hidden min-h-0 w-[45%] shrink-0 md:flex md:flex-col">
+              <CommandPaletteThreadPreview
+                groups={displayedGroups}
+                highlight={highlight}
+                highlightsFirstRow={autoHighlightsFirstRow}
+                firstItemValue={resultRows.itemValues[0]}
+                query={threadSearchQuery}
+              />
+            </div>
+          ) : null}
+        </div>
       </CommandPaletteThreadQueryContext>
     </CommandPaletteContent>
   );

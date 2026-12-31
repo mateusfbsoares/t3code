@@ -32,13 +32,15 @@ const nativeChoiceQuestion = {
 } as const;
 
 describe("resolvePendingUserInputAnswer", () => {
-  it("prefers a custom answer over selected options", () => {
+  it("sends typed text along with the selected options", () => {
+    const draft = { selectedOptionValues: ["Node.js"], customAnswer: " for now " };
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, draft)).toBe("Node.js\n\nfor now");
     expect(
-      resolvePendingUserInputAnswer(singleSelectQuestion, {
-        selectedOptionValues: ["Orchestration-first"],
-        customAnswer: "Keep the existing envelope for one release",
-      }),
-    ).toBe("Keep the existing envelope for one release");
+      resolvePendingUserInputAnswer({ ...singleSelectQuestion, multiSelect: true }, draft),
+    ).toEqual(["Node.js", "for now"]);
+    expect(resolvePendingUserInputAnswer(singleSelectQuestion, { customAnswer: "Rust" })).toBe(
+      "Rust",
+    );
   });
 
   it("lets an optional text question stay blank", () => {

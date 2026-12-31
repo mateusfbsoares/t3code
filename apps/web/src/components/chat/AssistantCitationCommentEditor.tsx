@@ -17,6 +17,7 @@ import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { isMacPlatform } from "~/lib/utils";
 import type { VoiceInputPersistentDraft } from "~/speech/useEnvironmentSpeechInput";
+import { useRequestedDictationRecovery } from "./ComposerDictationRecovery";
 import {
   TextFieldDictationCover,
   TextFieldSpeechControls,
@@ -48,8 +49,10 @@ export type AssistantCitationSpeechTarget = {
 
 export function AssistantCitationCommentEditor({
   citation,
+  initialDraft,
   inputRef,
   speechTarget,
+  dictation,
   onSubmit,
   onSubmitAndSend,
   onCancel,
@@ -58,8 +61,10 @@ export function AssistantCitationCommentEditor({
   editorRef,
 }: {
   citation: AssistantCitation;
+  initialDraft?: string | undefined;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
   speechTarget?: AssistantCitationSpeechTarget | undefined;
+  dictation?: Parameters<typeof useTextFieldSpeech>[0]["handedOver"];
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -69,7 +74,7 @@ export function AssistantCitationCommentEditor({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const [comment, setComment] = useState(initialDraft ?? citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -88,6 +93,7 @@ export function AssistantCitationCommentEditor({
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
+    handedOver: dictation,
     environmentId: environmentId ?? citation.environmentId,
     projectId,
     ownerKey:
@@ -106,6 +112,7 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
+  useRequestedDictationRecovery(speech);
   const setupOpen = speech.setup.open;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
   useEffect(() => {
