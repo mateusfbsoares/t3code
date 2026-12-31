@@ -1,7 +1,8 @@
+import { useThreadSummaryTitle } from "./threadSummaryStore";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { asLaunchingThread, isThreadRunWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { SnoozeHoverPicker } from "./SnoozeHoverPicker";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -54,6 +55,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  MessageCircleDashedIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -383,7 +385,7 @@ export function useSidebarThreadModel(
     queuedSelection.model,
     providerEntryByInstanceId,
   );
-  if (isThreadWorking(thread)) {
+  if (isThreadRunWorking(thread)) {
     return {
       displayInstanceId: currentInstanceId,
       currentLabel,
@@ -938,6 +940,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
+  sideChats: MessageCircleDashedIcon,
   waiting: CircleDotDashedIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
@@ -1041,6 +1044,97 @@ export function resolveThreadStatusPresentation(
                       : null;
 }
 
+/** What an otherwise idle thread shows while its side chats work, so it does not read as working. */
+export function resolveSideChatsStatusPresentation(gt: ReturnType<typeof useGT>, count: number) {
+  if (count === 0) return null;
+  return {
+    label: count === 1 ? gt`Side chat` : gt`${{ count }} side chats`,
+    icon: "sideChats" as const,
+    className: "text-info-foreground",
+  };
+}
+
+function WorkingSideChatRow({
+  environmentId,
+  sideChat,
+  onOpen,
+}: {
+  environmentId: SidebarThreadSummary["environmentId"];
+  sideChat: NonNullable<SidebarThreadSummary["workingSideChats"]>[number];
+  onOpen: (sideChatId: SidebarThreadSummary["id"]) => void;
+}) {
+  const summaryTitle = useThreadSummaryTitle(environmentId, sideChat.id);
+  const displayTitle = summaryTitle ?? sideChat.title;
+  return (
+    <li className="group/side-chat flex items-center gap-0.5">
+      <button
+        type="button"
+        data-testid="sidebar-working-side-chat"
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpen(sideChat.id);
+        }}
+        // The row around it drags, and a preview card opens on Enter.
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        className="flex min-h-6 min-w-0 flex-1 cursor-pointer items-start gap-1.5 rounded-md px-1.5 py-1 text-left text-xs leading-4 text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="flex h-4 shrink-0 items-center text-info-foreground">
+          <TopStatusIcon icon="sideChats" className="size-3" />
+        </span>
+        <span className="min-w-0 flex-1 wrap-break-word">
+          <span className="text-info-foreground">
+            <T>Side chat</T>
+          </span>
+          {/* The title a side chat has until it gets its own. */}
+          {displayTitle === "Side chat" ? null : (
+            <>
+              {" "}
+              <bdi>{displayTitle}</bdi>
+            </>
+          )}
+        </span>
+        <span aria-hidden className="shrink-0 text-info-foreground">
+          <WorkingDuration environmentId={environmentId} startedAt={sideChat.startedAt} />
+        </span>
+      </button>
+      <SidebarThreadTitleLockButton
+        environmentId={environmentId}
+        threadId={sideChat.id}
+        threadTitle={sideChat.title}
+        displayTitle={displayTitle}
+        className="opacity-0 transition-opacity group-hover/side-chat:opacity-100 data-[locked=true]:opacity-100"
+      />
+    </li>
+  );
+}
+
+/** The side chats at work under a thread's row. Each opens the thread with that side chat. */
+export function WorkingSideChatList({
+  thread,
+  onOpen,
+  className,
+}: {
+  thread: Pick<SidebarThreadSummary, "environmentId" | "workingSideChats">;
+  onOpen: (sideChatId: SidebarThreadSummary["id"]) => void;
+  className?: string | undefined;
+}) {
+  const gt = useGT();
+  if (!thread.workingSideChats?.length) return null;
+  return (
+    <ul aria-label={gt`Side chats working`} className={cn("flex flex-col", className)}>
+      {thread.workingSideChats.map((sideChat) => (
+        <WorkingSideChatRow
+          key={sideChat.id}
+          environmentId={thread.environmentId}
+          sideChat={sideChat}
+          onOpen={onOpen}
+        />
+      ))}
+    </ul>
+  );
+}
+
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
 export function resolveSidebarThreadStatus(
   thread: SidebarThreadSummary,
@@ -1073,7 +1167,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
-        });
+        }) ?? resolveSideChatsStatusPresentation(gt, thread.workingSideChats?.length ?? 0);
   return { status, topStatus, isWoke, isUnread };
 }
 
@@ -1216,6 +1310,7 @@ type SidebarThreadRowProps = {
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
+  onOpenSideChat?: ((threadRef: ScopedThreadRef, sideChatId: SidebarThreadSummary["id"]) => void) | undefined;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
   onCommitRename: (threadRef: ScopedThreadRef, title: string) => void;
@@ -1339,6 +1434,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onActionSweepStart,
     onSnooze,
     onStartRename,
+    onOpenSideChat,
     onThreadActivate,
     onThreadClick,
     onUnsettle,
@@ -2312,6 +2408,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       reservesWrappedTitle: titleWraps && !titleGrows,
     }) + threadLinesHeight
   }rem`;
+  // Outside the row's surface, which is a button of its own.
+  const sideChatList =
+    onOpenSideChat && !sortable?.isDragging ? (
+      <WorkingSideChatList
+        thread={thread}
+        onOpen={(sideChatId) => onOpenSideChat(threadRef, sideChatId)}
+        className={variant === "outline" ? "ps-6" : inFolderVariant ? "ps-12" : "ps-7"}
+      />
+    ) : null;
+  const sideChatListHeight = (thread.workingSideChats?.length ?? 0) * 1.5;
   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
@@ -2343,7 +2449,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         style={
-          outline ? sortableRootProps.style : { ...sortableRootProps.style, ...skipOffscreenStyle }
+          outline
+            ? sortableRootProps.style
+            : {
+                ...sortableRootProps.style,
+                containIntrinsicSize: `auto ${baseHeight + threadLinesHeight + wrappedLinesHeight + sideChatListHeight}rem`,
+              }
         }
         className={cn(
           "list-none",
@@ -2658,6 +2769,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {threadLines}
           {multiline ? metaLine : null}
         </ThreadHoverCardTrigger>
+        {sideChatList}
       </li>
     );
   }
@@ -2677,7 +2789,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
       style={{
         ...sortableRootProps.style,
-        containIntrinsicSize: `auto calc(${cardHeight} + ${wrappedLinesHeight}rem)`,
+        containIntrinsicSize: `auto calc(${cardHeight} + ${wrappedLinesHeight + sideChatListHeight}rem)`,
       }}
     >
       <ThreadHoverCardTrigger
@@ -2875,6 +2987,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           {metaLine}
         </div>
       </ThreadHoverCardTrigger>
+      {sideChatList}
     </li>
   );
 });

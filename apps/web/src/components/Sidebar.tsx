@@ -198,6 +198,7 @@ import {
   useEnvironmentScope,
   useEnvironmentsWithScope,
 } from "../state/session";
+import { useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -874,11 +875,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const inInbox = (thread: EnvironmentThreadShell) => !workingShelfEnabled || !isWorking(thread);
   const pinnedThreads = partition.pinnedThreads.filter(inInbox);
   const activeThreads = partition.activeThreads.filter(inInbox);
+  // A side chat can run while its parent is settled or snoozed. The parent waits in Working too.
+  const heldBySideChats = (thread: EnvironmentThreadShell) =>
+    workingShelfEnabled && (thread.workingSideChats?.length ?? 0) > 0 && isWorking(thread);
+  const shelved = (thread: EnvironmentThreadShell) => !heldBySideChats(thread);
   const workingTabThreads = adjacentGroupMembers(
     sortWorkingThreadsBySend([
       ...partition.workingThreads,
       ...partition.pinnedThreads.filter(isWorking),
       ...partition.activeThreads.filter(isWorking),
+      ...partition.snoozedThreads.filter(heldBySideChats),
+      ...partition.settledThreads.filter(heldBySideChats),
     ]),
     true,
   );
@@ -902,8 +909,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             getId: threadShellKey,
           }),
     workingThreads: workingTabThreads,
-    snoozedThreads: partition.snoozedThreads,
-    settledThreads: partition.settledThreads,
+    snoozedThreads: partition.snoozedThreads.filter(shelved),
+    settledThreads: partition.settledThreads.filter(shelved),
     visibleThreads: partition.visibleThreads,
     searchableThreads: partition.searchableThreads,
     snoozeNow: preciseNow,
@@ -1835,6 +1842,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       params: buildThreadRouteParams(threadRef),
       ...(state ? { state } : {}),
     });
+  };
+
+  const openSideChat = (parentRef: ScopedThreadRef, sideChatId: ThreadId) => {
+    useRightPanelStore.getState().openThread(parentRef, sideChatId);
+    void navigateToThread(parentRef);
   };
 
   const navigateToDraft = (draftId: DraftId, state?: HistoryState) => {
@@ -4171,6 +4183,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onUnarchiveThread={(thread) =>
                   void unarchiveThread(scopeThreadRef(thread.environmentId, thread.id))
                 }
+                onOpenSideChat={(thread, sideChatId) =>
+                  openSideChat(scopeThreadRef(thread.environmentId, thread.id), sideChatId)
+                }
                 onSelect={(next) => {
                   setTab(next);
                   setSearchFocused(false);
@@ -4453,7 +4468,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variantAction={
                             section === "snoozed"
                               ? "unsnooze"
-                              : section === "settled"
+                              : section === "settled" ||
+                                  (section === "working" && thread.settledOverride === "settled")
                                 ? "unsettle"
                                 : "settle"
                           }
@@ -4504,6 +4520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           timestampFormat={timestampFormat}
                           onThreadClick={handleThreadClickStable}
                           onThreadActivate={navigateToThread}
+                          onOpenSideChat={openSideChat}
                           onStartRename={startThreadRename}
                           onRenameTitleChange={setRenamingTitle}
                           onCommitRename={commitThreadRename}

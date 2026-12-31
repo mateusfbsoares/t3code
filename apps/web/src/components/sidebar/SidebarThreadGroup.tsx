@@ -58,6 +58,7 @@ import {
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   SnoozeWakeLabel,
   TopStatusIcon,
+  resolveSideChatsStatusPresentation,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -376,7 +377,12 @@ export function SidebarThreadGroup(props: {
     : null;
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
-    : null;
+    : collapsed
+      ? resolveSideChatsStatusPresentation(
+          gt,
+          visibleMembers.reduce((sum, member) => sum + (member.workingSideChats?.length ?? 0), 0),
+        )
+      : null;
   const pullRequestCount = threadGroupPullRequestCount(visibleMembers);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
