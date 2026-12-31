@@ -1,4 +1,5 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import { ShiftTapSelect } from "./ShiftTapSelect";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -26,6 +27,8 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+import type { TimelineMinimapItem } from "./timelineMinimapItems";
+
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
   type EnvironmentId,
@@ -105,7 +108,11 @@ import {
   type RememberedTimelinePosition,
   rememberTimelinePosition,
 } from "./timelineScrollAnchoring";
-import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
+import {
+  AssistantSelectionToolbar,
+  type CitableSelectionHandle,
+} from "./AssistantSelectionToolbar";
+import { ThreadHighlightsLayer } from "./ThreadHighlightsLayer";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
@@ -134,7 +141,7 @@ import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
@@ -173,11 +180,15 @@ import {
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import {
   lastUserMessageRowIndex,
+  opensAtLastPrompt,
+  storedRowMissing,
   resolveTimelineOpeningTarget,
   holdTimelineRowTarget,
   startTimelinePositionRestore,
   type TimelineRowTarget,
 } from "./useTimelinePositionRestore";
+import { rememberLandedQuote } from "./timelineScrollAnchoring";
+import { returnedQuoteTarget } from "./landedCitations";
 import {
   attachTimelineViewport,
   nextListOpening,
@@ -191,15 +202,18 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 
-function timelineListStateFor(identity: string): {
+function timelineListStateFor(identity: string, restorePosition: boolean): {
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   readonly workGroupViewState: WorkGroupViewState;
+  readonly returnedQuote: ReturnType<typeof returnedQuoteTarget> | null;
 } {
-  const rememberedPosition = readTimelinePosition(identity);
+  const rememberedPosition = restorePosition ? readTimelinePosition(identity) : undefined;
+  const quote = rememberedPosition?.quote;
   return {
     identity,
     rememberedPosition,
+    returnedQuote: quote ? returnedQuoteTarget(quote.citation, `returned:${randomUUID()}`) : null,
     workGroupViewState: rememberedPosition?.disclosures?.workGroupState ?? {
       scrollPositions: new Map(),
       expandedEntries: new Set(),
@@ -207,6 +221,10 @@ function timelineListStateFor(identity: string): {
   };
 }
 
+/** Restarts with each page that loads. */
+const STORED_ROW_LOAD_TIMEOUT_MS = 3_000;
+/** The app's own server can still be starting. */
+const STORED_ROW_SYNC_TIMEOUT_MS = 10_000;
 const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
@@ -290,6 +308,7 @@ interface MessagesTimelineProps {
   ) => boolean;
   getShortcutContext?: (target?: EventTarget | null) => ShortcutMatchContext;
   onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
+  citableSelectionRef?: Ref<CitableSelectionHandle>;
   onReplyToResponse?: TimelineRowSharedState["onReplyToResponse"];
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
@@ -325,6 +344,7 @@ interface MessagesTimelineProps {
   turnDiffSummaries: ReadonlyArray<TurnDiffSummary>;
   routeThreadKey: string;
   displayThreadKey?: string;
+  transientPreview?: boolean;
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
@@ -396,7 +416,11 @@ interface MessagesTimelineProps {
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
   turnNavigationRef?: Ref<TimelineTurnNavigation>;
+  /** Anchors an already shown prompt near the top, like a newly sent one. */
+  onAnchorTurn?: (messageId: MessageId, rowIndex: number) => void;
 }
+
+const PROMPT_AT_TOP_TOLERANCE_PX = 16;
 
 export interface TimelineTurnNavigation {
   /** Jumps like the minimap arrows; false when there is no turn that way. */
@@ -407,9 +431,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
-      readAloudController.stopMatching((id) => id.startsWith(`${props.routeThreadKey}:`));
+      if (!props.transientPreview) {
+        readAloudController.stopMatching((id) => id.startsWith(`${props.routeThreadKey}:`));
+      }
     },
-    [props.routeThreadKey],
+    [props.routeThreadKey, props.transientPreview],
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
@@ -435,6 +461,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onCiteAssistantText,
   getShortcutContext,
   onAskAssistantTextInSideChat,
+  citableSelectionRef,
   onReplyToResponse,
   isWorking,
   syncing = false,
@@ -462,6 +489,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   activeFindMatch = null,
   findNavigationId = 0,
   turnNavigationRef,
+  onAnchorTurn,
   latestRun,
   announcedRun = null,
   detailBehindShell = false,
@@ -469,6 +497,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   turnDiffSummaries,
   routeThreadKey,
   displayThreadKey,
+  transientPreview = false,
   announceTurnStatus = true,
   onOpenToolDiff,
   onOpenThread,
@@ -528,13 +557,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // unmounted timelines and their detached DOM be collected.
   const [keyExtractor] = useState(createTimelineKeyExtractor);
   const openAtLastUserMessage = useClientSettings(
-    (settings) => settings.openThreadsAtLastUserMessage,
+    (settings) => transientPreview || settings.openThreadsAtLastUserMessage,
   );
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).
   const [listState, setListState] = useState(() => ({
-    ...timelineListStateFor(listIdentityKey),
+    ...timelineListStateFor(listIdentityKey, !transientPreview),
     findOpenAtOpening: findOpen,
   }));
   const [runFolds, setRunFolds] = useState(
@@ -549,7 +578,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // A list that opens on a thread with find open takes the opening step below,
   // so the restore runs and releases follow once for find.
   const [positionedThreadKey, setPositionedThreadKey] = useState<string | null>(() =>
-    listState.rememberedPosition?.atEnd === false || openAtLastUserMessage || findOpen
+    listState.rememberedPosition?.atEnd === false ||
+    listState.rememberedPosition?.anchored ||
+    openAtLastUserMessage ||
+    findOpen
       ? null
       : listIdentityKey,
   );
@@ -565,15 +597,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
   const identityChanged = listState.identity !== listIdentityKey;
-  const { rememberedPosition, workGroupViewState } = identityChanged
-    ? timelineListStateFor(listIdentityKey)
-    : listState;
+  const {
+    rememberedPosition,
+    workGroupViewState,
+    returnedQuote: openingQuote,
+  } = identityChanged ? timelineListStateFor(listIdentityKey, !transientPreview) : listState;
   if (identityChanged) {
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
       rememberedPosition,
       workGroupViewState,
+      returnedQuote: openingQuote,
       findOpenAtOpening: findOpen,
     });
     setPositionedThreadKey(null);
@@ -668,7 +703,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
-  const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  // The quote this position showed when the reader left; it highlights again without a scroll.
+  const returnedQuote = citationRequest === null ? openingQuote : null;
+  const revealedMessageId = (citationRequest ?? returnedQuote)?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId(
@@ -806,8 +843,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const rows = useStableRows(rawRows, listIdentityKey);
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
-    openAtLastUserMessage &&
-    rememberedPosition?.atEnd !== false &&
+    opensAtLastPrompt(rows, rememberedPosition, openAtLastUserMessage) &&
     lastUserMessageRowIndex(rows) >= 0;
   const opensAwayFromEnd = rememberedPosition?.atEnd === false || anchorLastUserMessage;
   // A shrinking bottom inset is a layout settle: it can reveal an earlier row whose measured
@@ -915,7 +951,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
-  const restoreReady = restoringThreadPosition && rows.length > 0;
+  // After a restart only the newest turns are loaded, so a position further back pages in first.
+  const [stopAwaitingRowIn, setStopAwaitingRowIn] = useState<string | null>(null);
+  const awaitingStoredRow =
+    restoringThreadPosition &&
+    rows.length > 0 &&
+    citationRequest === null &&
+    stopAwaitingRowIn !== listIdentityKey &&
+    (syncing || historyControls?.hasMoreHistory === true) &&
+    storedRowMissing(rows, rememberedPosition);
+  const loadTowardStoredRow = useStableCallback(() => historyControls?.onLoadEarlier());
+  const storedRowPageIdle = awaitingStoredRow && !syncing && historyControls?.loading === false;
+  const storedRowFirstId = rows[0]?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pages server history in until the stored row loads
+  useEffect(() => {
+    if (storedRowPageIdle) loadTowardStoredRow();
+  }, [loadTowardStoredRow, storedRowFirstId, storedRowPageIdle]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds the wait on the server
+  useEffect(() => {
+    if (!awaitingStoredRow) return;
+    const timer = setTimeout(
+      () => setStopAwaitingRowIn(listIdentityKey),
+      syncing ? STORED_ROW_SYNC_TIMEOUT_MS : STORED_ROW_LOAD_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [awaitingStoredRow, listIdentityKey, storedRowFirstId, syncing]);
+  const restoreReady = restoringThreadPosition && rows.length > 0 && !awaitingStoredRow;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
@@ -985,7 +1046,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const [timelineScrollNode, setTimelineScrollNode] = useState<HTMLElement | null>(null);
   const {
-    target: readyCitationRequest,
+    target: openedCitation,
+    landed: citationLanded,
     positioning: citationPositioning,
     onListLoad: onCitationListLoad,
     alwaysRender: citationAlwaysRender,
@@ -1002,6 +1064,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewport: timelineViewportElement,
     onManualNavigation: navigateTimeline,
   });
+  const readyCitationRequest = openedCitation ?? (restoringThreadPosition ? null : returnedQuote);
   const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {
     onCitationListLoad();
@@ -1080,6 +1143,71 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  const selectMinimapItem = (item: TimelineMinimapItem) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index: item.rowIndex,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  const revealHighlightedMessage = (messageId: string) => {
+    const index = rows.findIndex((row) => row.kind === "message" && row.message.id === messageId);
+    if (index === -1) return;
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  // Where the last step is heading, so a second click before it lands counts from there.
+  const steppedToRef = useRef<{ readonly rowId: string; readonly latestId: string } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the reader's own scrolling, which ends a run of steps
+  useEffect(
+    () =>
+      attachedViewport?.subscribe((navigation) => {
+        // Pressing the button is a pointer event too; only a scrollbar press moves the list.
+        if (navigation.source !== "pointer" || navigation.onScrollbar) steppedToRef.current = null;
+      }),
+    [attachedViewport],
+  );
+  const promptIndexAtTop = () => {
+    const latestId = minimapItems.at(-1)?.id;
+    const steppedTo = steppedToRef.current;
+    if (steppedTo && steppedTo.latestId === latestId) {
+      return minimapItems.findIndex((item) => item.id === steppedTo.rowId);
+    }
+    const list = listRef.current;
+    const viewportTop = list?.getScrollableNode()?.getBoundingClientRect().top;
+    if (!list || viewportTop === undefined) return -1;
+    return minimapItems.findIndex((item) => {
+      const top = list.getState().elementAtIndex(item.rowIndex)?.getBoundingClientRect().top;
+      return (
+        top !== undefined &&
+        top - viewportTop >= -PROMPT_AT_TOP_TOLERANCE_PX &&
+        top - viewportTop <= CHAT_TIMELINE_ANCHOR_OFFSET + PROMPT_AT_TOP_TOLERANCE_PX
+      );
+    });
+  };
+  const stepBackToPrompt = () => {
+    const atTop = promptIndexAtTop();
+    const item = minimapItems.at(atTop < 0 ? -1 : Math.max(0, atTop - 1));
+    const latestId = minimapItems.at(-1)?.id;
+    if (!item || latestId === undefined) return;
+    const row = rows[item.rowIndex];
+    if (onAnchorTurn && row?.kind === "message") {
+      navigateTimeline();
+      onAnchorTurn(row.message.id, item.rowIndex);
+    } else {
+      selectMinimapItem(item);
+    }
+    steppedToRef.current = { rowId: item.id, latestId };
+    // An anchored prompt pauses scroll loading, so fetch what the next step needs.
+    if (item === minimapItems[0] && historyControls?.hasMoreHistory && !historyControls.loading) {
+      historyControls.onLoadEarlier();
+    }
+  };
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1168,6 +1296,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     const isAtEnd = resolveTimelineIsAtEnd(state);
+    if (transientPreview) return isAtEnd;
     const position = state.data.length ? resolveWorkGroupScrollAnchor(state) : undefined;
     if (position && isAtEnd !== undefined) {
       const index = state.indexByKey(position.rowId);
@@ -1179,6 +1308,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
+          anchored: anchorMessageId !== null,
+          lastPromptRowId: minimapItems.at(-1)?.id,
           disclosures: {
             runs: paintedRunFolds,
             workGroups: paintedExpandedWorkGroupIds,
@@ -1366,6 +1497,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       syncHistoryAutoLoadStable,
     ],
   );
+  const landedCitation = citationLanded && citationRequest ? citationRequest.citation : null;
   const citationPositioningIdentityRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- citation positioning suppresses onIsAtEndChange during scroll, and settling emits no further scroll event
   useLayoutEffect(() => {
@@ -1375,8 +1507,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
     const settledSameThread = citationPositioningIdentityRef.current === listIdentityKey;
     citationPositioningIdentityRef.current = null;
-    if (settledSameThread) handleScrollStable();
-  }, [citationPositioning, handleScrollStable, listIdentityKey]);
+    if (!settledSameThread) return;
+    handleScrollStable();
+    if (landedCitation) rememberLandedQuote(listIdentityKey, landedCitation);
+  }, [citationPositioning, handleScrollStable, landedCitation, listIdentityKey]);
 
   const laneProbeRef = useRef<HTMLDivElement | null>(null);
   const measureTimelineGutter = (
@@ -1956,6 +2090,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 isWorking={isWorking}
                 viewport={timelineViewportElement}
                 threadRef={citationThreadRef}
+                citableSelectionRef={citableSelectionRef}
                 {...(onCiteAssistantText ? { onCite: onCiteAssistantText } : {})}
                 {...(getShortcutContext ? { getShortcutContext } : {})}
                 {...(onAskAssistantTextInSideChat
@@ -1964,6 +2099,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}
+            <ThreadHighlightsLayer
+              viewport={timelineViewportElement}
+              threadRef={citationThreadRef ?? null}
+              onRevealMessage={revealHighlightedMessage}
+            />
             <SelectedTimelineRowIdsCtx value={selectedRowIds}>
               <LegendList<MessagesTimelineRow>
                 ref={setTimelineList}
@@ -2002,8 +2142,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
                   topFadeEnabled && "topbar-scroll-fade",
                   // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
+                  awaitingStoredRow && "invisible",
                   restoringThreadPosition &&
-                    anchorLastUserMessage &&
+                    opensAwayFromEnd &&
                     restoreRowIndex >= 0 &&
                     alignedThreadKey !== listIdentityKey &&
                     "invisible",
@@ -2012,6 +2153,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ListFooterComponent={timelineListFooter}
               />
             </SelectedTimelineRowIdsCtx>
+            <ShiftTapSelect viewport={timelineViewportElement} />
             {timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
@@ -2022,14 +2164,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
                 onMarksRegroup={scheduleMinimapRefresh}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
-                }}
+                onSelect={selectMinimapItem}
+                onStepBack={stepBackToPrompt}
               />
             ) : null}
           </TooltipScrollDismissArea>

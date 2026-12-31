@@ -93,7 +93,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -101,6 +101,7 @@ import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import {
   buildFileReviewComment,
   fileLineRange,
+  buildFileTextQuote,
   type ReviewCommentContext,
 } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
@@ -124,8 +125,11 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
-import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import { ChunkedMarkdown, type RenderedReveal } from "./ChunkedMarkdown";
 import { markdownPieces } from "./markdownPieces";
+import { followQuotedText, tableQuoteLine } from "./renderedLineReveal";
+import type { PdfPageReveal } from "./PdfViewer";
+import type { FileRevealDetail } from "~/rightPanelStore";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
   type FileCommentAnnotationEntry,
@@ -151,8 +155,10 @@ import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnly
 import {
   type FileLineSelectionRange,
   FileSelectionToolbar,
+  type FileTextSelection,
   hasNonCollapsedEditorSelection,
   type ResolvedFileSelection,
+  resolveDomTextSelection,
   resolveEditorSelectedLineRange,
   resolveMountedLineSelectionPlacement,
   resolveVisibleSelectionPlacement,
@@ -213,6 +219,7 @@ interface FilePreviewPanelProps {
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
   revealLine: number | null;
+  revealDetail?: FileRevealDetail | undefined;
   revealRequestId: number;
   onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
@@ -356,6 +363,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly draft: boolean;
   readonly absolutePath: string;
   readonly workspaceRoot: string;
+  readonly pdfReveal?: PdfPageReveal | undefined;
   readonly title: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision?: number;
@@ -374,11 +382,36 @@ export function WorkspaceBrowserPreview(props: {
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const { assetUrl, reconnects } = useOpenAssetUrlState(
+  const { assetUrl: current, reconnects } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     assetRevision,
   );
+  // Promotion changes the grant type, not the PDF. Keep its canvas while the
+  // replacement grant loads. A refusal must still remove the document.
+  const documentId = JSON.stringify([
+    props.environmentId,
+    pdf ? "pdf" : resource._tag,
+    props.threadRef.threadId,
+    props.absolutePath,
+  ]);
+  const [shownPdf, setShownPdf] = useState<{
+    id: string;
+    asset: Extract<typeof current, { _tag: "Success" }>;
+  } | null>(null);
+  if (pdf && current._tag === "Success" && current.fileRevision !== undefined) {
+    if (
+      shownPdf?.id !== documentId ||
+      shownPdf.asset.url !== current.url ||
+      shownPdf.asset.fileRevision !== current.fileRevision
+    ) {
+      setShownPdf({ id: documentId, asset: current });
+    }
+  } else if (shownPdf && (shownPdf.id !== documentId || current._tag !== "Loading")) {
+    setShownPdf(null);
+  }
+  const assetUrl =
+    current._tag === "Loading" && shownPdf?.id === documentId ? shownPdf.asset : current;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -441,7 +474,6 @@ export function WorkspaceBrowserPreview(props: {
       </div>
     );
   }
-  const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
@@ -449,6 +481,7 @@ export function WorkspaceBrowserPreview(props: {
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}
+      pdfReveal={props.pdfReveal}
       pdf={pdf}
       isLocalFile={isLocalFile}
       threadRef={props.threadRef}
@@ -1552,7 +1585,11 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
+      <div
+        ref={setSurfaceElement}
+        data-file-line-selection-surface=""
+        className="flex min-h-0 flex-1"
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1651,6 +1688,8 @@ function RenderedMarkdownSurface({
   workspaceMutationId,
   readOnly,
   onPendingChange,
+  reveal,
+  onRevealDone,
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
@@ -1664,6 +1703,8 @@ function RenderedMarkdownSurface({
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
+  reveal: RenderedReveal | null;
+  onRevealDone: (requestId: number, found: boolean) => void;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
@@ -1688,6 +1729,8 @@ function RenderedMarkdownSurface({
       threadRef={threadRef}
       workspaceMutationId={workspaceMutationId}
       onTaskListChange={onTaskListChange}
+      reveal={reveal}
+      onRevealDone={onRevealDone}
     />
   );
 }
@@ -1747,6 +1790,7 @@ function FilePreviewPanelContent({
   availableEditors,
   openInShortcutEnabled,
   revealLine,
+  revealDetail,
   revealRequestId,
   onSettleReveal,
   onOpenFile,
@@ -1777,6 +1821,9 @@ function FilePreviewPanelContent({
       }),
     );
   };
+  const [previewSurfaceContainer, setPreviewSurfaceContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
@@ -1791,6 +1838,10 @@ function FilePreviewPanelContent({
   const canRevealInFileManager = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.shellRevealInFileManager === true,
+  );
+  const scratchWorkspaceRoot = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.scratchWorkspaceRoot,
   );
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const previewAvailable = usePreviewAvailable(environmentId);
@@ -1890,11 +1941,62 @@ function FilePreviewPanelContent({
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
+  // Rendered Markdown shows a linked line itself. A line it cannot find opens the source, as does
+  // a truncated file, whose streaming viewer does not mark lines in rendered text.
+  const [missedRenderedReveal, setMissedRenderedReveal] = useState<{
+    path: string;
+    requestId: number;
+  } | null>(null);
+  const renderedRevealMissed =
+    missedRenderedReveal?.path === relativePath &&
+    missedRenderedReveal.requestId === revealRequestId;
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
-  const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
+  const renderMarkdown =
+    markdownRenderable &&
+    renderMarkdownPreferred &&
+    (revealHandled || (!renderedRevealMissed && file.data?.truncated !== true));
+  const settleReveal = () => {
+    if (requestedPath === null || attachment !== undefined) return;
+    if (onSettleReveal) {
+      onSettleReveal(requestedPath, revealRequestId);
+    } else if (!dialog) {
+      useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+    }
+  };
+  const quotedText = revealDetail?.text ?? null;
+  const quotedPage = revealDetail?.page;
+  const settleQuote = useEffectEvent(settleReveal);
+  const stopQuote = useRef<(() => void) | null>(null);
+  // The Markdown list finds quotes itself, as its pieces mount only near the viewport.
+  const followsQuote = quotedText !== null && !(renderMarkdown && file.data?.truncated !== true);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds and paints quoted text in the DOM of previews that render in their own time
+  useEffect(() => {
+    if (!followsQuote || quotedText === null || !previewSurfaceContainer) return;
+    stopQuote.current?.();
+    stopQuote.current = followQuotedText(
+      previewSurfaceContainer,
+      { text: quotedText, page: quotedPage },
+      () => settleQuote(),
+    );
+  }, [followsQuote, quotedText, quotedPage, previewSurfaceContainer]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the paint outlives its settled request, so it ends with the file instead
+  useEffect(() => {
+    if (relativePath === null || !previewSurfaceContainer) return;
+    return () => stopQuote.current?.();
+  }, [relativePath, previewSurfaceContainer]);
+  const finishRenderedReveal = (requestId: number, found: boolean) => {
+    if (relativePath === null || requestId !== revealRequestId) return;
+    if (!found && revealLine !== null) {
+      setMissedRenderedReveal({ path: relativePath, requestId });
+      return;
+    }
+    setHandledReveal({ path: relativePath, requestId });
+    settleReveal();
+  };
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
-  const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
+  // The table marks a linked line's row itself.
+  const renderTable = tableDelimiter !== null && renderTablePreferred;
   const renderedMode = isMermaid
     ? ("mermaid" as const)
     : isMarkdown
@@ -2043,6 +2145,31 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const quotePreviewTextSelection = (selection: FileTextSelection) => {
+    if (!relativePath) return;
+    // The first send gives a no-project draft its own directory. Keep both the
+    // open tab and the quote pointing at the file selected under the old root.
+    const filePath =
+      draft &&
+      absolutePath &&
+      !isHostPath(relativePath) &&
+      workspaceRelativeFilePath(cwd, scratchWorkspaceRoot) === "."
+        ? absolutePath
+        : relativePath;
+    if (filePath !== relativePath) onNavigateFolder(filePath, filePath, false);
+    addReviewComment(
+      composerDraftTarget,
+      buildFileTextQuote({
+        id: nextFileCommentId(),
+        filePath,
+        selectedText: selection.text,
+        rangeLabel: selection.rangeLabel,
+        startIndex: selection.startIndex,
+        endIndex: selection.endIndex,
+      }),
+    );
+    previewSurfaceContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
+  };
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -2229,15 +2356,7 @@ function FilePreviewPanelContent({
                     : null,
                 );
                 // The local flag resets on remount; settle the stored reveal so the choice sticks.
-                if (pressed && requestedPath !== null && attachment === undefined) {
-                  if (onSettleReveal) {
-                    onSettleReveal(requestedPath, revealRequestId);
-                  } else if (!dialog) {
-                    useRightPanelStore
-                      .getState()
-                      .settleFileReveal(threadRef, requestedPath, revealRequestId);
-                  }
-                }
+                if (pressed) settleReveal();
               }}
             >
               {rendered ? (
@@ -2368,6 +2487,7 @@ function FilePreviewPanelContent({
         )}
       >
         <div
+          ref={setPreviewSurfaceContainer}
           className={cn(
             "min-w-0 flex-1 flex-col overflow-hidden",
             previewPath
@@ -2474,6 +2594,20 @@ function FilePreviewPanelContent({
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
+              pdfReveal={
+                isPdf && (quotedPage ?? revealLine) !== null
+                  ? {
+                      page: quotedPage ?? revealLine ?? 1,
+                      requestId: revealRequestId,
+                      // A quote settles once its text is found on the page.
+                      onShown: () => {
+                        if (quotedText !== null) return;
+                        stopQuote.current?.();
+                        settleReveal();
+                      },
+                    }
+                  : undefined
+              }
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               title={relativePath}
@@ -2576,6 +2710,17 @@ function FilePreviewPanelContent({
                   file.data.truncated || file.data.readOnly === true || isHostFile || !canWriteFiles
                 }
                 onPendingChange={handlePendingChange}
+                reveal={
+                  revealHandled && quotedText === null
+                    ? null
+                    : {
+                        line: revealLine,
+                        endLine: revealDetail?.endLine ?? null,
+                        text: quotedText,
+                        requestId: revealRequestId,
+                      }
+                }
+                onRevealDone={finishRenderedReveal}
               />
             ) : tableDelimiter && renderTable ? (
               <LargeTextPreview
@@ -2584,6 +2729,11 @@ function FilePreviewPanelContent({
                 text={file.data.contents}
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
+                revealLine={
+                  revealLine ??
+                  (quotedText === null ? null : tableQuoteLine(file.data.contents, quotedText))
+                }
+                revealRequestId={revealRequestId}
               />
             ) : file.data.truncated ||
               file.data.readOnly === true ||
@@ -2618,6 +2768,13 @@ function FilePreviewPanelContent({
               </DiffWorkerPoolProvider>
             )
           ) : null}
+          <FileSelectionToolbar<FileTextSelection>
+            container={previewSurfaceContainer}
+            disabled={!previewPath || isFolder}
+            resetKey={`${threadRef.threadId}:${previewPath ?? ""}:${renderMarkdown}:${renderTable}:${fileRefreshRevision}`}
+            resolveSelection={() => resolveDomTextSelection(previewSurfaceContainer)}
+            onQuote={quotePreviewTextSelection}
+          />
         </div>
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
