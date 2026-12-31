@@ -37,6 +37,10 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
+import {
+  hasManualThreadTitle,
+  unlockManualThreadTitle,
+} from "../components/sidebar/threadSummaryStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -199,6 +203,7 @@ export function useThreadActionMenu(input: {
           supports.snooze && thread.archivedAt == null && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: thread.archivedAt == null && canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
+        hasManualTitle: hasManualThreadTitle(threadRef.environmentId, threadRef.threadId),
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         canToggleUnread,
@@ -344,7 +349,11 @@ export function useThreadActionMenu(input: {
         case "rename":
           onStartRename?.();
           return;
+        case "use-generated-title":
+          unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
+          return;
         case "regenerate-title": {
+          unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
           if (isRegeneratingTitle) return;
           const toast = titleRegenerationToast(
             [

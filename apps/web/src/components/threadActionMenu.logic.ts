@@ -26,6 +26,7 @@ export type ThreadActionMenuId =
   | "unsnooze"
   | GroupMenuId
   | "rename"
+  | "use-generated-title"
   | "regenerate-title"
   | "mark-unread"
   | "organize"
@@ -126,6 +127,8 @@ export interface ThreadActionMenuState {
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
+  /** True when the user manually renamed the thread and locked its title against generated titles. */
+  readonly hasManualTitle?: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
@@ -176,6 +179,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "popout",
     "pin-tab",
     "unpin-tab",
+    "use-generated-title",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -497,6 +501,14 @@ export function buildSidebarThreadMenuItems(
         label: resolve(msg("Rename…")),
         disabled: state.canRename === false,
       },
+      ...(state.hasManualTitle
+        ? [
+            {
+              id: "use-generated-title" as const,
+              label: "Resume generated title",
+            },
+          ]
+        : []),
       ...(state.supports.titleRegeneration
         ? [
             {
@@ -643,6 +655,15 @@ export function buildThreadActionMenuItems(
       disabled: state.canRename === false,
       separatorBefore: true,
     },
+    ...(state.hasManualTitle
+      ? [
+          {
+            id: "use-generated-title" as const,
+            label: "Resume generated title",
+            icon: "refresh-cw",
+          },
+        ]
+      : []),
     ...(state.supports.titleRegeneration
       ? [
           {

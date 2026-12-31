@@ -5,6 +5,7 @@ import { ArchiveRestoreIcon, CheckIcon } from "lucide-react";
 import { textDirection } from "~/textDirection";
 import { RelativeTime } from "../RelativeTime";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useThreadLines } from "./threadSummaryStore";
 
 /** Archived threads, newest first. Opening one leaves it archived. */
 export function SidebarArchivedThreads({
@@ -52,7 +53,8 @@ function ArchivedThreadRow({
   onSettle: () => void;
 }) {
   const gt = useGT();
-  const title = thread.title;
+  const lines = useThreadLines(thread);
+  const title = lines.title ?? thread.title;
   const unarchiveLabel = gt`Unarchive without opening`;
   const settleLabel = gt`Unarchive and settle`;
   return (
@@ -113,12 +115,12 @@ function ArchivedThreadRow({
           <CheckIcon aria-hidden className="size-3.5" />
         </SharedTooltipTrigger>
       </span>
-      {projectName ? (
+      {lines.description || projectName ? (
         <span
           className="w-full truncate text-sidebar-muted-foreground/75"
-          dir={textDirection(projectName) ?? "auto"}
+          dir={textDirection(lines.description ?? projectName ?? "") ?? "auto"}
         >
-          {projectName}
+          {lines.description ?? projectName}
         </span>
       ) : null}
     </div>

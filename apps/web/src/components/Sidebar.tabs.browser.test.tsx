@@ -1,6 +1,6 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- Drives the whole sidebar, like Sidebar.browser.test.tsx.
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -26,6 +26,7 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeFooter: () => null,
 }));
 
+const NOW = Date.parse("2026-01-10T12:00:00.000Z");
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("web");
 const running = {
@@ -137,6 +138,71 @@ it("lists a tab's threads on hover and opens the one clicked", async () => {
   await expect
     .element(screen.getByRole("tab", { name: "Inbox 1" }))
     .toHaveAttribute("aria-selected", "true");
+});
+
+it("replaces titles with generated titles and descriptions in every tab and hover, with the time in that state", async () => {
+  setup();
+  vi.setSystemTime(NOW);
+  const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
+  const lines = (id: string) => ({
+    title: `${id} generated title`,
+    description: `${id} description ${"that wraps ".repeat(16)}to its end`,
+  });
+  const realFetch = window.fetch.bind(window);
+  const fetchSpy = vi.spyOn(window, "fetch").mockImplementation(async (input, init) =>
+    input === "/thread-summaries.json"
+      ? Response.json({
+          environmentId,
+          threads: Object.fromEntries(
+            ["Idle", "Running", "Later", "Old"].map((id) => [id, lines(id)]),
+          ),
+        })
+      : realFetch(input, init),
+  );
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threads[0]!,
+    thread("Running", {
+      runtime: { ...running.runtime, activeRunId: RunId.make("run") },
+      latestRun: {
+        runId: RunId.make("run"),
+        status: "running",
+        requestedAt: ago(2),
+        startedAt: ago(2),
+        completedAt: null,
+      } as NonNullable<EnvironmentThreadShell["latestRun"]>,
+    }),
+    { ...threads[3]!, snoozedAt: ago(5), snoozedUntil: ago(-48) },
+    { ...settled, settledAt: ago(72) },
+  ]);
+  await using screen = await render(ui(365));
+  const preview = page.getByTestId("sidebar-tab-preview");
+  for (const [tab, id, time] of [
+    ["Working 1", "Running", /Working for 2h\s0m/],
+    ["Snoozed 1", "Later", /Snoozed for 5h, 2d left/],
+    ["Settled 1", "Old", /Settled for 3d/],
+  ] as const) {
+    await screen.getByRole("tab", { name: "Inbox 1" }).click();
+    await expect.element(screen.getByText("Idle generated title")).toBeVisible();
+    await expect.element(screen.getByText("Idle", { exact: true })).not.toBeInTheDocument();
+    await screen.getByRole("tab", { name: tab }).hover();
+    await expect.element(preview.getByText(`${id} generated title`)).toBeVisible();
+    await expect.element(preview.getByText(id, { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(preview.getByText(new RegExp(`^${id} description .* to its end$`)))
+      .toBeVisible();
+    await expect.poll(() => preview.element().textContent).toMatch(time);
+    await screen.getByRole("tab", { name: tab }).click();
+    await expect.element(screen.getByText(`${id} generated title`)).toBeVisible();
+    const row = screen.getByTestId("sidebar-thread-description");
+    await expect
+      .element(row.getByText(new RegExp(`^${id} description .* to its end$`)))
+      .toBeVisible();
+    const surface = row.element().closest("[data-sidebar-row]")!;
+    expect(surface.scrollHeight).toBeLessThanOrEqual(surface.clientHeight);
+    expect(row.element().getBoundingClientRect().height).toBeGreaterThan(40);
+  }
+  fetchSpy.mockRestore();
+  vi.useRealTimers();
 });
 
 it("says when only the inbox is empty", async () => {
