@@ -6,6 +6,7 @@ import { recordingFile } from "../files/voiceWaveform";
 import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { ComposerDictationRecovery } from "./ComposerDictationRecovery";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
@@ -5272,6 +5273,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
+        <ComposerDictationRecovery
+          ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
+          isNewThread={routeKind === "draft" || activeThread?.latestUserMessageAt === null}
+          busy={voiceInputActive || speechInput.busyElsewhere}
+          canRecover={speechInput.canRecover && !dictationDisabled}
+          canContinue={speechInput.canContinue}
+          onRecover={(saved) => void speechInput.recover(saved)}
+          onOpenCitation={(cited) => composerEditorRef.current?.openCitationComment(cited) ?? false}
+        />
         <ComposerStashBadge
           count={stashQueue.length}
           menuOpen={isStashMenuOpen}
