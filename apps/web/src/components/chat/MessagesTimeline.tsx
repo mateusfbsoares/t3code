@@ -1,4 +1,5 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import { ShiftTapSelect } from "./ShiftTapSelect";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -2012,6 +2013,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ListFooterComponent={timelineListFooter}
               />
             </SelectedTimelineRowIdsCtx>
+            <ShiftTapSelect viewport={timelineViewportElement} />
             {timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
