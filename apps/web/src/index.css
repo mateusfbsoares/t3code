@@ -885,6 +885,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     );
   }
   :root {
+    --thread-highlight-bg: rgb(254 240 138 / 58%);
+    --thread-highlight-bg-active: rgb(253 224 71 / 78%);
+    --thread-highlight-line: rgb(202 138 4);
+  }
+  .dark {
+    --thread-highlight-bg: rgb(250 204 21 / 24%);
+    --thread-highlight-bg-active: rgb(250 204 21 / 40%);
+    --thread-highlight-line: rgb(250 204 21);
+  }
+  [data-thread-highlights]::highlight(t3-thread-highlight),
+  [data-thread-highlights] ::highlight(t3-thread-highlight) {
+    background-color: var(--thread-highlight-bg);
+  }
+  [data-thread-highlights]::highlight(t3-thread-highlight-active),
+  [data-thread-highlights] ::highlight(t3-thread-highlight-active) {
+    background-color: var(--thread-highlight-bg-active);
+  }
+  :root {
     /* Keep the original T3 Code artwork palettes as the defaults. Built-in
        themes override them with their own pigments in the components layer. */
     --stage-art-top: oklch(0.782169 0.123386 240.226);

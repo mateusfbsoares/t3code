@@ -112,6 +112,7 @@ import {
   AssistantSelectionToolbar,
   type CitableSelectionHandle,
 } from "./AssistantSelectionToolbar";
+import { ThreadHighlightsLayer } from "./ThreadHighlightsLayer";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
@@ -1146,6 +1147,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
     });
   };
+  const revealHighlightedMessage = (messageId: string) => {
+    const index = rows.findIndex((row) => row.kind === "message" && row.message.id === messageId);
+    if (index === -1) return;
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
   // Where the last step is heading, so a second click before it lands counts from there.
   const steppedToRef = useRef<{ readonly rowId: string; readonly latestId: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the reader's own scrolling, which ends a run of steps
@@ -2083,6 +2094,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}
+            <ThreadHighlightsLayer
+              viewport={timelineViewportElement}
+              threadRef={citationThreadRef ?? null}
+              onRevealMessage={revealHighlightedMessage}
+            />
             <SelectedTimelineRowIdsCtx value={selectedRowIds}>
               <LegendList<MessagesTimelineRow>
                 ref={setTimelineList}
