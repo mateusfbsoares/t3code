@@ -30,7 +30,6 @@ import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Si
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { T, useGT, useMessages } from "gt-react";
 import {
   AlarmClockOffIcon,
@@ -54,7 +53,6 @@ import { assignSubgroupIn } from "../../lib/threadSubgroups";
 import { openSubgroupDialog } from "../../lib/threadSubgroupActions";
 import { readThreadShells } from "../../state/entities";
 import { joinableGroups, useSetThreadGroups } from "../ThreadGroupDialog";
-import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
   resolveThreadLastVisitedAt,
@@ -333,7 +331,6 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
-  tint: ProjectIconColor | undefined;
   projectNameOf?: ((thread: Thread) => string | null) | undefined;
   environmentLabelOf?: ((thread: Thread) => string | null) | undefined;
   providerEntriesOf?: ((thread: Thread) => ReadonlyMap<string, SidebarProviderEntry>) | undefined;
@@ -454,12 +451,6 @@ export function SidebarThreadGroup(props: {
       // The gap above is padding: the drag preview sums row heights and ignores margins.
       className={cn(
         "group/thread-group relative flex h-9 shrink-0 list-none items-center pt-1",
-        props.tint &&
-          cn(
-            "isolate before:absolute before:inset-x-0 before:top-1 before:bottom-0 before:-z-10 before:rounded-t-md",
-            collapsed && "before:rounded-b-md",
-            projectIconTintClassName(props.tint),
-          ),
         dragging && "z-20 rounded-md bg-sidebar shadow-lg",
       )}
       style={{
