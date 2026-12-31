@@ -19,11 +19,23 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
+  | "workingSideChats"
 >;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
-  return isThreadRunWorking(thread);
+  return isThreadRunWorking(thread) || isHeldBySideChats(thread);
+}
+
+/** A side chat at work keeps its idle parent in Working, unless the parent needs its user. */
+function isHeldBySideChats(thread: WorkingThreadInput): boolean {
+  return (
+    (thread.workingSideChats?.length ?? 0) > 0 &&
+    !thread.hasPendingApprovals &&
+    !thread.hasPendingUserInput &&
+    thread.pendingSubagentRequest == null &&
+    !(thread.interactionMode === "plan" && thread.hasActionableProposedPlan)
+  );
 }
 
 /** Like `isThreadWorking`, but a pending guest request does not pause the run itself. */

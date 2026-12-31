@@ -14,6 +14,10 @@ On web and desktop, `F6` and `Shift+F6` cycle workspace or Settings areas. Add `
 
 In the command palette on web and desktop, `mod+c` copies the highlighted thread link and closes the palette. If you select any search text, `mod+c` copies just that text and leaves the palette open.
 
+With reply text selected, `mod+alt+c` (`chat.askInSideChat`), and `mod+shift+s` once `thread.settle` uses another key, opens a side chat quoting it.
+
+`mod+shift+r` (`chat.readFromHere`) reads a reply aloud from the selected text, or from the word closest to the mouse. Press it again to read from somewhere else and `Escape` to stop. In the desktop app, `F5` reloads the window.
+
 Set **Settings → Chat → Send shortcut** for Enter. Shift+Enter inserts a newline. See [queueing and steering](./composer.md#send-while-the-agent-is-working).
 
 ## Hardware keyboards on iPad and Android

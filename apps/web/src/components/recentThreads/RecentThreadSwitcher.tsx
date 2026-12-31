@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
@@ -122,7 +123,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const openableKeys = () => {
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
-      .filter((t) => t.archivedAt === null);
+      .filter((t) => t.archivedAt === null && isVisibleThread(t));
     const moved = movedThreadCopyKeys(active);
     const { draftThreadsByThreadKey, draftsByThreadKey } = useComposerDraftStore.getState();
     return new Set([
