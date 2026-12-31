@@ -36,6 +36,7 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -191,10 +192,12 @@ export function useThreadActionMenu(input: {
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
+        isTabPinned: isThreadTabPinned(threadRef),
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isSnoozed:
+          supports.snooze && thread.archivedAt == null && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: thread.archivedAt == null && canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
@@ -326,6 +329,12 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "pin-tab":
+          pinThreadTab(threadRef);
+          return;
+        case "unpin-tab":
+          unpinThreadTab(threadRef);
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>

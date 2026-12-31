@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -1043,7 +1044,10 @@ function OpenCommandPaletteDialog(props: {
     const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
     const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) =>
+        isVisibleThread(thread) &&
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(
@@ -2412,7 +2416,7 @@ function OpenCommandPaletteDialog(props: {
       }
       const latestThread = getLatestThreadForProject(
         filterSearchableThreads(readVisibleThreadShells()).filter(
-          (thread) => thread.environmentId === existing.environmentId,
+          (thread) => isVisibleThread(thread) && thread.environmentId === existing.environmentId,
         ),
         existing.id,
         clientSettings.sidebarThreadSortOrder,

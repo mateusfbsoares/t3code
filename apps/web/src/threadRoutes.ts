@@ -76,9 +76,8 @@ export function resolveThreadRouteRenderState(input: {
   if (projection === null) {
     return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
   }
-  return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
-    ? "missing"
-    : "ready";
+  // An archived thread is in no list but still opens, read-only until it is unarchived.
+  return projection.thread.deletedAt !== null ? "missing" : "ready";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {

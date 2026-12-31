@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import appCss from "../index.css?inline";
 import {
   createMemoryHistory,
@@ -28,7 +29,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
 
-import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal, type Screen } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
@@ -91,7 +92,7 @@ vi.mock("../commandPaletteBus", () => ({
   isCommandPaletteOpen: () => false,
 }));
 vi.mock("./sidebar/SidebarChrome", () => ({
-  SidebarChromeHeader: () => null,
+  SidebarChromeHeader: ({ actions }: { actions?: ReactNode }) => actions ?? null,
   SidebarChromeFooter: () => null,
 }));
 
@@ -107,6 +108,12 @@ function project(id: string): Project {
     updatedAt: "2026-01-01T00:00:00.000Z",
     scripts: [],
   };
+}
+
+/** Opens a tab of the thread list. The choice is saved, so disposing returns to the inbox. */
+async function openSidebarTab(screen: Screen, tab: "working" | "snoozed" | "settled") {
+  await screen.getByTestId(`sidebar-tab-${tab}`).click();
+  return { [Symbol.dispose]: () => window.localStorage.removeItem("t3code:sidebar:tab") };
 }
 
 describe("sidebar header new thread", () => {
@@ -761,6 +768,7 @@ describe("sidebar render isolation", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
+    await screen.getByRole("button", { name: "Search threads" }).click();
     using _timers = fakeTimers();
     const search = screen.getByRole("combobox", { name: "Search threads" });
     await userEvent.fill(search, "Threa");
@@ -1038,14 +1046,9 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    using _tab = await openSidebarTab(screen, "settled");
     const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+      screen.container.querySelectorAll("[data-thread-item] [data-sidebar-row]").length;
     const retryButton = screen.getByRole("button", {
       name: "Could not load older threads. Retry",
       exact: true,
@@ -1094,14 +1097,9 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
-    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    using _tab = await openSidebarTab(screen, "settled");
     const settledRows = () =>
-      screen.container.querySelectorAll(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      ).length;
+      screen.container.querySelectorAll("[data-thread-item] [data-sidebar-row]").length;
     const more = () =>
       screen.container.querySelector<HTMLButtonElement>('[data-sidebar-row="settled:more"]')!;
     await expect.poll(() => more()).not.toBeNull();
@@ -1134,18 +1132,10 @@ describe("sidebar settled placement", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = () =>
-      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
-    await expect.poll(shelf).not.toBeNull();
-    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    using _tab = await openSidebarTab(screen, "settled");
 
     await expect
-      .poll(
-        () =>
-          screen.container.querySelectorAll(
-            '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-          ).length,
-      )
+      .poll(() => screen.container.querySelectorAll("[data-thread-item] [data-sidebar-row]").length)
       .toBe(1);
   });
 
@@ -1176,14 +1166,9 @@ describe("sidebar settled placement", () => {
     await using _restore = {
       [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
     };
-    const shelf = () =>
-      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
-    await expect.poll(shelf).not.toBeNull();
-    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    using _tab = await openSidebarTab(screen, "settled");
     const settledRow = () =>
-      screen.container.querySelector<HTMLElement>(
-        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
-      );
+      screen.container.querySelector<HTMLElement>("[data-thread-item] [data-sidebar-row]");
     await expect.poll(settledRow).not.toBeNull();
 
     expect(settledRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
@@ -1415,7 +1400,12 @@ describe("sidebar thread card layout", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: layout });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: layout,
+      // Lists the working card in the inbox, beside the others.
+      sidebarWorkingShelfEnabled: false,
+    });
     const shortProject = project("web");
     const longName = "a-project-name-long-enough-to-crowd-any-line-it-is-placed-on";
     const remoteId = EnvironmentId.make("remote");
@@ -1512,8 +1502,6 @@ describe("sidebar thread card layout", () => {
         </div>
       </SidebarProvider>,
     );
-    const working = screen.getByRole("button", { name: "Working 1" });
-    if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
     }
@@ -1679,10 +1667,7 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
-    if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
-      await userEvent.click(workingToggle);
-    }
+    using _tab = await openSidebarTab(screen, "working");
 
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
     await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
@@ -1705,7 +1690,7 @@ describe("sidebar thread group collapse", () => {
   // regression: #51884 toggling a group in Snoozed collapsed the same group in Active above it
   it("expands a group in Snoozed without collapsing it in Active", async () => {
     using stack = new DisposableStack();
-    for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
+    for (const key of ["t3code:sidebar:collapsed-groups"]) {
       const previous = window.localStorage.getItem(key);
       stack.defer(() =>
         previous === null
@@ -1714,7 +1699,6 @@ describe("sidebar thread group collapse", () => {
       );
     }
     window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
 
     const proj = project("t3code");
     const group = { id: "shared-group", name: "Shared Group" };
@@ -1761,21 +1745,22 @@ describe("sidebar thread group collapse", () => {
       screen.container.querySelector<HTMLButtonElement>(
         `button[data-sidebar-row="group:${section}:shared-group"]`,
       )!;
+    using _tab = await openSidebarTab(screen, "snoozed");
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
-    expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+    await screen.getByTestId("sidebar-tab-inbox").click();
+    await expect.element(heading("active")).toHaveAttribute("aria-expanded", "true");
 
-    // A bulk delete must spare selected rows the heading hides.
+    // A bulk delete must spare selected rows the list hides, here behind another tab.
     const selection = useThreadSelectionStore.getState();
     stack.defer(() => selection.clearSelection());
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
-    for (const id of ["active-1", "snoozed-1"]) {
-      await userEvent.click(screen.getByText(id, { exact: true }), { modifiers: [modifier] });
-    }
+    await userEvent.click(screen.getByText("active-1", { exact: true }), { modifiers: [modifier] });
+    await screen.getByTestId("sidebar-tab-snoozed").click();
+    await userEvent.click(screen.getByText("snoozed-1", { exact: true }), { modifiers: [modifier] });
     expect(useThreadSelectionStore.getState().selectedThreadKeys.size).toBe(2);
-    await userEvent.click(heading("snoozed"));
-    await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "false");
+    await screen.getByTestId("sidebar-tab-inbox").click();
     await userEvent.click(screen.getByText("active-1", { exact: true }), { button: "right" });
     await expect.element(page.getByText("Delete (1)", { exact: true })).toBeVisible();
     await userEvent.keyboard("{Escape}");
@@ -1783,6 +1768,47 @@ describe("sidebar thread group collapse", () => {
 });
 
 describe("sidebar thread group rows", () => {
+  it("keeps placeholder-only groups and counts only visible threads", async () => {
+    const proj = project("active");
+    const group = { id: "mixed-group", name: "Mixed group" };
+    const emptyGroup = { id: "placeholder-group", name: "Placeholder group" };
+    const thread = (id: string, title: string, threadGroup?: typeof group) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        projectId: proj.id,
+        id: ThreadId.make(id),
+        title,
+        ...(threadGroup ? { group: threadGroup } : {}),
+      });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread("emoji-placeholder", "📌", group),
+      thread("text-placeholder", "Pin", emptyGroup),
+      thread("loose-placeholder", "pin"),
+      thread("real-thread", "Pin troubleshooting", group),
+    ]);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect
+      .element(screen.getByTestId("sidebar-tab-inbox"))
+      .toHaveAttribute("aria-label", "Inbox 1");
+    const heading = (id: string) =>
+      screen.container.querySelector<HTMLButtonElement>(
+        `button[data-sidebar-row="group:active:${id}"]`,
+      )?.textContent;
+    await expect.poll(() => heading(group.id)).toMatch(/1$/);
+    await expect.poll(() => heading(emptyGroup.id)).toMatch(/0$/);
+    await expect.element(screen.getByText("Pin troubleshooting", { exact: true })).toBeVisible();
+    for (const title of ["📌", "Pin", "pin"]) {
+      await expect.element(screen.getByText(title, { exact: true })).not.toBeInTheDocument();
+    }
+  });
+
   // regression: #62559 grouped rows drew the project icon after the layout hid it
   it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
