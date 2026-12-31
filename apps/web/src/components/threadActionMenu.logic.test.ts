@@ -82,6 +82,26 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "continue-elsewhere")?.disabled).toBe(true);
   });
+
+  it("offers Resume generated title only for manually renamed threads", () => {
+    const withoutManual = buildSidebarThreadMenuItems({ ...baseState, confirmsDelete: true });
+    expect(withoutManual.some((item) => item.id === "use-generated-title")).toBe(false);
+
+    const sidebarWithManual = buildSidebarThreadMenuItems({
+      ...baseState,
+      hasManualTitle: true,
+      confirmsDelete: true,
+    });
+    const sidebarIds = sidebarWithManual.map((item) => item.id);
+    expect(sidebarIds.indexOf("use-generated-title")).toBe(sidebarIds.indexOf("rename") + 1);
+
+    const headerWithManual = buildThreadActionMenuItems({
+      ...baseState,
+      hasManualTitle: true,
+    });
+    const headerIds = headerWithManual.map((item) => item.id);
+    expect(headerIds.indexOf("use-generated-title")).toBe(headerIds.indexOf("rename") + 1);
+  });
 });
 
 describe("buildSidebarThreadMenuItems", () => {

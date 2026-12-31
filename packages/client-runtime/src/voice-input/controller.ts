@@ -418,6 +418,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private recoveryTranscriptTransform: ((transcript: string) => string) | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -432,8 +433,30 @@ export class VoiceInputController {
     return this.state;
   }
 
-  async start(): Promise<void> {
+  /** The failed recording is still in memory, so the next start transcribes it again. */
+  get holdsFailedRecording(): boolean {
+    return this.retryRecording !== null;
+  }
+
+  start(): Promise<void> {
+    return this.begin(null);
+  }
+
+  /** Finishes a recording that was saved earlier, as if it had just been stopped. Takes over `uri`. */
+  recover(uri: string, transformTranscript?: (transcript: string) => string): Promise<void> {
+    return this.begin(uri, transformTranscript ?? null);
+  }
+
+  private async begin(
+    savedUri: string | null,
+    transformTranscript: ((transcript: string) => string) | null = null,
+  ): Promise<void> {
     if (this.state.phase !== "idle" && this.state.phase !== "error") return;
+    if (savedUri) {
+      this.retryRecording = null;
+      this.deleteOwnedRecordings();
+      this.rememberRecordingUri(savedUri);
+    }
     const initiatingDraft = this.dependencies.readDraft();
     if (!initiatingDraft) {
       this.setError(msg("This draft is no longer available."), "retry", "draft-unavailable");
@@ -487,16 +510,18 @@ export class VoiceInputController {
         return;
       }
 
-      const permission = await this.dependencies.requestPermission();
-      if (!this.isCurrent(operationToken)) return;
-      if (this.dependencies.canStart?.() === false) return this.cancel();
-      if (!permission.granted) {
-        this.setError(
-          msg("Microphone access is required for voice input."),
-          permission.canAskAgain ? "retry" : "settings",
-          "microphone-blocked",
-        );
-        return;
+      if (!savedUri) {
+        const permission = await this.dependencies.requestPermission();
+        if (!this.isCurrent(operationToken)) return;
+        if (this.dependencies.canStart?.() === false) return this.cancel();
+        if (!permission.granted) {
+          this.setError(
+            msg("Microphone access is required for voice input."),
+            permission.canAskAgain ? "retry" : "settings",
+            "microphone-blocked",
+          );
+          return;
+        }
       }
 
       try {
@@ -509,6 +534,16 @@ export class VoiceInputController {
         return;
       }
       if (!this.isCurrent(operationToken)) return;
+
+      if (savedUri) {
+        this.recordingUri = savedUri;
+        this.capturedDraft = initiatingDraft;
+        this.recoveryTranscriptTransform = transformTranscript;
+        // Releasing the capture that never ran tells the transcriber not to wait for live audio.
+        this.recordingConfigured = true;
+        await this.finishRecording(true, savedUri);
+        return;
+      }
 
       await this.dependencies.configureRecording();
       this.recordingConfigured = true;
@@ -784,6 +819,10 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      if (this.recoveryTranscriptTransform && transcript.trim().length > 0) {
+        transcript = this.recoveryTranscriptTransform(transcript);
+      }
+
       const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
       if (pendingInput) {
         await pendingInput;
@@ -862,6 +901,7 @@ export class VoiceInputController {
     this.transcriptionAbortController = null;
     this.postProcessingAbortController = null;
     this.skipPostProcessingRequested = false;
+    this.recoveryTranscriptTransform = null;
   }
 
   private deleteOwnedRecordings(): void {
