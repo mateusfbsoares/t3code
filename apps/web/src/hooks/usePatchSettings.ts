@@ -5,10 +5,13 @@ const PATCH_SETTINGS_CHANGE_EVENT = "t3code:patch_settings_change";
 
 export interface PatchSettings {
   readonly showPreviousThreadTitles: boolean;
+  /** Sidebar and provider hover previews open only while Ctrl is held. */
+  readonly hoverPreviewsNeedCtrl: boolean;
 }
 
 export const DEFAULT_PATCH_SETTINGS: PatchSettings = {
   showPreviousThreadTitles: true,
+  hoverPreviewsNeedCtrl: true,
 };
 
 let cachedRaw: string | null | undefined;
@@ -25,6 +28,10 @@ function parsePatchSettings(raw: string | null): PatchSettings {
         typeof record.showPreviousThreadTitles === "boolean"
           ? record.showPreviousThreadTitles
           : DEFAULT_PATCH_SETTINGS.showPreviousThreadTitles,
+      hoverPreviewsNeedCtrl:
+        typeof record.hoverPreviewsNeedCtrl === "boolean"
+          ? record.hoverPreviewsNeedCtrl
+          : DEFAULT_PATCH_SETTINGS.hoverPreviewsNeedCtrl,
     };
   } catch {
     return DEFAULT_PATCH_SETTINGS;

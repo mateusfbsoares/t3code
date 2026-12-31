@@ -1,10 +1,11 @@
 import type * as Context from "effect/Context";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import "~/components/ChatView";
-import { resetPatchSettings, updatePatchSettings } from "~/hooks/usePatchSettings";
+import { resetPatchSettings } from "~/hooks/usePatchSettings";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -22,33 +23,64 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("../sidebar/threadSummaryStore"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  useThreadTitleHistory: (_environmentId, threadId) =>
-    threadId === "hover-current" ? ["Earlier hover title", "Original hover title"] : [],
-}));
-
 afterEach(() => {
   resetPatchSettings();
 });
 
-it("toggles previous titles from Settings > Patches", async () => {
+it("shows sidebar previews only while Ctrl is held, until turned off in Settings > Patches", async () => {
+  resetPatchSettings();
   await page.viewport(1400, 900);
   const open = threadWithHistory("hover-current", 1);
-  using _environment = installFakeEnvironment([open], { acceptCommands: true });
+  const hovered = threadWithHistory("hover-preview", 2);
+  using _environment = installFakeEnvironment([open, hovered], { acceptCommands: true });
   await using app = await openApp("/settings/patches");
+  const ctrlSwitch = page.getByRole("switch", { name: "Hold Ctrl for hover previews" });
+  await expect.element(ctrlSwitch).toBeChecked();
 
-  const previousTitlesSwitch = page.getByRole("switch", { name: "Previous thread titles" });
-  await expect.element(previousTitlesSwitch).toBeChecked();
+  await app.router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: open.id },
+  });
+  const title = page.getByRole("button", { name: `Thread actions for ${open.title}` });
+  await title.hover();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
 
-  // Disable previous thread titles via the Patches settings page.
-  await previousTitlesSwitch.click();
-  await expect.element(previousTitlesSwitch).not.toBeChecked();
+  const hoveredKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, hovered.id));
+  const row = page.elementLocator(
+    await vi.waitFor(() => {
+      const target = document.querySelector<HTMLElement>(
+        `[role="button"][data-sidebar-row="${hoveredKey}"]`,
+      );
+      expect(target).not.toBeNull();
+      return target!;
+    }),
+  );
+  const preview = page.getByTestId("sidebar-thread-hover-preview");
+  await row.hover();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect.element(preview).not.toBeInTheDocument();
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
 
-  await app.router.navigate({ to: "/$environmentId/$threadId", params: { environmentId: ENVIRONMENT_ID, threadId: open.id } });
-  const headerTitle = page.getByRole("button", { name: `Thread actions for ${open.title}` });
-  await headerTitle.hover();
-  await expect.element(page.getByText("Earlier hover title")).not.toBeInTheDocument();
-  updatePatchSettings({ showPreviousThreadTitles: true });
-  await expect.element(page.getByText("Earlier hover title")).toBeVisible();
+  await userEvent.keyboard("{Control>}");
+  await expect.element(preview).toBeVisible();
+  await userEvent.keyboard("{/Control}");
+  await expect.element(preview).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}");
+  await expect.element(preview).toBeVisible();
+
+  // Letting go inside the preview keeps it, so it can be read and typed in.
+  await preview.getByTestId("composer-editor").hover();
+  await userEvent.keyboard("{/Control}");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await expect.element(preview).toBeVisible();
+
+  const pathname = app.router.state.location.pathname;
+  await userEvent.keyboard("{Escape}");
+  await expect.element(preview).not.toBeInTheDocument();
+  expect(app.router.state.location.pathname).toBe(pathname);
+
+  await app.router.navigate({ to: "/settings/patches" });
+  await ctrlSwitch.click();
+  await expect.element(ctrlSwitch).not.toBeChecked();
 });

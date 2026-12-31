@@ -19,6 +19,11 @@ declare module "vite-plus/test/browser" {
 // Setup runs before those imports.
 localStorage.clear();
 sessionStorage.clear();
+// Tests hover without Ctrl; the ones about holding it turn this back on.
+localStorage.setItem(
+  "t3code:patch-settings:v1",
+  JSON.stringify({ hoverPreviewsNeedCtrl: false }),
+);
 await Promise.all(
   (await indexedDB.databases()).map(
     ({ name }) =>

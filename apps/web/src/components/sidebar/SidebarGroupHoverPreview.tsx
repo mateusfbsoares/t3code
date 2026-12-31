@@ -2,6 +2,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { useGT } from "gt-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 
+import { useHoverPreviewGate } from "~/lib/hoverModals";
 import { textDirection } from "~/textDirection";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { closeSidebarThreadHoverPreview } from "./SidebarThreadHoverPreview";
@@ -44,8 +45,10 @@ export function SidebarGroupHoverPreview({
   const [hovered, setHovered] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [threadPreviewOpen, setThreadPreviewOpen] = useState(false);
-  const open =
-    !suppressed && previewThreads.length > 0 && (hovered || modelPickerOpen || threadPreviewOpen);
+  const pinned = modelPickerOpen || threadPreviewOpen;
+  const open = !suppressed && previewThreads.length > 0 && (hovered || pinned);
+  const gate = useHoverPreviewGate(open);
+  const shown = open && (gate.allowed || pinned);
   const close = () => {
     closeSidebarThreadHoverPreview();
     setHovered(false);
@@ -56,6 +59,7 @@ export function SidebarGroupHoverPreview({
   return (
     <PreviewCard
       open={open}
+      onDismiss={close}
       onOpenChange={(next, details) => {
         // A thread dragged across the heading must not open a popup over the drop targets.
         if (next && "buttons" in details.event && details.event.buttons !== 0) return;
@@ -72,10 +76,15 @@ export function SidebarGroupHoverPreview({
         {children}
       </PreviewCardTrigger>
       <PreviewCardPopup
+        shown={shown}
         side="right"
         align="start"
         sideOffset={8}
-        onPointerEnter={() => setHovered(true)}
+        onPointerEnter={() => {
+          setHovered(true);
+          gate.onPopupEnter();
+        }}
+        onPointerLeave={gate.onPopupLeave}
         // The popup is a React child of the heading, whose drag, menu and click handlers skip it.
         onClick={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
@@ -90,7 +99,7 @@ export function SidebarGroupHoverPreview({
             <span className="tabular-nums">{previewThreads.length}</span>
           </p>
           <ul aria-label={gt`Threads in ${{ name }}`} data-testid="sidebar-group-preview">
-            {open &&
+            {shown &&
               previewThreads.map((thread) => (
                 <li key={`${thread.environmentId}:${thread.id}`}>
                   <PreviewThread
