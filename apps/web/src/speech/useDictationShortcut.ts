@@ -32,6 +32,12 @@ type SpeechActions = {
   cancel(): void;
 };
 
+/** A press whose recording belongs to an editor that is still opening. */
+export type DictationHandover = Pick<HoldPress, "starting" | "recording"> & {
+  /** Records in the editor that opened. Only the first call counts. */
+  accept(speech: Pick<SpeechActions, "start" | "bindRecording">): void;
+};
+
 export type DictationKeyHandlers = {
   keydown(event: KeyboardEvent): void;
   keyup(event: KeyboardEvent): void;
@@ -49,17 +55,26 @@ type ShortcutInput = {
   previewFocus?: boolean;
   /** When set, the chord targets this editor only while it has focus. */
   targetRef?: RefObject<HTMLElement | null>;
+  /** Reply text highlighted in this editor's thread. A new dictation comments on it. */
+  citableSelection?: {
+    exists: () => boolean;
+    /** Opens a comment that takes the dictation over; false records in this editor instead. */
+    cite: (dictation: DictationHandover) => boolean;
+  };
+  /** A press made elsewhere for this editor, which records as soon as it can. */
+  handedOver?: DictationHandover | undefined;
   /** An editor outside this document reports whether it holds the keyboard. */
   ownsFocus?: () => boolean;
   /** Receives handlers that replay keys an outside editor relayed, as if typed here. */
   subscribeKeys?: (handlers: DictationKeyHandlers) => () => void;
 };
 
-// Several editors can bind the chord; the busy one, then the focused one, then the untargeted one wins.
+// Several editors can bind the chord; the busy one, then the one whose thread has
+// text highlighted, then the focused one, then the untargeted one wins.
 type ShortcutTargets = Map<symbol, () => ShortcutInput>;
 const targetsByWindow = new WeakMap<Window, ShortcutTargets>();
 
-function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
+function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window, event: KeyboardEvent) {
   const entries = [...targets];
   const busy = entries.find(([, read]) => {
     const phase = read().speech.state.phase;
@@ -68,6 +83,10 @@ function ownsShortcut(targets: ShortcutTargets, id: symbol, view: Window) {
   if (busy) return busy[0] === id;
   const focused =
     entries.find(([, read]) => read().ownsFocus?.()) ??
+    // Escape never starts a dictation, so a highlight must not change who handles it.
+    (event.key === "Escape"
+      ? undefined
+      : entries.find(([, read]) => !read().disabled && read().citableSelection?.exists())) ??
     entries.find(([, read]) => read().targetRef?.current?.contains(view.document.activeElement));
   if (focused) return focused[0] === id;
   return entries.find(([, read]) => !read().targetRef && !read().ownsFocus)?.[0] === id;
@@ -141,6 +160,28 @@ type HoldPress = {
   recording: ReturnType<SpeechActions["bindRecording"]>;
 };
 
+function handOverDictation(): DictationHandover {
+  const { promise: starting, resolve } = Promise.withResolvers<void>();
+  let recording: HoldPress["recording"] | null = null;
+  let settled = false;
+  return {
+    starting,
+    recording: {
+      stop: () => recording?.stop() ?? Promise.resolve(),
+      cancel: () => {
+        settled = true;
+        recording?.cancel();
+      },
+    },
+    accept: (speech) => {
+      if (settled) return;
+      settled = true;
+      resolve(speech.start());
+      recording = speech.bindRecording();
+    },
+  };
+}
+
 // The held chord outlives the editor that started it: switching threads can unmount that editor.
 let held: HoldPress | null = null;
 let holdGeneration = 0;
@@ -207,7 +248,7 @@ export function useDictationShortcut(input: ShortcutInput) {
       composingIn = null;
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!ownsShortcut(targets, id.current, view)) return;
+      if (!ownsShortcut(targets, id.current, view, event)) return;
       if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
       if (
@@ -266,6 +307,10 @@ export function useDictationShortcut(input: ShortcutInput) {
         void speech.stop();
         return;
       }
+      const handover = handOverDictation();
+      const { starting, recording } = current.current.citableSelection?.cite(handover)
+        ? handover
+        : { starting: speech.start(), recording: speech.bindRecording() };
       beginHold({
         view,
         generation: holdGeneration,
@@ -273,8 +318,8 @@ export function useDictationShortcut(input: ShortcutInput) {
         modifiers: ["Alt", "Control", "Meta", "Shift"].filter((key) => event.getModifierState(key)),
         startedAt: performance.now(),
         mode,
-        starting: speech.start(),
-        recording: speech.bindRecording(),
+        starting,
+        recording,
       });
     };
     const relay = (event: KeyboardEvent) => {
@@ -297,6 +342,13 @@ export function useDictationShortcut(input: ShortcutInput) {
       view.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode, subscribeKeys, view]);
+
+  const { handedOver, speech, disabled } = input;
+  const { available, start, bindRecording } = speech;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers a press made before this editor mounted, once the microphone's destination is known
+  useEffect(() => {
+    if (available && !disabled) handedOver?.accept({ start, bindRecording });
+  }, [available, bindRecording, disabled, handedOver, start]);
 
   return shortcutLabelForCommand(input.keybindings, "composer.dictation", {
     context: { terminalFocus: false, terminalOpen: input.terminalOpen },

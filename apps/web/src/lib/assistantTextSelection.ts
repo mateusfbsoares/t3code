@@ -3,6 +3,7 @@ import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { readHtmlRenderSelection } from "@t3tools/shared/htmlRender";
 import { MARKDOWN_CHROME_SELECTOR, mathWrapperOf } from "@t3tools/shared/markdownClipboard";
 import type { MouseEvent } from "react";
+import type { DictationHandover } from "~/speech/useDictationShortcut";
 
 export {
   createAssistantTextSelector,
@@ -25,6 +26,8 @@ export type AssistantCitationSourceAnchor = {
   viewport: HTMLElement;
   /** Where Cite was clicked, relative to `source`. */
   clickedAt?: { x: number; y: number };
+  /** The dictation shortcut cited it, so the comment starts recording. */
+  dictation?: DictationHandover;
 };
 
 /** Undefined for the full-screen preview, which is outside the timeline and closes on Cite. */
