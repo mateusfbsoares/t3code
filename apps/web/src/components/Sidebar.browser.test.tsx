@@ -116,55 +116,6 @@ async function openSidebarTab(screen: Screen, tab: "working" | "snoozed" | "sett
   return { [Symbol.dispose]: () => window.localStorage.removeItem("t3code:sidebar:tab") };
 }
 
-describe("sidebar header new thread", () => {
-  it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
-    });
-    const projects = [project("active"), project("idle")].slice(0, scenario.count);
-    const currentProjectRef = {
-      environmentId: projects[0]!.environmentId,
-      projectId: projects[0]!.id,
-    };
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useProjects).mockReturnValue(projects);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: currentProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-    vi.mocked(openCommandPalette).mockClear();
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
-      modifiers: scenario.shift ? ["Shift"] : [],
-    });
-
-    if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
-    }
-  });
-});
-
 it("hides and restores an environment's threads and drafts from the project picker", async () => {
   using stack = new DisposableStack();
   const style = document.createElement("style");
@@ -747,67 +698,6 @@ describe("sidebar render isolation", () => {
       input: { threadId: settledThread.id },
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
-  });
-
-  it("only re-renders the search results whose highlight changes", async () => {
-    // Keep visibility subscriptions fixed while counting highlight-driven renders.
-    using _observer = stubGlobal("IntersectionObserver", undefined);
-    using stack = new DisposableStack();
-    const activeProject = project("active");
-    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
-    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    stack.defer(() => {
-      vi.mocked(useNowMinute).mockReset();
-      vi.mocked(useProjects).mockReset();
-      vi.mocked(useQuietThreadShells).mockReset();
-    });
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
-    await screen.getByRole("button", { name: "Search threads" }).click();
-    using _timers = fakeTimers();
-    const search = screen.getByRole("combobox", { name: "Search threads" });
-    await userEvent.fill(search, "Threa");
-    const results = screen
-      .getByRole("listbox", { name: "Thread search results" })
-      .getByRole("option");
-    await expect.element(results).toHaveLength(6);
-    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
-    // The message search debounce renders the sidebar once; polling assertions advance fake
-    // timers, so finish it before counting.
-    vi.advanceTimersByTime(1_000);
-    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
-    const rendersOfUntouched = () =>
-      vi
-        .mocked(useThreadRunningTerminalIds)
-        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
-
-    vi.mocked(useThreadRunningTerminalIds).mockClear();
-    await userEvent.keyboard("{ArrowDown}");
-    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
-    // The first move renders the sidebar once, to lock the message order.
-    vi.mocked(useQuietThreadShells).mockClear();
-    await userEvent.hover(results.nth(2));
-    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
-    expect(
-      rendersOfUntouched(),
-      "redundant search result renders while the highlight moved between other rows",
-    ).toBe(0);
-
-    await userEvent.keyboard("{ArrowDown}");
-    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
-    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
-      0,
-    );
-
-    vi.mocked(useThreadRunningTerminalIds).mockClear();
-    await userEvent.fill(search, "Thread");
-    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
-    expect(rendersOfUntouched(), "redundant search result renders while typing").toBe(0);
   });
 });
 

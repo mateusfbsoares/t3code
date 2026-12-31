@@ -62,7 +62,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   actions,
 }: {
   isElectron: boolean;
-  /** Projects, search and new-thread buttons, shown below the brand. */
+  /** Projects and new-thread buttons, at the right end of the brand row. */
   actions?: ReactNode;
 }) {
   const stageLabel = useEnvironmentStageLabel();
@@ -81,7 +81,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   return (
     <div
       className={cn(
-        // Two rows on the left (brand + history, then thread actions); pinned tabs fill the right of both.
+        // Brand + history on the left, thread actions on the right; pinned tabs fill the space between.
         "relative grid shrink-0 grid-cols-[auto_minmax(0,1fr)] grid-rows-[var(--workspace-topbar-height)_auto] gap-x-2 pr-3 pb-1",
         isElectron && "drag-region",
       )}
@@ -113,7 +113,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       </div>
       {actions ? (
         <div
-          className="relative z-10 col-start-1 row-start-2 flex h-7 items-center ml-[calc(var(--workspace-titlebar-content-left)-0.375rem)] [-webkit-app-region:no-drag]"
+          className={cn(
+            "relative z-10 col-start-3 row-start-1 flex items-center gap-0.5 self-center [-webkit-app-region:no-drag]",
+            // As bright as the history arrows on the same backdrop.
+            onBackdrop && "[&_button]:text-white! [&_svg]:text-white!",
+          )}
           data-sidebar-thread-actions
         >
           {actions}
@@ -152,6 +156,8 @@ export function SidebarBrandWidthProbe({
       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
         <SidebarBrandMark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        {/* The projects and new-thread buttons. */}
+        <div className="w-15" />
         {hasThreadPopouts ? <div className="ml-1 w-11" /> : null}
       </div>
     </div>
