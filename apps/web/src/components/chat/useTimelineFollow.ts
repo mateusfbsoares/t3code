@@ -154,6 +154,7 @@ interface TimelineFollowInput {
   readonly loadOldestHistory?: ((signal: AbortSignal) => Promise<unknown> | undefined) | undefined;
   readonly composerTimelineInset: number;
   readonly routeThreadKey: string;
+  readonly restorePosition?: boolean;
   readonly activeThreadKey: string | null;
   readonly isServerThread: boolean;
   readonly detailLoaded: boolean;
@@ -220,6 +221,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     loadOldestHistory,
     composerTimelineInset,
     routeThreadKey,
+    restorePosition = true,
     activeThreadKey,
     isServerThread,
     detailLoaded,
@@ -232,13 +234,13 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   } = input;
   const [visitState, setVisit] = useState<TimelineFollowVisit>(() => ({
     threadKey: activeThreadKey,
-    followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+    followEnd: !restorePosition || readTimelinePosition(routeThreadKey)?.atEnd !== false,
   }));
   let visit = visitState;
   if (visit.threadKey !== activeThreadKey) {
     visit = {
       threadKey: activeThreadKey,
-      followEnd: readTimelinePosition(routeThreadKey)?.atEnd !== false,
+      followEnd: !restorePosition || readTimelinePosition(routeThreadKey)?.atEnd !== false,
     };
     setVisit(visit);
   }
