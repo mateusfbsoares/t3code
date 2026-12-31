@@ -1,3 +1,4 @@
+import { isVisibleThread } from "~/lib/threadPlaceholders";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -60,7 +61,7 @@ const threadLinkPickerThreadsAtomFamily = Atom.family((environmentId: Environmen
   Atom.make((get) => {
     const searchable = filterSearchableThreads(
       get(environmentThreadShells.visibleThreadShellsAtom),
-    ).filter((thread) => thread.archivedAt === null);
+    ).filter(isVisibleThread);
     const local = searchable
       .filter((thread) => thread.environmentId === environmentId)
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));

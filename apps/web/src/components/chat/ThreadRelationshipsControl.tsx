@@ -48,6 +48,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChevronDownIcon,
+  CircleCheckIcon,
   CornerLeftUpIcon,
   GitForkIcon,
   MessagesSquareIcon,
@@ -101,11 +102,11 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { readThreadSummaryTitle } from "../sidebar/threadSummaryStore";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
-  withoutConversationSurfaces,
 } from "../../rightPanelStore";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -191,12 +192,14 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
 
 function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly label: string | null;
+  readonly icon?: typeof BotIcon;
   readonly rows: ReadonlyArray<Row>;
   readonly expanded: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
+  const Icon = props.icon ?? BotIcon;
   const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
   const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
@@ -216,7 +219,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             else setUncontrolledExpanded(next);
           }}
         >
-          <BotIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+          <Icon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
           <span className={cn(THREAD_DETAILS_PANEL_LABEL_CLASS, "min-w-0 flex-1 truncate")}>
             {props.label}
           </span>
@@ -590,8 +593,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const subagentsOpen = useRightPanelStore((state) => {
-    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
-    const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
+    const panel = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
     return panel.isOpen && panel.activeSurfaceId === "subagents";
   });
   const toggleSubagents = () => {
@@ -841,6 +843,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
+  const settledSideChats = sideChats.filter(
+    ({ threadId }) => graph.nodes.get(threadId)?.thread?.settledOverride === "settled",
+  );
+  const openSideChats = sideChats.filter(
+    ({ threadId }) => graph.nodes.get(threadId)?.thread?.settledOverride !== "settled",
+  );
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
 
   if (!lineageVisible && !sideChatsVisible) {
@@ -995,8 +1003,13 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
+    const summarySideChatTitle =
+      node?.thread?.lineage.sideChat === true
+        ? readThreadSummaryTitle(props.environmentId, threadId)
+        : null;
     const threadTitle = relationshipThreadTitle({
       title:
+        summarySideChatTitle ??
         workflowGroup?.workflow.workflowName ??
         // Fresher than an archived snapshot's copy.
         (Object.hasOwn(resolvedThreadTitles, threadId)
@@ -1351,8 +1364,17 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
           <ThreadLineageGroup
             key={`${scopedThreadKey(ref)}:side-chats`}
             label={null}
-            rows={sideChats}
+            rows={openSideChats}
             expanded
+          >
+            {(visibleRows) => visibleRows.map(renderRelationshipRow)}
+          </ThreadLineageGroup>
+          <ThreadLineageGroup
+            key={`${scopedThreadKey(ref)}:settled-side-chats`}
+            label={gt`Settled`}
+            icon={CircleCheckIcon}
+            rows={settledSideChats}
+            expanded={false}
           >
             {(visibleRows) => visibleRows.map(renderRelationshipRow)}
           </ThreadLineageGroup>

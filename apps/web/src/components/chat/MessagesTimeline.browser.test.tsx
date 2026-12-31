@@ -62,6 +62,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 const environmentQuery = vi.hoisted(() => ({
@@ -1332,6 +1333,67 @@ describe("MessagesTimeline messages", () => {
     expect(getComputedStyle(actions).opacity).toBe("1");
   });
 
+  it("pages history in to reopen at the exact stored position, and stays at the end", async () => {
+    using _settings = openThreadsAtLastUserMessage();
+    const turns = (from: number, to: number) =>
+      Array.from({ length: to - from }, (_, offset) => [
+        message(`Stored question ${from + offset}`, {}, `stored-q-${from + offset}`),
+        message(
+          `Stored answer ${from + offset}\n\n`.repeat(12),
+          { role: "assistant" },
+          `stored-a-${from + offset}`,
+        ),
+      ]).flat();
+    const position = { rowId: "entry-stored-a-3", offsetWithinRow: 45, scrollOffset: 0 };
+    const props = baseProps();
+    rememberTimelinePosition(
+      props.routeThreadKey,
+      { ...position, atEnd: false, fromStorage: true },
+      false,
+    );
+    function Paged() {
+      const [first, setFirst] = useState(20);
+      return (
+        <MessagesTimeline
+          {...props}
+          liveFollowEnabled={false}
+          timelineEntries={turns(first, 30)}
+          historyControls={{
+            hasMoreHistory: first > 0,
+            loading: false,
+            error: null,
+            onLoadEarlier: () => setTimeout(() => setFirst((value) => Math.max(0, value - 10)), 50),
+          }}
+        />
+      );
+    }
+    await using screen = await renderElement(<Paged />);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-stored-a-3"]');
+      expect(row).not.toBeNull();
+      expect(
+        Math.abs(viewport.getBoundingClientRect().top - row!.getBoundingClientRect().top - 45),
+      ).toBeLessThanOrEqual(2);
+      expect(getComputedStyle(viewport).visibility).toBe("visible");
+    });
+
+    const atEnd = baseProps();
+    rememberTimelinePosition(
+      atEnd.routeThreadKey,
+      { ...position, atEnd: true, lastPromptRowId: "entry-stored-q-29", fromStorage: true },
+      false,
+    );
+    await using _second = await renderElement(
+      <MessagesTimeline {...atEnd} timelineEntries={[...turns(20, 30)]} />,
+    );
+    await vi.waitFor(() => {
+      const end = atEnd.listRef.current!.getScrollableNode()!;
+      expect(end.scrollTop).toBeGreaterThan(0);
+      expect(end.scrollHeight - end.clientHeight - end.scrollTop).toBeLessThanOrEqual(2);
+    });
+  });
+
   it("renders unsafe user HTML as inert source text", async () => {
     const source =
       '<script>globalThis.__t3Xss = 1</script><img src="x" onerror="globalThis.__t3Xss = 2">';
@@ -1712,6 +1774,189 @@ describe("MessagesTimeline citations", () => {
       </div>
     );
   }
+
+  function AnchoredTurnTimeline({
+    entries,
+    onFollow,
+  }: {
+    entries: Entry[];
+    onFollow: (follow: ReturnType<typeof useTimelineFollow>) => void;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const threadKey = staticProps.routeThreadKey;
+    const [anchor, setTimelineAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey, messageId: null });
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey: threadKey,
+      activeThreadKey: threadKey,
+      isServerThread: false,
+      detailLoaded: false,
+      conversationRows: [],
+      workRows: [],
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: anchor.messageId,
+      setTimelineAnchor,
+    });
+    onFollow(follow);
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          timelineEntries={entries}
+          anchorMessageId={anchor.messageId}
+          onAnchorReady={follow.onTimelineAnchorReadyStable}
+          onAnchorSizeChanged={follow.onTimelineAnchorSizeChangedStable}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+          onAnchorTurn={follow.anchorShownTurnStable}
+        />
+      </div>
+    );
+  }
+
+  async function renderAnchoredTurn() {
+    setup();
+    const history = Array.from({ length: 10 }, (_, index) => [
+      message(`Question ${index}`, {}, `anchor-user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `anchor-assistant-${index}`),
+    ]).flat();
+    const prompt = message("New prompt", {}, "anchor-prompt");
+    const reply = (paragraphs: number) =>
+      message(
+        Array.from({ length: paragraphs }, (_, index) => `Paragraph ${index}`).join("\n\n"),
+        { role: "assistant" },
+        "anchor-reply",
+      );
+    let follow!: ReturnType<typeof useTimelineFollow>;
+    const element = (entries: Entry[]) => (
+      <AnchoredTurnTimeline
+        entries={entries}
+        onFollow={(value) => {
+          follow = value;
+        }}
+      />
+    );
+    const screen = await renderElement(element(history));
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 700));
+    const promptTop = () => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-anchor-prompt"]');
+      return row
+        ? Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : null;
+    };
+    const show = async (...entries: Entry[]) => {
+      await screen.rerender(element([...history, prompt, ...entries]));
+      await settle();
+      return promptTop();
+    };
+    await act(async () => follow.anchorNewTurn("thread", MessageId.make("anchor-prompt")));
+    const anchoredTop = await show();
+    expect(anchoredTop).not.toBeNull();
+    return {
+      screen,
+      viewport,
+      show,
+      reply,
+      settle,
+      promptTop,
+      anchoredTop,
+      currentFollow: () => follow,
+    };
+  }
+
+  it("keeps an anchored prompt in place when the reply collapses and grows again", async () => {
+    const { screen, viewport, show, reply, settle, promptTop, anchoredTop, currentFollow } =
+      await renderAnchoredTurn();
+    await using _screen = screen;
+    expect(await show(reply(30))).toBe(anchoredTop);
+    expect(await show(reply(1))).toBe(anchoredTop);
+    expect(await show(reply(30))).toBe(anchoredTop);
+
+    await userEvent.wheel(viewport, { delta: { y: -100 } });
+    await settle();
+    const readerTop = promptTop();
+    expect(readerTop).toBeGreaterThan(anchoredTop!);
+    expect(await show(reply(40))).toBe(readerTop);
+
+    await act(async () => currentFollow().scrollToEnd());
+    await settle();
+    expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThanOrEqual(
+      2,
+    );
+    expect(currentFollow().timelineLiveFollowEnabled).toBe(true);
+  });
+
+  it("pins the latest prompt from anywhere, then steps back from a prompt already on top", async () => {
+    const { screen, viewport, show, reply, settle, promptTop, anchoredTop, currentFollow } =
+      await renderAnchoredTurn();
+    await using _screen = screen;
+    await show(reply(30));
+    await userEvent.wheel(viewport, { delta: { y: -100 } });
+    await settle();
+    // Last turn pins the prompt again, from above, from below and from the followed end.
+    const lastTurn = async () => {
+      await act(async () => screen.button("Last turn").click());
+      await settle();
+      return promptTop();
+    };
+    expect(await lastTurn()).toBe(anchoredTop);
+    await userEvent.wheel(viewport, { delta: { y: 400 } });
+    await settle();
+    expect(promptTop()).not.toBe(anchoredTop);
+    expect(await lastTurn()).toBe(anchoredTop);
+    await act(async () => currentFollow().scrollToEnd());
+    await settle();
+    expect(await lastTurn()).toBe(anchoredTop);
+    expect(await show(reply(1))).toBe(anchoredTop);
+    expect(await show(reply(40))).toBe(anchoredTop);
+
+    // The narrow test lane covers the button, so send it the events of a real click.
+    const press = () =>
+      act(async () => {
+        const button = screen.button("Last turn");
+        button.dispatchEvent(
+          new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
+        );
+        button.click();
+      });
+    // With a prompt already on top, each click steps one further back, even mid-scroll.
+    const topOf = (id: string) => {
+      const row = screen.container.querySelector(`[data-timeline-row-id="entry-${id}"]`);
+      return row
+        ? Math.round(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top)
+        : null;
+    };
+    await press();
+    await settle();
+    expect(topOf("anchor-user-9")).toBe(anchoredTop);
+    await press();
+    await press();
+    await settle();
+    expect(topOf("anchor-user-7")).toBe(anchoredTop);
+    // Scrolling away starts over from the latest prompt, also when its reply is short.
+    await userEvent.wheel(viewport, { delta: { y: 300 } });
+    await settle();
+    await show(reply(1));
+    await press();
+    await settle();
+    expect(promptTop()).toBe(anchoredTop);
+    await press();
+    await settle();
+    expect(topOf("anchor-user-9")).toBe(anchoredTop);
+    await show(reply(40));
+  });
 
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
@@ -2327,6 +2572,40 @@ describe("MessagesTimeline attachments", () => {
           expect.objectContaining({ name: "Photo.jpg" }),
           expect.objectContaining({ name: "Photo.jfif", mimeType: "image/jpeg" }),
         ],
+      }),
+    );
+  });
+
+  it("opens a clicked file quote at its page with the text to find", async () => {
+    const quote = {
+      version: 1 as const,
+      kind: "review-comment" as const,
+      contextId: ComposerContextId.make("review-comment_quote"),
+      label: "docs/paper.pdf:Page 3",
+      sectionId: "file:docs/paper.pdf",
+      sectionTitle: "File comment",
+      filePath: "docs/paper.pdf",
+      startIndex: 2,
+      endIndex: 2,
+      rangeLabel: "Page 3",
+      text: "",
+      diff: "A quoted finding",
+      fenceLanguage: "text",
+    };
+    await using screen = await renderTimeline([
+      message(`What about this?\n\n${formatComposerContextReference(quote)}`, {
+        context: { version: 1, records: [quote] },
+      }),
+    ]);
+    await click(screen.button(/^Preview .*paper\.pdf/));
+    const surfaces = Object.values(useRightPanelStore.getState().byThreadKey).flatMap(
+      (panel) => panel?.surfaces ?? [],
+    );
+    expect(surfaces).toContainEqual(
+      expect.objectContaining({
+        kind: "file",
+        relativePath: "docs/paper.pdf",
+        revealDetail: { text: "A quoted finding", page: 3 },
       }),
     );
   });
@@ -3093,7 +3372,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByRole("group", { name: "Command approval" }))
     .not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting for approval"));
-  await screen.getByRole("button", { expanded: false }).click();
+  await screen.getByRole("button", { name: "Read 1 file", expanded: false }).click();
   await expect
     .element(screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }))
     .toBeVisible();
@@ -3278,6 +3557,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         onMarksRegroup={() => {}}
         scrollNode={document.body}
         onSelect={onSelect}
+        onStepBack={vi.fn()}
       />
     </div>,
     { router: false },
@@ -3325,6 +3605,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               onMarksRegroup={() => {}}
               scrollNode={popoutWindow.document.body}
               onSelect={vi.fn()}
+              onStepBack={vi.fn()}
             />
           </div>
         </PortalContainerContext>

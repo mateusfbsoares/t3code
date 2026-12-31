@@ -78,6 +78,12 @@ import {
 } from "../../speech/microphoneOrder";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
+  chooseContinueDictations,
+  chooseKeepDictationTakes,
+  useContinuesDictations,
+  useKeepsDictationTakes,
+} from "../../speech/dictationTakes";
+import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
   useCleanupGrant,
@@ -1443,6 +1449,8 @@ function TranscriptionTest(props: {
 export function VoiceSettingsPanel() {
   const subsection = useSettingsSubsection();
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const keepsTakes = useKeepsDictationTakes();
+  const continuesTakes = useContinuesDictations();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1876,6 +1884,31 @@ export function VoiceSettingsPanel() {
               aria-label={gt`Raw audio`}
               checked={rawAudio === true}
               onCheckedChange={setRawAudio}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-keep-dictations")}
+          devicePreference
+          description={gt`Save dictations on this device while you record, so one cut short by a quit or crash can be recovered for 7 days.`}
+          control={
+            <Switch
+              aria-label={gt`Keep unfinished dictations`}
+              checked={keepsTakes}
+              onCheckedChange={chooseKeepDictationTakes}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("voice-continue-dictations")}
+          devicePreference
+          description={gt`Within 10 minutes of the interruption, go back to the dictation, add its transcript and start recording again. After that, or when off, the composer asks first.`}
+          control={
+            <Switch
+              aria-label={gt`Continue unfinished dictations automatically`}
+              checked={keepsTakes && continuesTakes}
+              disabled={!keepsTakes}
+              onCheckedChange={chooseContinueDictations}
             />
           }
         />

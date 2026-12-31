@@ -4,6 +4,7 @@ import {
   ungrouped,
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
+import { runSubgroupAction, subgroupMenuState } from "../lib/threadSubgroupActions";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
@@ -36,6 +37,11 @@ import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { popOutThread } from "../threadPopoutActions";
 import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import { isThreadTabPinned, pinThreadTab, unpinThreadTab } from "../pinnedThreadTabsStore";
+import {
+  hasManualThreadTitle,
+  unlockManualThreadTitle,
+} from "../components/sidebar/threadSummaryStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -188,14 +194,19 @@ export function useThreadActionMenu(input: {
         canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
-        ...(groups ? { grouped: !!thread.group, groups } : {}),
+        ...(groups
+          ? { grouped: !!thread.group, groups, subgroups: subgroupMenuState([thread]) }
+          : {}),
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
+        isTabPinned: isThreadTabPinned(threadRef),
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+        isSnoozed:
+          supports.snooze && thread.archivedAt == null && effectiveSnoozed(thread, { now: now.toISOString() }),
+        canSnoozeNow: thread.archivedAt == null && canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
+        hasManualTitle: hasManualThreadTitle(threadRef.environmentId, threadRef.threadId),
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         canToggleUnread,
@@ -244,6 +255,7 @@ export function useThreadActionMenu(input: {
         }
         return;
       }
+      if (runSubgroupAction(action, [thread])) return;
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
@@ -326,6 +338,12 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "pin-tab":
+          pinThreadTab(threadRef);
+          return;
+        case "unpin-tab":
+          unpinThreadTab(threadRef);
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>
@@ -335,7 +353,11 @@ export function useThreadActionMenu(input: {
         case "rename":
           onStartRename?.();
           return;
+        case "use-generated-title":
+          unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
+          return;
         case "regenerate-title": {
+          unlockManualThreadTitle(threadRef.environmentId, threadRef.threadId);
           if (isRegeneratingTitle) return;
           const toast = titleRegenerationToast(
             [
