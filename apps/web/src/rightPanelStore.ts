@@ -237,6 +237,7 @@ interface RightPanelStoreState {
     line?: number,
     tabMode?: FileTabMode,
     detail?: FileRevealDetail,
+    dialogRequestId?: number,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
@@ -1390,7 +1391,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", detail) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", detail, dialogRequestId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1409,7 +1410,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surface = fileSurface(
               relativePath,
               normalizeRevealLine(line),
-              nextFileRevealRequestId(),
+              dialogRequestId ?? nextFileRevealRequestId(),
               preview ? "preview" : "kept",
               detail,
             );
@@ -1806,7 +1807,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         })),
       removeThread: (ref) => {
         const threadKey = scopedThreadKey(ref);
-        rightPanelStorage.forget(threadKey);
+        rightPanelStorage.claim(threadKey);
         set((state) => {
           if (
             !(threadKey in state.byThreadKey) &&

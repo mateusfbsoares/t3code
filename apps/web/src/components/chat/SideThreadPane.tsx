@@ -377,7 +377,14 @@ export default function SideThreadPane(props: {
                 variant="ghost"
                 size="xs"
                 aria-disabled={!canAddToChat || undefined}
-                onClick={addToChat}
+                onClick={
+                  canAddToChat
+                    ? () => {
+                        addToChat();
+                        props.onClose();
+                      }
+                    : undefined
+                }
               >
                 <T>Add to chat</T>
               </Button>
